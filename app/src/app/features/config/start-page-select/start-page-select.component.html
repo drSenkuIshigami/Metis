@@ -1,0 +1,53 @@
+<mat-select
+  [errorStateMatcher]="errorStateMatcher"
+  [formControl]="formControl"
+  [formlyAttributes]="field"
+  [id]="id"
+>
+  <mat-option [value]="DefaultStartPage.Today">{{
+    T.G.TODAY_TAG_TITLE | translate
+  }}</mat-option>
+
+  @let legacyInbox = formControl.value === DefaultStartPage.Inbox;
+  @if (legacyInbox || inboxProject()) {
+    <mat-option [value]="legacyInbox ? DefaultStartPage.Inbox : inboxProjectId">{{
+      inboxCustomTitle() ?? (T.G.INBOX_PROJECT_TITLE | translate)
+    }}</mat-option>
+  }
+
+  @if (appFeatures().isPlannerEnabled) {
+    <mat-option [value]="DefaultStartPage.Planner">{{
+      T.MH.PLANNER | translate
+    }}</mat-option>
+  }
+  @if (appFeatures().isSchedulerEnabled) {
+    <mat-option [value]="DefaultStartPage.Schedule">{{
+      T.MH.SCHEDULE | translate
+    }}</mat-option>
+  }
+  @if (appFeatures().isBoardsEnabled) {
+    <!-- Opens the last opened view. -->
+    <mat-option [value]="DefaultStartPage.Boards">{{
+      T.MH.BOARDS | translate
+    }}</mat-option>
+    @for (view of views(); track view.value) {
+      <mat-option [value]="view.value">
+        <select-option-row
+          [title]="view.title"
+          [icon]="view.icon"
+        ></select-option-row>
+      </mat-option>
+    }
+  }
+
+  @for (opt of projects(); track opt.id) {
+    <mat-option [value]="opt.id">
+      <select-option-row
+        [title]="opt.title"
+        [icon]="opt.icon"
+        [defaultIcon]="DEFAULT_PROJECT_ICON"
+        [color]="opt.theme?.primary ?? undefined"
+      ></select-option-row>
+    </mat-option>
+  }
+</mat-select>

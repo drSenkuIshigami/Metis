@@ -1,0 +1,82 @@
+@use '../mixins/_is-touch-device';
+
+.g-multi-btn-wrapper {
+  // Height of every side-nav row. Touch keeps 44px, the smallest comfortable
+  // tap target (Apple HIG, WCAG 2.5.5); a mouse gets denser rows. Keyed to the
+  // primary pointer, not to the body classes: `isMousePrimary` follows the live
+  // input and flips on a hybrid's first tap, so rows would grow under the
+  // finger and the tap could land on another entry; `isNoTouchOnly` is also set
+  // on Android Chrome phones, which detect-it calls hybrid (#9277).
+  --nav-row-height: 44px;
+  display: flex;
+  position: relative;
+  align-items: stretch;
+  justify-content: stretch;
+
+  @media (hover: hover) and (pointer: fine) {
+    --nav-row-height: 36px;
+  }
+
+  // The collapsed rail shows icons only: there are no labels to scan, so the
+  // density buys nothing and square cells read calmer than a tight stack.
+  .nav-sidenav.compactMode & {
+    --nav-row-height: 44px;
+  }
+
+  a,
+  button {
+    height: var(--nav-row-height) !important;
+    line-height: var(--nav-row-height) !important;
+    min-height: var(--nav-row-height) !important;
+  }
+
+  button:first-of-type {
+    flex-grow: 1;
+  }
+
+  > button:nth-of-type(n + 2),
+  > .additional-btn {
+    //>  button:last-of-type {
+    border-radius: 0;
+    align-self: stretch;
+    display: inline-flex;
+    min-width: 48px;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    align-items: center;
+    justify-content: center;
+
+    .mat-mdc-button-persistent-ripple {
+      border-radius: 0 !important;
+    }
+
+    .mat-mdc-button-touch-target {
+      width: 40px;
+      height: 40px;
+    }
+
+    @include is-touch-device.mousePrimaryDevice(true) {
+      opacity: 0;
+      display: none;
+    }
+  }
+
+  &:focus,
+  &:hover {
+    > button:nth-of-type(n + 2),
+    > .additional-btn {
+      @include is-touch-device.mousePrimaryDevice(true) {
+        opacity: 0.8;
+        display: inline-flex;
+      }
+    }
+  }
+
+  //button:first-of-type:focus + button {
+  //  @include mousePrimaryDevice(true) {
+  //    opacity: 0.8;
+  //    display: inline-flex;
+  //  }
+  //}
+}

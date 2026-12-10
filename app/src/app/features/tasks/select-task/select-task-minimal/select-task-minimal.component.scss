@@ -1,0 +1,70 @@
+@use '../../../../../styles/_globals.scss' as *;
+
+:host {
+  display: block;
+  width: 100%;
+}
+
+// Borderless: its only host, the schedule's create-task placeholder, is the
+// field's frame. A second frame inside it read as two nested inputs.
+input {
+  width: 100%;
+  border: 0;
+  padding: var(--s-half) var(--s);
+  // Schedule's create-task field: a plain input with no display counterpart,
+  // so raising it cannot desync anything (#9556).
+  @include noIosFocusZoom();
+  line-height: 1.4;
+  background: transparent;
+  color: inherit;
+  outline: none;
+
+  @include mq(xs, max) {
+    font-size: 12px;
+  }
+
+  &::placeholder {
+    color: var(--text-color-muted);
+    opacity: 0.7;
+  }
+}
+
+::ng-deep {
+  .mat-mdc-autocomplete-panel.select-task-minimal-panel {
+    max-height: 200px;
+    border: 1px solid var(--extra-border-color);
+    border-radius: var(--card-border-radius);
+    box-shadow: var(--whiteframe-shadow-3dp);
+    background: var(--card-bg);
+
+    .mat-mdc-option {
+      padding: 6px 10px;
+      font-size: 14px;
+      line-height: 1.3;
+      min-height: auto;
+      border-bottom: 1px solid var(--extra-border-color);
+
+      @include mq(xs, max) {
+        padding: var(--s-half) var(--s);
+        font-size: 12px;
+      }
+
+      &:last-child {
+        border-bottom: none;
+      }
+
+      &:hover {
+        background: color-mix(in srgb, var(--c-accent) 10%, transparent);
+      }
+
+      &.mat-mdc-option-active {
+        background: color-mix(in srgb, var(--c-accent) 15%, transparent);
+      }
+
+      .mat-mdc-option-text {
+        @include truncateText();
+        color: inherit;
+      }
+    }
+  }
+}

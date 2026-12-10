@@ -1,0 +1,31 @@
+.import-text-area {
+  width: 100%;
+  display: block;
+  margin-top: var(--s2);
+  min-height: 90px;
+  margin-bottom: var(--s);
+}
+
+.group + .group {
+  margin-top: var(--s3);
+}
+
+// child combinator outweighs the global `:where(h3):not(…)` heading size;
+// label typed one level below the buttons it frames, like the styling guide's section-heading chrome
+.group > .group-title {
+  margin: 0 0 var(--s);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--letter-spacing-wide);
+  color: var(--text-color-muted);
+}
+
+.group-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s);
+}
+
+.rare-tools {
+  margin-top: var(--s2);
+}

@@ -1,0 +1,122 @@
+@use '../../../../styles/_globals.scss' as *;
+
+.form-wrapper {
+  // overflow:hidden here caused the browser's focus-scrolling to reset the
+  // parent config-page scroll position when any form control received focus.
+  overflow: visible;
+  padding: var(--s2) var(--s2) var(--s) !important;
+
+  config-form {
+    display: block;
+  }
+
+  // Reads as one more field row (same input tokens as the formly rows above),
+  // so a link to elsewhere sits in the list instead of floating below it.
+  .action-row {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    width: 100%;
+    min-height: 56px;
+    // The last form field above already reserves its subscript space; pull the
+    // row up so it sits at the same spacing as the rows between fields.
+    margin-top: calc(-1 * var(--s2));
+    margin-bottom: var(--s2);
+    padding: 0 var(--s2);
+    border: 1px solid var(--input-border-color);
+    border-radius: var(--input-border-radius);
+    background: var(--input-bg);
+    color: var(--button-primary-label);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    transition: background var(--transition-duration-s) ease-out;
+
+    &:hover {
+      background: var(--input-bg-hover);
+    }
+
+    &:focus-visible {
+      outline: var(--focus-ring-width) solid var(--focus-ring-color);
+      outline-offset: var(--focus-ring-offset);
+    }
+
+    &:disabled {
+      cursor: default;
+      opacity: 0.6;
+    }
+
+    &__label {
+      flex: 1;
+    }
+
+    // Decorative cue: the label keeps the contrast-safe button ink.
+    &__icon {
+      color: var(--c-primary);
+    }
+  }
+
+  .section-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s);
+    margin-top: var(--s2);
+  }
+
+  &.keyboard {
+    ::ng-deep formly-field > formly-group {
+      box-sizing: border-box;
+      padding: 0 var(--s);
+      display: grid;
+      grid: auto-flow / 1fr;
+      gap: 0;
+
+      @include mq(xs) {
+        gap: 0 var(--s2);
+        grid: auto-flow / 1fr 1fr;
+      }
+    }
+  }
+}
+
+:host {
+  position: relative;
+  display: block;
+}
+
+$this-panel-padding-left-right: 12px;
+
+:host ::ng-deep .collapsible-header {
+  font-size: 16px;
+  margin-top: 0;
+  padding: 10px $this-panel-padding-left-right;
+}
+
+:host ::ng-deep .collapsible-panel {
+  //border-top: 1px solid black;
+  overflow: visible;
+
+  > * {
+    // for help icon positioning
+    // does not work because of translate on the slide down ani element
+    // position: static;
+
+    // add a padding
+    padding: 0 $this-panel-padding-left-right;
+  }
+}
+
+// Help is about the open section; a closed one stays a plain row.
+collapsible:not(.isExpanded) .help-toggle {
+  display: none;
+}
+
+:host ::ng-deep .extra-margin-top {
+  margin-top: var(--s4);
+}
+
+:host ::ng-deep .footer {
+  margin: auto;
+  margin-top: var(--s2);
+  text-align: center;
+}
