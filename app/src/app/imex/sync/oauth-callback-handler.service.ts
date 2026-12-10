@@ -58,6 +58,7 @@ export class OAuthCallbackHandlerService implements OnDestroy {
       if (url.includes('plugin-oauth-callback')) {
         this._handlePluginOAuthCallback(url);
       } else if (
+        url.startsWith('com.metis.productivity://oauth-callback') ||
         url.startsWith('com.super-productivity.app://oauth-callback') ||
         url.startsWith('superproductivity://oauth-callback')
       ) {

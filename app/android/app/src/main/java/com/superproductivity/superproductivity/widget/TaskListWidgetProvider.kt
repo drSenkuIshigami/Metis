@@ -135,7 +135,7 @@ class TaskListWidgetProvider : AppWidgetProvider() {
          * the launcher shortcut's (tools/verify-android-url-hosts.test.js checks the
          * host is declared and parsed).
          */
-        private const val TODAY_URI = "com.super-productivity.app://today"
+        private const val TODAY_URI = "com.metis.productivity://today"
 
         private fun openAppIntent(context: Context): Intent =
             Intent(context, CapacitorMainActivity::class.java).apply {

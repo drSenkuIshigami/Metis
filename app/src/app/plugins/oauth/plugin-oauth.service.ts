@@ -101,9 +101,9 @@ export class PluginOAuthService {
     if (IS_NATIVE_PLATFORM) {
       // Scheme must match the platform's app identifier:
       // Android: applicationId from build.gradle
-      // iOS: bundle ID (matches Capacitor appId)
+      // iOS: existing native bundle ID
       return IS_ANDROID_NATIVE
-        ? 'com.superproductivity.superproductivity:/plugin-oauth-callback'
+        ? 'com.metis.productivity:/plugin-oauth-callback'
         : 'com.super-productivity.app:/plugin-oauth-callback';
     }
     return `${window.location.origin}${WEB_OAUTH_CALLBACK_PATH}`;

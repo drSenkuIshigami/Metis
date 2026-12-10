@@ -14,11 +14,11 @@ export const createMenuTemplate = ({
   onQuit: () => void;
 }): MenuItemConstructorOptions[] => [
   {
-    label: 'Super Productivity',
+    label: 'Metis',
     submenu: [
-      { role: 'about', label: 'About Super Productivity' },
+      { role: 'about', label: 'About Metis' },
       { type: 'separator' },
-      { role: 'hide', label: 'Hide Super Productivity' },
+      { role: 'hide', label: 'Hide Metis' },
       { role: 'hideOthers' },
       { role: 'unhide' },
       { type: 'separator' },

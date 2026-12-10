@@ -34,7 +34,7 @@ const isQuickActionHost = (host: string): host is QuickActionHost =>
 
 /**
  * Parses the UI-only actions on the app's custom URL scheme
- * (`com.super-productivity.app://`, or `superproductivity://` on desktop): `add-task` (opens the quick-add-task input bar) and the two
+ * (`com.metis.productivity://`, or `superproductivity://` on desktop): `add-task` (opens the quick-add-task input bar) and the two
  * navigation actions `today` / `inbox`. These are what the iOS home
  * screen quick actions and the Android launcher shortcuts (long-press the app
  * icon) resolve to — each `UIApplicationShortcutItem` / `res/xml/shortcuts.xml`

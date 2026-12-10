@@ -16,7 +16,7 @@ def releaseConfigFields = getBuildConfigFields(appConfig, false)
 
 android {
     defaultConfig {
-        applicationId "com.superproductivity.superproductivity"
+        applicationId "com.metis.productivity"
         minSdkVersion 24
         targetSdkVersion 36
         compileSdk 36
@@ -26,7 +26,7 @@ android {
         manifestPlaceholders = [
                 hostName       : "app.super-productivity.com",
                 defaultUrl     : "https://app.super-productivity.com",
-                launcherName   : "Super Productivity",
+                launcherName   : "Metis",
                 assetStatements: '[{ "relation": ["delegate_permission/common.handle_all_urls"], ' +
                         '"target": {"namespace": "web", "site": "https://app.super-productivity.com"}}]'
         ]

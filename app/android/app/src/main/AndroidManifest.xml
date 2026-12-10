@@ -152,7 +152,7 @@
         <category android:name="android.intent.category.DEFAULT" />
         <category android:name="android.intent.category.BROWSABLE" />
         <data
-          android:scheme="com.super-productivity.app"
+          android:scheme="${applicationId}"
           android:host="oauth-callback" />
       </intent-filter>
 
@@ -162,7 +162,7 @@
         <category android:name="android.intent.category.DEFAULT" />
         <category android:name="android.intent.category.BROWSABLE" />
         <data
-          android:scheme="com.super-productivity.app"
+          android:scheme="${applicationId}"
           android:host="plugin-oauth-callback" />
       </intent-filter>
 
@@ -172,7 +172,7 @@
         <category android:name="android.intent.category.DEFAULT" />
         <category android:name="android.intent.category.BROWSABLE" />
         <data
-          android:scheme="com.superproductivity.superproductivity"
+          android:scheme="${applicationId}"
           android:pathPrefix="/plugin-oauth-callback" />
       </intent-filter>
 
@@ -189,19 +189,19 @@
         <category android:name="android.intent.category.DEFAULT" />
         <category android:name="android.intent.category.BROWSABLE" />
         <data
-          android:scheme="com.super-productivity.app"
+          android:scheme="${applicationId}"
           android:host="create-task" />
         <data
-          android:scheme="com.super-productivity.app"
+          android:scheme="${applicationId}"
           android:host="complete-task" />
         <data
-          android:scheme="com.super-productivity.app"
+          android:scheme="${applicationId}"
           android:host="add-task" />
         <data
-          android:scheme="com.super-productivity.app"
+          android:scheme="${applicationId}"
           android:host="today" />
         <data
-          android:scheme="com.super-productivity.app"
+          android:scheme="${applicationId}"
           android:host="inbox" />
       </intent-filter>
     </activity>

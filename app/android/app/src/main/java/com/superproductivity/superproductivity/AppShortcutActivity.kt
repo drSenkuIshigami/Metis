@@ -16,7 +16,7 @@ import com.superproductivity.superproductivity.app.LaunchDecider
  * Starting from here (own empty taskAffinity, finished immediately) instead brings
  * the existing singleTask CapacitorMainActivity forward via onNewIntent, or creates
  * it on a cold start. Either way Capacitor emits `appUrlOpen` with the shortcut's
- * `com.super-productivity.app://<host>` URL and parse-app-uri-quick-action.ts
+ * `com.metis.productivity://<host>` URL and parse-app-uri-quick-action.ts
  * handles it — the same path as the iOS quick actions and any other deep link.
  */
 class AppShortcutActivity : Activity() {

@@ -35,7 +35,7 @@ describe('OAuthCallbackHandlerService', () => {
 
       const received: OAuthCallbackData[] = [];
       service.authCodeReceived$.subscribe((d) => received.push(d));
-      pendingUrl$.next('com.super-productivity.app://oauth-callback?code=ABC123');
+      pendingUrl$.next('com.metis.productivity://oauth-callback?code=ABC123');
 
       expect(received.length).toBe(1);
       expect(received[0].code).toBe('ABC123');
@@ -78,7 +78,7 @@ describe('OAuthCallbackHandlerService', () => {
 
   describe('_parseOAuthCallback', () => {
     it('should extract auth code from valid URL', () => {
-      const url = 'com.super-productivity.app://oauth-callback?code=ABC123';
+      const url = 'com.metis.productivity://oauth-callback?code=ABC123';
       const result = service['_parseOAuthCallback'](url);
 
       expect(result.code).toBe('ABC123');

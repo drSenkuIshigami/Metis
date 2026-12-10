@@ -1,5 +1,5 @@
-appId: superProductivity
-productName: Super Productivity
+appId: com.metis.productivity.desktop
+productName: Metis
 artifactName: ${name}-${arch}.${ext}
 
 files:
@@ -70,7 +70,7 @@ nsis:
   # so keeping only it halves the signing volume without asking users which
   # architecture they are on. Do not reintroduce ${arch} without re-checking
   # the quota headroom.
-  artifactName: Super-Productivity-Setup.${ext}
+  artifactName: Metis-Setup.${ext}
   # allow to install to custom location
   oneClick: false
   allowToChangeInstallationDirectory: true

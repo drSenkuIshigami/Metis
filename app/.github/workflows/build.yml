@@ -750,7 +750,7 @@ jobs:
         run: |
           $exes = Get-ChildItem -Path .tmp/app-builds -Filter *.exe
           $actual = @($exes | ForEach-Object { $_.Name } | Sort-Object)
-          $expected = @('Super-Productivity-Setup.exe', 'superProductivity.exe') | Sort-Object
+          $expected = @('Metis-Setup.exe', 'metis.exe') | Sort-Object
           Write-Host "Built: $($actual -join ', ')"
           if (Compare-Object $actual $expected) {
             Write-Error "Unexpected Windows artifact set. Expected exactly: $($expected -join ', ')"
@@ -857,10 +857,10 @@ jobs:
         shell: pwsh
         run: |
           $buildDir = '.tmp/app-builds'
-          Copy-Item -Force -ErrorAction Stop "$buildDir/Super-Productivity-Setup.exe" "$buildDir/Super-Productivity-Setup-x64.exe"
-          Copy-Item -Force -ErrorAction Stop "$buildDir/Super-Productivity-Setup.exe" "$buildDir/Super-Productivity-Setup-arm64.exe"
-          Copy-Item -Force -ErrorAction Stop "$buildDir/superProductivity.exe" "$buildDir/superProductivity-x64.exe"
-          Copy-Item -Force -ErrorAction Stop "$buildDir/superProductivity.exe" "$buildDir/superProductivity-arm64.exe"
+          Copy-Item -Force -ErrorAction Stop "$buildDir/Metis-Setup.exe" "$buildDir/Metis-Setup-x64.exe"
+          Copy-Item -Force -ErrorAction Stop "$buildDir/Metis-Setup.exe" "$buildDir/Metis-Setup-arm64.exe"
+          Copy-Item -Force -ErrorAction Stop "$buildDir/metis.exe" "$buildDir/metis-x64.exe"
+          Copy-Item -Force -ErrorAction Stop "$buildDir/metis.exe" "$buildDir/metis-arm64.exe"
 
       - name: Verify code signatures
         shell: pwsh
@@ -881,7 +881,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           files: |
             .tmp/app-builds/*.exe
-            .tmp/app-builds/Super-Productivity-Setup*.blockmap
+            .tmp/app-builds/Metis-Setup*.blockmap
             .tmp/app-builds/latest*.yml
           # An unmatched glob is a silent success by default. Missing blockmaps
           # or latest.yml means a published Windows release whose updater feed
