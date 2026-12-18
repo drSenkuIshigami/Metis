@@ -9,10 +9,10 @@
     "GitHub",
     "Time Tracking"
   ],
-  "homepage": "https://super-productivity.com",
+  "homepage": "https://github.com/drSenkuIshigami/Metis",
   "repository": {
     "type": "git",
-    "url": "git://github.com/super-productivity/super-productivity.git"
+    "url": "git+https://github.com/drSenkuIshigami/Metis.git"
   },
   "license": "MIT",
   "author": "Johannes Millan <contact@super-productivity.com> (http://super-productivity.com)",
@@ -385,8 +385,8 @@
   "publish": [
     {
       "provider": "github",
-      "repo": "super-productivity",
-      "owner": "johannesjo"
+      "repo": "Metis",
+      "owner": "drSenkuIshigami"
     }
   ],
   "packageManager": "npm@11.18.0",

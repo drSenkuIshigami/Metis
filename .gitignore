@@ -1,2 +1,15 @@
 /Phase-0/
 /lan-sync/__pycache__/
+
+# Local configuration and release signing material.
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.apk
+*.aab
