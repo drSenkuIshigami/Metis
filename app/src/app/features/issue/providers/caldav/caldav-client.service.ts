@@ -1,7 +1,5 @@
 import { Injectable, inject } from '@angular/core';
 import { CaldavCfg } from './caldav.model';
-// @ts-ignore
-import type DavClient from '@nextcloud/cdav-library';
 import { loadIcalModule } from '../../../schedule/ical/ical-lazy-loader';
 
 import { from, Observable, throwError } from 'rxjs';
@@ -18,14 +16,9 @@ import { Capacitor } from '@capacitor/core';
 import { WebDavHttp } from '../../../../op-log/sync-providers/file-based/webdav/capacitor-webdav-http';
 import { toBasicAuthHeader } from '../../../../util/to-basic-auth-header';
 
-// Loaded on first use to keep the library out of the initial bundle.
-// @ts-ignore
-const loadCdavLibrary = (): Promise<any> => import('@nextcloud/cdav-library');
-// Transitive dep of @nextcloud/cdav-library@2.x (xhrProvider was removed).
-// @ts-ignore
-const loadNextcloudAxios = (): Promise<any> => import('@nextcloud/axios');
+import { CalDavTransport, CALDAV_NS } from './caldav-transport';
 
-/** Minimal calendar surface used by this service (cdav-library no longer deep-exports models). */
+/** Calendar operations used by the task service. */
 interface CalendarLike {
   url: string;
   displayname?: string;
@@ -39,7 +32,7 @@ interface CalendarLike {
 }
 
 interface ClientCache {
-  client: DavClient;
+  client: CalDavTransport;
   calendars: Map<string, CalendarLike>;
 }
 
@@ -48,50 +41,6 @@ interface CalendarHomeLike {
   url: string;
   findAllCalendars: () => Promise<CalendarLike[]>;
 }
-
-/** Loose axios shapes we touch; avoid depending on axios types at the app root. */
-interface AxiosHeaderBag {
-  dav?: string;
-  get?: (name: string) => string | undefined;
-  set?: (name: string, value: string) => void;
-  [name: string]: unknown;
-}
-
-interface AxiosRequestConfigLike {
-  url?: string;
-  method?: string;
-  headers?: AxiosHeaderBag | Record<string, unknown>;
-  data?: unknown;
-  signal?: AbortSignal;
-  validateStatus?: ((status: number) => boolean) | null;
-}
-
-interface AxiosResponseLike {
-  data: unknown;
-  status: number;
-  statusText: string;
-  headers: AxiosHeaderBag;
-  config: AxiosRequestConfigLike;
-  request: unknown;
-}
-
-interface AxiosInstanceLike {
-  defaults: { adapter?: unknown; headers?: Record<string, unknown> };
-  request: (config: AxiosRequestConfigLike) => Promise<AxiosResponseLike>;
-}
-
-interface DavRequestLike {
-  request: (
-    method: string,
-    url: string,
-    headers?: Record<string, unknown>,
-    body?: string | null,
-    abortSignal?: AbortSignal | null,
-  ) => Promise<{ body: unknown; status: number; headers: AxiosHeaderBag }>;
-}
-
-/** Enough of a DAV feature list for connect() when a proxy omits the DAV header. */
-const FALLBACK_DAV_HEADER = '1, calendar-access';
 
 interface CalDavTaskData {
   data: string;
@@ -174,13 +123,12 @@ export class CaldavClientService {
     calendar: CalendarLike,
     filterOpen: boolean,
   ): Promise<CalDavTaskData[]> {
-    const { namespaces: NS } = await loadCdavLibrary();
     const query = {
-      name: [NS.IETF_CALDAV, 'comp-filter'],
+      name: [CALDAV_NS, 'comp-filter'],
       attributes: [['name', 'VCALENDAR']],
       children: [
         {
-          name: [NS.IETF_CALDAV, 'comp-filter'],
+          name: [CALDAV_NS, 'comp-filter'],
           attributes: [['name', 'VTODO']],
         },
       ],
@@ -190,11 +138,11 @@ export class CaldavClientService {
       // @ts-ignore
       query.children[0].children = [
         {
-          name: [NS.IETF_CALDAV, 'prop-filter'],
+          name: [CALDAV_NS, 'prop-filter'],
           attributes: [['name', 'completed']],
           children: [
             {
-              name: [NS.IETF_CALDAV, 'is-not-defined'],
+              name: [CALDAV_NS, 'is-not-defined'],
             },
           ],
         },
@@ -214,21 +162,20 @@ export class CaldavClientService {
     calendar: CalendarLike,
     taskUid: string,
   ): Promise<CalDavTaskData[]> {
-    const { namespaces: NS } = await loadCdavLibrary();
     const query = {
-      name: [NS.IETF_CALDAV, 'comp-filter'],
+      name: [CALDAV_NS, 'comp-filter'],
       attributes: [['name', 'VCALENDAR']],
       children: [
         {
-          name: [NS.IETF_CALDAV, 'comp-filter'],
+          name: [CALDAV_NS, 'comp-filter'],
           attributes: [['name', 'VTODO']],
           children: [
             {
-              name: [NS.IETF_CALDAV, 'prop-filter'],
+              name: [CALDAV_NS, 'prop-filter'],
               attributes: [['name', 'uid']],
               children: [
                 {
-                  name: [NS.IETF_CALDAV, 'text-match'],
+                  name: [CALDAV_NS, 'text-match'],
                   value: taskUid,
                 },
               ],
@@ -366,24 +313,24 @@ export class CaldavClientService {
     if (this._clientCache.has(client_key)) {
       return this._clientCache.get(client_key) as ClientCache;
     } else {
-      await this._prepareHttpTransport();
-      const { default: DavClient } = await loadCdavLibrary();
-      // v2 removed xhrProvider; auth goes through defaultHeaders, native HTTP
-      // through a custom @nextcloud/axios adapter installed above.
-      const client = new DavClient({
-        rootUrl: cfg.caldavUrl,
-        defaultHeaders: {
-          Authorization: toBasicAuthHeader(cfg.username, cfg.password),
-          // eslint-disable-next-line @typescript-eslint/naming-convention
-          'X-Requested-With': 'SuperProductivity',
-        },
-      });
-      this._ensureDavHeaderFallback(client);
-
-      await client
-        .connect({ enableCalDAV: true })
-        .catch((err: unknown) => this._handleNetErr(err));
-
+      const client = new CalDavTransport(
+        cfg.caldavUrl!,
+        toBasicAuthHeader(cfg.username, cfg.password),
+        (options) =>
+          this.isNativePlatform
+            ? this._webDavRequest(options)
+            : fetch(options.url, {
+                method: options.method,
+                headers: options.headers,
+                body: options.data,
+                redirect: 'error',
+              }).then(async (response) => ({
+                status: response.status,
+                headers: Object.fromEntries(response.headers.entries()),
+                data: await response.text(),
+              })),
+      );
+      await client.connect().catch((err: unknown) => this._handleNetErr(err));
       const cache = {
         client,
         calendars: new Map(),
@@ -523,136 +470,6 @@ export class CaldavClientService {
     return WebDavHttp.request(options);
   }
 
-  /**
-   * cdav-library@2 uses @nextcloud/axios (no xhrProvider). On native WebViews,
-   * browser HTTP is CORS-blocked, so point that shared axios instance at
-   * Capacitor WebDavHttp instead.
-   */
-  private async _prepareHttpTransport(): Promise<void> {
-    const axiosMod = await loadNextcloudAxios();
-    const axios = axiosMod.default as AxiosInstanceLike;
-    // @nextcloud/axios adds an empty `requesttoken` header outside Nextcloud,
-    // which is not CORS-safelisted and would break strict preflights.
-    if (axios.defaults.headers) {
-      delete axios.defaults.headers['requesttoken'];
-    }
-    if (!this.isNativePlatform) {
-      return;
-    }
-    axios.defaults.adapter = this._createNativeAxiosAdapter();
-  }
-
-  /**
-   * v2.x throws if the OPTIONS DAV header is missing/empty. Proxies and some
-   * native HTTP stacks omit it; synthesize a minimal feature list so connect()
-   * can proceed (advertisedFeatures is not used for control flow).
-   */
-  private _ensureDavHeaderFallback(client: DavClient): void {
-    const request = (client as unknown as { _request: DavRequestLike })._request;
-    const originalRequest = request.request.bind(request);
-    request.request = async (
-      method: string,
-      url: string,
-      headers: Record<string, unknown> = {},
-      body: string | null = null,
-      abortSignal: AbortSignal | null = null,
-    ) => {
-      const response = await originalRequest(method, url, headers, body, abortSignal);
-      CaldavClientService._applyDavHeaderFallback(response.headers);
-      return response;
-    };
-  }
-
-  private static _applyDavHeaderFallback(headers: AxiosHeaderBag): void {
-    const existing =
-      (typeof headers.get === 'function' ? headers.get('dav') : undefined) ??
-      (typeof headers.dav === 'string' ? headers.dav : undefined);
-    if (typeof existing === 'string' && existing.trim() !== '') {
-      return;
-    }
-    if (typeof headers.set === 'function') {
-      headers.set('dav', FALLBACK_DAV_HEADER);
-      return;
-    }
-    headers.dav = FALLBACK_DAV_HEADER;
-  }
-
-  private static _stringifyHeaders(
-    headers: AxiosHeaderBag | Record<string, unknown> | undefined,
-  ): Record<string, string> {
-    const out: Record<string, string> = {};
-    if (!headers) {
-      return out;
-    }
-    for (const [name, value] of Object.entries(headers)) {
-      if (value == null || typeof value === 'function') {
-        continue;
-      }
-      // Coerce like a real XHR: cdav-library still passes numeric Depth, and the
-      // iOS plugin drops all headers if any value is not a string (#11232).
-      out[name] = String(value);
-    }
-    return out;
-  }
-
-  private _createNativeAxiosAdapter(): (
-    config: AxiosRequestConfigLike,
-  ) => Promise<AxiosResponseLike> {
-    return async (config: AxiosRequestConfigLike): Promise<AxiosResponseLike> => {
-      if (config.signal?.aborted) {
-        const abortErr = new Error('Request aborted');
-        abortErr.name = 'CanceledError';
-        throw abortErr;
-      }
-      const url = config.url;
-      if (!url) {
-        throw new Error('CalDAV native adapter: missing request URL');
-      }
-      const headers = CaldavClientService._stringifyHeaders(config.headers);
-      const data =
-        config.data == null
-          ? undefined
-          : typeof config.data === 'string'
-            ? config.data
-            : String(config.data);
-
-      const res = await this._webDavRequest({
-        url,
-        method: (config.method || 'GET').toUpperCase(),
-        headers,
-        data,
-      });
-
-      const responseHeaders: AxiosHeaderBag = {};
-      for (const [k, v] of Object.entries(res.headers || {})) {
-        responseHeaders[k.toLowerCase()] = v;
-      }
-      CaldavClientService._applyDavHeaderFallback(responseHeaders);
-
-      const response: AxiosResponseLike = {
-        data: res.data || '',
-        status: res.status,
-        statusText: '',
-        headers: responseHeaders,
-        config,
-        request: {},
-      };
-      // axios only applies validateStatus inside its built-in adapters, and
-      // cdav-library relies on it to turn non-2xx (412, 401, ...) into errors.
-      if (config.validateStatus && !config.validateStatus(res.status)) {
-        throw Object.assign(new Error(`Request failed with status code ${res.status}`), {
-          name: 'AxiosError',
-          isAxiosError: true,
-          status: res.status,
-          response,
-          request: response.request,
-          config,
-        });
-      }
-      return response;
-    };
-  }
-
   private _handleNetErr(err: unknown): never {
     this._snackService.open({
       type: 'ERROR',
@@ -762,7 +579,7 @@ export class CaldavClientService {
         vcalendar.toString(),
       );
     } catch (err) {
-      // createObject PUTs and then PROPFINDs the new resource, so an error
+      // A failed response can arrive after the server accepts the PUT, so an error
       // doesn't prove the VTODO is missing — whether the UID now exists decides.
       createErr = err;
     }
@@ -810,7 +627,7 @@ export class CaldavClientService {
       // eslint-disable-next-line @typescript-eslint/naming-convention
       const headers: Record<string, string> = task.etag ? { 'If-Match': task.etag } : {};
       await task.delete(headers).catch(async (err: unknown) => {
-        // cdav-library flattens HTTP errors to status -1, so re-query: if the
+        // Re-query to handle a concurrent deletion: if the
         // UID is gone (deleted elsewhere between lookup and DELETE), stay silent.
         const remaining = await CaldavClientService._findTaskByUid(cal, uid).catch(
           () => null,

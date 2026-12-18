@@ -1,3 +1,4 @@
+import { CalDavTransport } from './caldav-transport';
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
 import { CaldavClientService } from './caldav-client.service';
@@ -657,28 +658,6 @@ describe('CaldavClientService HTTP helpers (cdav-library v2)', () => {
 
   afterEach(() => TestBed.resetTestingModule());
 
-  it('stringifies header values for the native Capacitor HTTP bridge (#11232)', () => {
-    const headers = (CaldavClientService as any)._stringifyHeaders({
-      Depth: 0,
-      Authorization: EXPECTED_AUTH,
-    });
-    expect(headers['Depth']).toBe('0');
-    expect(headers['Authorization']).toBe(EXPECTED_AUTH);
-    expect(Object.values(headers).every((v) => typeof v === 'string')).toBeTrue();
-  });
-
-  it('synthesizes a DAV feature header when the server/proxy omits it', () => {
-    const headers: Record<string, string> = {};
-    (CaldavClientService as any)._applyDavHeaderFallback(headers);
-    expect(headers['dav']).toBe('1, calendar-access');
-  });
-
-  it('leaves an existing DAV header untouched', () => {
-    const headers: Record<string, string> = { dav: '1, calendar-access, addressbook' };
-    (CaldavClientService as any)._applyDavHeaderFallback(headers);
-    expect(headers['dav']).toBe('1, calendar-access, addressbook');
-  });
-
   it('encodes non-ASCII credentials as UTF-8 in Basic auth', () => {
     // printf 'user:pw-€' | base64
     expect(toBasicAuthHeader('user', 'pw-€')).toBe('Basic dXNlcjpwdy3igqw=');
@@ -894,234 +873,86 @@ describe('CaldavClientService._getCalendar', () => {
   });
 });
 
-// ─── _get_client – real cdav-library connect() ────────────────────────────────
-
-// Regression test for servers (e.g. Rustical) that omit <principal-collection-set>
-// from the principal PROPFIND response entirely instead of returning it empty.
-// Upstream still reads that prop unguarded (patched in
-// patches/@nextcloud+cdav-library+2.8.2.patch); without the patch connect()
-// throws and _get_client surfaces a generic CALDAV NETWORK ERROR.
-describe('CaldavClientService._get_client', () => {
-  let svc: TestableCaldavClientService;
-
-  beforeEach(() => {
-    TestBed.configureTestingModule({
-      providers: [
-        { provide: CaldavClientService, useClass: TestableCaldavClientService },
-        {
-          provide: SnackService,
-          useValue: jasmine.createSpyObj('SnackService', ['open']),
-        },
-      ],
-    });
-    svc = TestBed.inject(CaldavClientService) as TestableCaldavClientService;
-    svc.setIsNativePlatform(true);
-  });
-
-  afterEach(() => TestBed.resetTestingModule());
-
-  const CURRENT_USER_PRINCIPAL_XML = `<?xml version="1.0" encoding="utf-8"?>
-<multistatus xmlns="DAV:">
-  <response>
-    <href>/caldav/principal/myuser/</href>
-    <propstat>
-      <prop>
-        <current-user-principal>
-          <href>/caldav/principal/myuser/</href>
-        </current-user-principal>
-      </prop>
-      <status>HTTP/1.1 200 OK</status>
-    </propstat>
-  </response>
-</multistatus>`;
-
-  // Mirrors the real Rustical response from the bug report: displayname is
-  // returned, but principal-collection-set is only present inside the 404
-  // propstat block, so the multistatus parser drops it entirely.
-  const PRINCIPAL_PROPS_XML = `<?xml version="1.0" encoding="utf-8"?>
-<multistatus xmlns="DAV:" xmlns:CAL="urn:ietf:params:xml:ns:caldav">
-  <response>
-    <href>/caldav/principal/myuser/</href>
-    <propstat>
-      <prop>
-        <displayname>myuser</displayname>
-        <CAL:calendar-user-type>INDIVIDUAL</CAL:calendar-user-type>
-      </prop>
-      <status>HTTP/1.1 200 OK</status>
-    </propstat>
-    <propstat>
-      <prop>
-        <principal-collection-set/>
-      </prop>
-      <status>HTTP/1.1 404 Not Found</status>
-    </propstat>
-  </response>
-</multistatus>`;
-
-  it('connects when the server omits principal-collection-set from the principal response', async () => {
-    // v2 connect(): discover PROPFIND, then principal PROPFIND + OPTIONS in parallel.
-    svc.webDavRequestSpy.and.callFake(
-      async (opts: {
-        method: string;
-        data?: string;
-      }): Promise<{ status: number; headers: Record<string, string>; data: string }> => {
-        const method = opts.method.toUpperCase();
-        if (method === 'OPTIONS') {
-          return {
-            status: 200,
-            headers: { dav: '1, calendar-access' },
-            data: '',
-          };
-        }
-        const body = opts.data ?? '';
-        const isDiscover =
-          body.includes('current-user-principal') &&
-          !body.includes('principal-collection-set');
-        return {
-          status: 207,
-          // eslint-disable-next-line @typescript-eslint/naming-convention
-          headers: { 'content-type': 'application/xml' },
-          data: isDiscover ? CURRENT_USER_PRINCIPAL_XML : PRINCIPAL_PROPS_XML,
-        };
-      },
-    );
-
-    const clientCache = await (svc as any)._get_client(MOCK_CFG);
-
-    expect(clientCache.client.currentUserPrincipal).toBeTruthy();
-    expect(svc.webDavRequestSpy).toHaveBeenCalled();
-  });
-});
-
-describe('CaldavClientService native axios adapter', () => {
-  let svc: TestableCaldavClientService;
-  let previousAdapter: unknown;
-
-  beforeEach(async () => {
-    TestBed.configureTestingModule({
-      providers: [
-        { provide: CaldavClientService, useClass: TestableCaldavClientService },
-        {
-          provide: SnackService,
-          useValue: jasmine.createSpyObj('SnackService', ['open']),
-        },
-      ],
-    });
-    svc = TestBed.inject(CaldavClientService) as TestableCaldavClientService;
-    svc.setIsNativePlatform(true);
-    // @ts-ignore – transitive dep of cdav-library@2
-    const axios = (await import('@nextcloud/axios')).default;
-    previousAdapter = axios.defaults.adapter;
-    await (svc as any)._prepareHttpTransport();
-  });
-
-  afterEach(async () => {
-    // @ts-ignore
-    const axios = (await import('@nextcloud/axios')).default;
-    axios.defaults.adapter = previousAdapter as typeof axios.defaults.adapter;
-    TestBed.resetTestingModule();
-  });
-
-  const runAdapter = async (
-    config: Record<string, unknown>,
-  ): Promise<{ status: number; data: unknown; headers: Record<string, unknown> }> => {
-    const adapter = (svc as any)._createNativeAxiosAdapter();
-    return adapter(config);
-  };
-
-  it('routes requests through _webDavRequest with auth headers', async () => {
-    await runAdapter({
-      url: 'https://cal.example.com/',
-      method: 'REPORT',
-      headers: {
-        Authorization: EXPECTED_AUTH,
-        // eslint-disable-next-line @typescript-eslint/naming-convention
-        'X-Requested-With': 'SuperProductivity',
-      },
-      data: null,
-    });
-    const callArgs = svc.webDavRequestSpy.calls.mostRecent().args[0];
-    expect(callArgs.headers?.['Authorization']).toBe(EXPECTED_AUTH);
-    expect(callArgs.headers?.['X-Requested-With']).toBe('SuperProductivity');
-  });
-
-  // #11232: cdav-library still sets numeric Depth on some REPORT/PROPFIND calls.
-  it('stringifies numeric Depth before calling the Capacitor plugin', async () => {
-    await runAdapter({
-      url: 'https://cal.example.com/',
-      method: 'PROPFIND',
-      headers: { Depth: 0 },
-      data: '<body/>',
-    });
-    const callArgs = svc.webDavRequestSpy.calls.mostRecent().args[0];
-    expect(callArgs.headers?.['Depth']).toBe('0');
-    expect(callArgs.data).toBe('<body/>');
-    expect(
-      Object.values(callArgs.headers ?? {}).every((v) => typeof v === 'string'),
-    ).toBeTrue();
-  });
-
-  it('returns status/body from _webDavRequest', async () => {
-    svc.webDavRequestSpy.and.resolveTo({
+describe('CalDAV transport', () => {
+  it('rejects a calendar home on another origin before sending credentials', async () => {
+    const request = jasmine.createSpy('request').and.resolveTo({
       status: 207,
-      // eslint-disable-next-line @typescript-eslint/naming-convention
-      headers: { 'content-type': 'application/xml' },
-      data: '<multistatus/>',
-    });
-    const res = await runAdapter({
-      url: 'https://cal.example.com/',
-      method: 'REPORT',
       headers: {},
+      data:
+        '<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">' +
+        '<d:response><d:href>/root/</d:href><d:propstat><d:prop>' +
+        '<c:calendar-home-set><d:href>https://other.example/home/</d:href></c:calendar-home-set>' +
+        '</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>',
     });
-    expect(res.status).toBe(207);
-    expect(res.data).toBe('<multistatus/>');
+    const transport = new CalDavTransport(
+      'https://example.com/root/',
+      EXPECTED_AUTH,
+      request,
+    );
+    await expectAsync(transport.connect()).toBeRejectedWithError(
+      'CalDAV returned a URL outside the configured server',
+    );
+    expect(request).toHaveBeenCalledTimes(1);
   });
-
-  for (const status of [401, 412]) {
-    it(`rejects ${status} responses when validateStatus fails`, async () => {
-      svc.webDavRequestSpy.and.resolveTo({ status, headers: {}, data: '' });
-      await expectAsync(
-        runAdapter({
-          url: 'https://cal.example.com/todo.ics',
-          method: 'PUT',
-          headers: {},
-          validateStatus: (s: number) => s >= 200 && s < 300,
-        }),
-      ).toBeRejectedWith(jasmine.objectContaining({ status, isAxiosError: true }));
-    });
-  }
-
-  it('synthesizes a DAV header when native HTTP omits it', async () => {
-    svc.webDavRequestSpy.and.resolveTo({
-      status: 200,
-      // eslint-disable-next-line @typescript-eslint/naming-convention
-      headers: { 'content-type': 'text/plain' },
-      data: '',
-    });
-    const res = await runAdapter({
-      url: 'https://cal.example.com/',
-      method: 'OPTIONS',
-      headers: {},
-    });
-    expect(res.headers['dav']).toBe('1, calendar-access');
-  });
-
-  it('rejects when the abort signal is already aborted', async () => {
-    const controller = new AbortController();
-    controller.abort();
-    await expectAsync(
-      runAdapter({
-        url: 'https://cal.example.com/',
-        method: 'GET',
+  it('discovers the calendar, queries tasks and performs conditional writes', async () => {
+    const wrap = (href: string, props: string): string =>
+      '<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">' +
+      '<d:response><d:href>' +
+      href +
+      '</d:href><d:propstat><d:prop>' +
+      props +
+      '</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>' +
+      '</d:response></d:multistatus>';
+    const request = jasmine.createSpy('request').and.returnValues(
+      Promise.resolve({
+        status: 207,
         headers: {},
-        signal: controller.signal,
+        data: wrap(
+          '/root/',
+          '<d:current-user-principal><d:href>/principal/</d:href></d:current-user-principal>',
+        ),
       }),
-    ).toBeRejected();
+      Promise.resolve({
+        status: 207,
+        headers: {},
+        data: wrap(
+          '/principal/',
+          '<c:calendar-home-set><d:href>/home/</d:href></c:calendar-home-set>',
+        ),
+      }),
+      Promise.resolve({
+        status: 207,
+        headers: {},
+        data: wrap(
+          '/home/tasks/',
+          '<d:resourcetype><c:calendar/></d:resourcetype><d:displayname>Tasks</d:displayname>',
+        ),
+      }),
+      Promise.resolve({
+        status: 207,
+        headers: {},
+        data: wrap(
+          '/home/tasks/a.ics',
+          '<d:getetag>&quot;1&quot;</d:getetag><c:calendar-data>task</c:calendar-data>',
+        ),
+      }),
+      Promise.resolve({ status: 204, headers: {}, data: '' }),
+    );
+    const transport = new CalDavTransport(
+      'https://example.com/root/',
+      EXPECTED_AUTH,
+      request,
+    );
+    await transport.connect();
+    const [calendar] = await transport.calendarHomes[0].findAllCalendars();
+    expect(calendar.displayname).toBe('Tasks');
+    const [task] = await calendar.calendarQuery([]);
+    task.data = 'updated';
+    await task.update();
+    expect(request.calls.mostRecent().args[0].headers['If-Match']).toBe('"1"');
+    expect(request.calls.mostRecent().args[0].data).toBe('updated');
   });
 });
-
-// ─── recurring VTODOs (#12104) ────────────────────────────────────────────────
-
 const calendarData = (components: string[]): string =>
   [
     'BEGIN:VCALENDAR',

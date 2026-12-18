@@ -17,7 +17,7 @@ The dependency versions are declared in [lan-sync/requirements.txt](lan-sync/req
 
 ## Inherited dependencies and assets
 
-The npm lockfiles enumerate the dependencies of the application, sync packages and plugins. The CalDAV integration includes Nextcloud libraries with GPL-3.0-or-later and AGPL-3.0-or-later licenses. The runtime frontend can include this code even when npm labels it as a development dependency. The project also uses MPL-2.0 components such as ical.js and development tools such as Lightning CSS.
+The npm lockfiles enumerate the dependencies of the application, sync packages and plugins. The CalDAV integration now uses an internal MIT-licensed transport. The project uses MPL-2.0 components such as ical.js and development tools such as Lightning CSS.
 
 - [GNU GPL version 3](licenses/GPL-3.0.txt)
 - [GNU Affero GPL version 3](licenses/AGPL-3.0.txt)
@@ -28,6 +28,6 @@ The inherited Material Symbols font is distributed under Apache-2.0. Open Sans i
 
 ## Distribution
 
-Source publication retains the original MIT terms for Metis and upstream project-authored code. Any combined application distributed with GPL/AGPL code must satisfy the relevant copyleft conditions, including conveying the corresponding source and licensing the covered combined work under applicable GPL/AGPL terms. An MIT declaration alone is insufficient for that distribution. The [GNU GPL version 3 guide](https://www.gnu.org/licenses/quick-guide-gplv3.html) explains the source distribution conditions.
+Source publication retains the original MIT terms for Metis and upstream project-authored code. The GPL and AGPL license texts are retained for historical releases that contained Nextcloud dependencies. The [GNU GPL version 3 guide](https://www.gnu.org/licenses/quick-guide-gplv3.html) explains the source distribution conditions.
 
 When preparing a binary release, include the actual versioned dependency copyright and license notices, preserve applicable asset attribution, provide the corresponding source including the Nextcloud patch and the build scripts, and review the Google SDK terms for the Play flavor. Google Play Services and the Play Core libraries are governed by their respective SDK terms. Platform SDKs, signing keys, and generated builds are outside this source repository. [Android SDK terms](https://developer.android.com/studio/terms) · [Google Play Core](https://developer.android.com/guide/playcore).

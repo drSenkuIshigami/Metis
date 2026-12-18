@@ -45,12 +45,14 @@ if not exist "%HOST_PY%" (
 set "BROWSERSLIST_ENV=modern"
 node node_modules\@angular\cli\bin\ng.js build --configuration production || goto :build_failed
 node tools\remove-woff.js || goto :build_failed
+node tools\copy-metis-notices.js .tmp/angular-dist || goto :build_failed
 call npm run electron:build || goto :build_failed
 node node_modules\electron-builder\cli.js --win portable --x64 --publish never "--config.electronDist=%TOOLS%\electron-win-x64" --config.directories.output=.tmp/metis-build || goto :build_failed
 
 set "STEP=building and verifying the Android APK"
 set "BROWSERSLIST_ENV="
 node node_modules\@angular\cli\bin\ng.js build --configuration productionWeb || goto :build_failed
+node tools\copy-metis-notices.js dist || goto :build_failed
 call npm run sync:android || goto :build_failed
 call "%GRADLE%" -p android --no-daemon --console plain --init-script "%TOOLS%\google-cdn.init.gradle" :app:assemblePlayDebug || goto :build_failed
 set "APK=android\app\build\outputs\apk\play\debug\app-play-debug.apk"

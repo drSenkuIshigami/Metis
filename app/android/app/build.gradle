@@ -39,7 +39,7 @@ android {
         minSdkVersion 24
         targetSdkVersion 36
         compileSdk 36
-        versionCode 20_03_02_9000
+        versionCode = (System.getenv("METIS_VERSION_CODE") ?: "2003029000").toInteger()
         versionName "20.3.2"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders = [
@@ -51,9 +51,15 @@ android {
         ]
     }
 
-    signingConfigs{
+    def uploadKey = System.getenv("METIS_UPLOAD_KEYSTORE")
+    def signingValues = [uploadKey, System.getenv("RELEASE_KEYSTORE_PASSWORD"),
+        System.getenv("RELEASE_KEYSTORE_ALIAS"), System.getenv("RELEASE_KEY_PASSWORD")]
+    if (signingValues.any { it } && !signingValues.every { it }) {
+        throw new GradleException("Set all four Metis upload signing variables")
+    }
+    signingConfigs {
         release{
-            storeFile file("../../keystore.jks")
+            if (uploadKey) storeFile file(uploadKey)
             storePassword System.getenv("RELEASE_KEYSTORE_PASSWORD")
             keyAlias System.getenv("RELEASE_KEYSTORE_ALIAS")
             keyPassword System.getenv("RELEASE_KEY_PASSWORD")
@@ -74,7 +80,7 @@ android {
                 buildConfigField "String", key, value.toString()
             }
 
-            signingConfig signingConfigs.release
+            if (uploadKey) signingConfig signingConfigs.release
             // Minification is deliberately OFF.
             //
             // Turning it on (#9766) produced a release build that crashes on
