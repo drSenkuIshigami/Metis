@@ -44,6 +44,7 @@ const consumeCertTrustApi = createOneShotApiConsumer<CertTrustElectronApi>(() =>
 }));
 
 const ea: ElectronAPI = {
+  startMetisWifiHost: () => ipcRenderer.invoke('METIS_WIFI_HOST'),
   on: (channel: string, listener: (...args: unknown[]) => void) => {
     // NOTE: there is no proper way to unsubscribe apart from unsubscribing all
     ipcRenderer.on(channel, toPayloadOnlyIpcListener(listener));

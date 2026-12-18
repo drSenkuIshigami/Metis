@@ -159,6 +159,7 @@ class CapacitorMainActivity : BridgeActivity() {
         // Register plugins before calling super.onCreate()
         registerPlugin(SafBridgePlugin::class.java)
         registerPlugin(WebDavHttpPlugin::class.java)
+        registerPlugin(com.superproductivity.plugins.webdavhttp.MetisWifiPlugin::class.java)
         registerPlugin(NavigationBarPlugin::class.java)
 
         // On Activity recreation (config change / process death) getIntent() still

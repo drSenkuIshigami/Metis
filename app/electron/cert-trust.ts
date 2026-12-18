@@ -1,6 +1,7 @@
 import { App, ipcMain } from 'electron';
 import { warn } from 'electron-log/main';
 import { IPC } from './shared-with-frontend/ipc-events.const';
+import { matchesMetisWifiHost, verifyMetisWifiCertificate } from './metis-wifi-host';
 import {
   getUrlHost,
   isCertErrorTrusted,
@@ -24,7 +25,12 @@ export const initCertTrust = (appIN: App): void => {
     trustedHosts = toTrustedHostSet(payload);
   });
 
-  appIN.on('certificate-error', (event, _webContents, url, err, _cert, callback) => {
+  appIN.on('certificate-error', (event, _webContents, url, err, cert, callback) => {
+    if (matchesMetisWifiHost(url)) {
+      event.preventDefault();
+      callback(verifyMetisWifiCertificate(url, cert.data));
+      return;
+    }
     const host = getUrlHost(url);
     if (isCertErrorTrusted(url, trustedHosts)) {
       warn(`Accepting certificate error for configured host ${host}: ${err}`);

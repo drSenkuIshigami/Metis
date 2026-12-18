@@ -35,6 +35,13 @@ node node_modules\ts-patch\bin\ts-patch.js install || goto :build_failed
 call npm run prebuild || goto :build_failed
 
 set "STEP=building the Windows executable"
+set "HOST_PY=%OUTPUT%\lan-sync-env\Scripts\python.exe"
+if not exist "%HOST_PY%" (
+  echo Create the Wi-Fi host Python environment first using lan-sync\README.md.
+  goto :build_failed
+)
+"%HOST_PY%" -m pip install --index-url https://pypi.org/simple -r "%ROOT%lan-sync\requirements.txt" || goto :build_failed
+"%HOST_PY%" -m PyInstaller --noconfirm --onedir --name metis-wifi-host --collect-all wsgidav --distpath "%OUTPUT%\wifi-host-dist" --workpath "%OUTPUT%\wifi-host-build" --specpath "%OUTPUT%\wifi-host-build" "%ROOT%lan-sync\desktop_host.py" || goto :build_failed
 set "BROWSERSLIST_ENV=modern"
 node node_modules\@angular\cli\bin\ng.js build --configuration production || goto :build_failed
 node tools\remove-woff.js || goto :build_failed

@@ -50,6 +50,9 @@ import { FocusButtonComponent } from './focus-button/focus-button.component';
 import { EmlDropDirective } from '../../core/drop-paste-input/eml-drop.directive';
 import { wheelDeltaPx } from '../../util/wheel-delta-px';
 import { openSyncSettingsDialog } from '../../imex/sync/open-sync-settings-dialog';
+import { MetisWifiDialogComponent } from '../../imex/sync/metis-wifi-dialog.component';
+import { IS_ELECTRON } from '../../app.constants';
+import { IS_ANDROID_NATIVE } from '../../util/is-native-platform';
 
 /**
  * How long a reveal keeps re-asserting its edge while the row's own box is
@@ -85,6 +88,10 @@ const ACTION_ROW_REVEAL_PIN_MS = 400;
   ],
 })
 export class MainHeaderComponent implements OnDestroy {
+  readonly showWifiSync = IS_ELECTRON || IS_ANDROID_NATIVE;
+  openWifiSync(): void {
+    this.matDialog.open(MetisWifiDialogComponent);
+  }
   private readonly _elRef = inject(ElementRef<HTMLElement>);
   private readonly _destroyRef = inject(DestroyRef);
   private _teleportedNav: HTMLElement | null = null;

@@ -121,6 +121,13 @@
           }
         </div>
 
+        @if (showWifiSync) {
+          <button mat-icon-button class="secondary-header-action"
+                  aria-label="Wi-Fi Sync" matTooltip="Wi-Fi Sync" (click)="openWifiSync()">
+            <mat-icon>wifi</mat-icon>
+          </button>
+        }
+
         @if (isSyncIconEnabled()) {
           <button
             class="sync-btn secondary-header-action"

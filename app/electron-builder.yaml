@@ -47,6 +47,9 @@ beforePack: ./tools/beforePack.js
 afterPack: ./tools/afterPack.js
 
 win:
+  extraResources:
+    - from: ../Phase-0/wifi-host-dist/metis-wifi-host
+      to: metis-wifi-host
   target:
     - target: nsis
       arch:

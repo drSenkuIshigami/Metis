@@ -28,8 +28,10 @@ import {
   AssistantAccessState,
 } from './shared-with-frontend/assistant-access.model';
 import { JiraElectronApi } from './shared-with-frontend/jira-request.model';
+import { MetisWifiHost } from './shared-with-frontend/metis-wifi-sync.model';
 
 export interface ElectronAPI {
+  startMetisWifiHost(): Promise<MetisWifiHost>;
   on(channel: string, listener: (...args: unknown[]) => void): void;
 
   // SYNC

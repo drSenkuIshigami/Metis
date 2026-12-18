@@ -1,0 +1,163 @@
+package com.superproductivity.plugins.webdavhttp
+
+import android.content.Context
+import android.util.Base64
+import androidx.activity.result.ActivityResult
+import com.getcapacitor.JSObject
+import com.getcapacitor.Plugin
+import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.ActivityCallback
+import com.getcapacitor.annotation.CapacitorPlugin
+import com.google.zxing.integration.android.IntentIntegrator
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.NetworkInterface
+import java.net.SocketTimeoutException
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
+import kotlinx.coroutines.*
+
+internal object MetisWifiTrust {
+    private fun preferences(context: Context) =
+        context.getSharedPreferences("metis_wifi", Context.MODE_PRIVATE)
+
+    fun saved(context: Context, key: String): String? = preferences(context).getString(key, null)
+
+    fun checkedUrl(value: String): String {
+        val url = value.toHttpUrl()
+        require(url.isHttps && url.port == 2347 && url.encodedPath == "/" &&
+            url.username.isEmpty() && url.password.isEmpty() && url.query == null &&
+            url.fragment == null && url.host.matches(Regex("[0-9.]+")))
+        require(InetAddress.getByName(url.host).isSiteLocalAddress)
+        return url.toString()
+    }
+
+    fun client(base: OkHttpClient, ca: String): OkHttpClient {
+        val cert = CertificateFactory.getInstance("X.509")
+            .generateCertificate(Base64.decode(ca, Base64.DEFAULT).inputStream()) as X509Certificate
+        cert.checkValidity()
+        require(cert.basicConstraints >= 0)
+        val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+            load(null)
+            setCertificateEntry("metis", cert)
+        }
+        val factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+        factory.init(store)
+        val trust = factory.trustManagers.filterIsInstance<X509TrustManager>().single()
+        val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+        return base.newBuilder().sslSocketFactory(tls.socketFactory, trust)
+            .followRedirects(false).followSslRedirects(false).build()
+    }
+
+    fun forRequest(context: Context, base: OkHttpClient, request: Request): OkHttpClient {
+        val savedUrl = saved(context, "url")?.toHttpUrl() ?: return base
+        val ca = saved(context, "ca") ?: return base
+        return if (request.url.scheme == savedUrl.scheme && request.url.host == savedUrl.host &&
+            request.url.port == savedUrl.port) client(base, ca) else base
+    }
+
+    fun verifyAndSave(context: Context, url: String, ca: String, id: String) {
+        val checked = checkedUrl(url)
+        val digest = MessageDigest.getInstance("SHA-256").digest(Base64.decode(ca, Base64.DEFAULT))
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        require(digest == id)
+        val probe = client(OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS).build(), ca)
+        probe.newCall(Request.Builder().url(checked).head().build()).execute().use {
+            require(it.code == 401) { "The paired host did not answer as expected." }
+        }
+        require(preferences(context).edit().putString("url", checked).putString("ca", ca)
+            .putString("id", id).commit())
+    }
+}
+
+@CapacitorPlugin(name = "MetisWifi")
+class MetisWifiPlugin : Plugin() {
+    @PluginMethod
+    fun scan(call: PluginCall) {
+        val intent = IntentIntegrator(activity)
+            .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+            .setPrompt("Scan the Metis Wi-Fi Sync QR code")
+            .setBeepEnabled(false).createScanIntent()
+        startActivityForResult(call, intent, "scanResult")
+    }
+
+    @ActivityCallback
+    private fun scanResult(call: PluginCall, result: ActivityResult) {
+        val scanned = IntentIntegrator.parseActivityResult(result.resultCode, result.data)
+        val text = scanned?.contents
+        if (text == null) call.resolve(JSObject())
+        else call.resolve(JSObject().put("text", text))
+    }
+
+    @PluginMethod
+    fun pair(call: PluginCall) {
+        GlobalScope.launch(Dispatchers.IO) {
+            try {
+                MetisWifiTrust.verifyAndSave(context, call.getString("url") ?: "",
+                    call.getString("ca") ?: "", call.getString("id") ?: "")
+                call.resolve()
+            } catch (_: Exception) {
+                call.reject("Unable to verify the paired Windows host.")
+            }
+        }
+    }
+
+    @PluginMethod
+    fun discover(call: PluginCall) {
+        GlobalScope.launch(Dispatchers.IO) {
+            val id = MetisWifiTrust.saved(context, "id")
+            val ca = MetisWifiTrust.saved(context, "ca")
+            if (id == null || ca == null) {
+                call.resolve(JSObject())
+                return@launch
+            }
+            try {
+                val url = DatagramSocket().use { socket ->
+                    socket.broadcast = true
+                    socket.soTimeout = 2000
+                    val query = "metis-discover:$id".toByteArray()
+                    val broadcasts = NetworkInterface.getNetworkInterfaces().toList()
+                        .flatMap { it.interfaceAddresses }
+                        .mapNotNull { it.broadcast }.toSet() + InetAddress.getByName("255.255.255.255")
+                    broadcasts.forEach { destination ->
+                        runCatching { socket.send(DatagramPacket(query, query.size, destination, 2346)) }
+                    }
+                    val buffer = ByteArray(1024)
+                    var found: String? = null
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+                    while (found == null && System.nanoTime() < deadline) {
+                        val response = DatagramPacket(buffer, buffer.size)
+                        try {
+                            socket.receive(response)
+                            val data = JSONObject(String(response.data, 0, response.length))
+                            if (data.optString("id") == id) {
+                                val candidate = MetisWifiTrust.checkedUrl(data.getString("url"))
+                                if (candidate.toHttpUrl().host == response.address.hostAddress) found = candidate
+                            }
+                        } catch (_: SocketTimeoutException) {
+                            break
+                        }
+                    }
+                    found
+                } ?: MetisWifiTrust.saved(context, "url") ?: error("No host")
+                MetisWifiTrust.verifyAndSave(context, url, ca, id)
+                call.resolve(JSObject().put("url", url))
+            } catch (_: Exception) {
+                call.resolve(JSObject())
+            }
+        }
+    }
+}

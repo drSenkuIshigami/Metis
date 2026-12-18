@@ -187,7 +187,7 @@ class WebDavHttpPlugin : Plugin() {
         val request = requestBuilder.build()
 
         // Execute request
-        client.newCall(request).execute().use { response ->
+        MetisWifiTrust.forRequest(context, client, request).newCall(request).execute().use { response ->
             // Get response headers
             val responseHeaders = JSObject()
             response.headers.forEach { (name, value) ->

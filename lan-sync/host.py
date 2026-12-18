@@ -96,9 +96,21 @@ def main():
         parser.error("Enter a nonempty ASCII password.")
 
     state = Path(__file__).resolve().parents[1] / "Phase-0" / "lan-sync"
+    server, ca = create_server(state, args.address, args.port, password)
+    print(f"WebDAV URL: https://{args.address}:{args.port}/", flush=True)
+    print(f"Username: metis | CA certificate: {ca}", flush=True)
+    try:
+        server.start()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.stop()
+
+
+def create_server(state, address, port, password):
     data = state / "data"
     data.mkdir(parents=True, exist_ok=True)
-    ca, cert, key = certificate_files(state, args.address)
+    ca, cert, key = certificate_files(state, address)
     app = WsgiDAVApp({
         "provider_mapping": {"/": DigestFilesystemProvider(str(data))},
         "simple_dc": {"user_mapping": {"*": {"metis": {"password": password}}}},
@@ -117,16 +129,9 @@ def main():
         "verbose": 1,
     })
     # Keep conditional writes and reads serialized on the local filesystem.
-    server = Server((str(args.address), args.port), app, numthreads=1)
+    server = Server((str(address), port), app, numthreads=1)
     server.ssl_adapter = BuiltinSSLAdapter(str(cert), str(key))
-    print(f"WebDAV URL: https://{args.address}:{args.port}/", flush=True)
-    print(f"Username: metis | CA certificate: {ca}", flush=True)
-    try:
-        server.start()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.stop()
+    return server, ca
 
 
 if __name__ == "__main__":
