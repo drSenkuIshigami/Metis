@@ -22,6 +22,7 @@ import java.net.SocketTimeoutException
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.cert.CertificateFactory
+import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
@@ -59,6 +60,40 @@ internal object MetisWifiTrust {
         val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
         return base.newBuilder().sslSocketFactory(tls.socketFactory, trust)
             .followRedirects(false).followSslRedirects(false).build()
+    }
+
+    fun redeem(code: String): JSObject {
+        val match = Regex("^M2:([0-9.]{7,15}):([A-Za-z0-9_-]{22})\\.([A-Za-z0-9_-]{43})$")
+            .matchEntire(code) ?: throw IllegalArgumentException("Invalid pairing code.")
+        val url = checkedUrl("https://${match.groupValues[1]}:2347/")
+        val token = match.groupValues[2]
+        val pin = Base64.decode(match.groupValues[3], Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        val trust = object : X509TrustManager {
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {
+                throw CertificateException("Client certificates are unsupported.")
+            }
+            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+                val cert = chain.firstOrNull() ?: throw CertificateException("Missing certificate.")
+                cert.checkValidity()
+                val digest = MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+                if (!MessageDigest.isEqual(digest, pin)) {
+                    throw CertificateException("Pairing certificate does not match.")
+                }
+            }
+        }
+        val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+        val client = OkHttpClient.Builder().sslSocketFactory(tls.socketFactory, trust)
+            .followRedirects(false).followSslRedirects(false)
+            .connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build()
+        val request = Request.Builder().url(url + "metis-pair")
+            .header("Authorization", "Bearer $token").build()
+        client.newCall(request).execute().use { response ->
+            require(response.isSuccessful)
+            val data = JSObject(response.body?.string() ?: error("Empty pairing response."))
+            require(data.getString("url") == url)
+            return data
+        }
     }
 
     fun forRequest(context: Context, base: OkHttpClient, request: Request): OkHttpClient {
@@ -100,6 +135,17 @@ class MetisWifiPlugin : Plugin() {
         val text = scanned?.contents
         if (text == null) call.resolve(JSObject())
         else call.resolve(JSObject().put("text", text))
+    }
+
+    @PluginMethod
+    fun redeem(call: PluginCall) {
+        GlobalScope.launch(Dispatchers.IO) {
+            try {
+                call.resolve(MetisWifiTrust.redeem(call.getString("code") ?: ""))
+            } catch (_: Exception) {
+                call.reject("Could not verify the QR pairing connection.")
+            }
+        }
     }
 
     @PluginMethod

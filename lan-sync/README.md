@@ -2,7 +2,7 @@
 
 ## Integrated pairing
 
-Build both apps with `Build-Metis.bat` and install the new APK over the previous Metis APK. Connect both devices to the same Wi-Fi or hotspot. Select the Wi-Fi icon in the Windows Metis header to start its local host, then select **Sync now**. In Android Metis, select the Wi-Fi icon and **Scan QR code**. Scan the code shown in Windows. The code includes the host's public CA and generated sync credentials, so keep it private and only scan it on your own device.
+Build both apps with `Build-Metis.bat` and install the new APK over the previous Metis APK. Connect both devices to the same Wi-Fi or hotspot. Select the Wi-Fi icon in the Windows Metis header to start its local host, then select **Sync now**. In Android Metis, select the Wi-Fi icon and **Scan QR code**. Scan the code shown in Windows. The compact QR contains a host address, a secret pairing token, and a TLS certificate fingerprint. Android verifies the fingerprint before requesting the sync credentials over HTTPS. Keep the QR private and scan it only on your own device.
 
 The host starts inside the Windows app. Allow the Windows Firewall prompt on the local network if it appears. For subsequent syncs, open Wi-Fi Sync on Windows and select the Wi-Fi icon on Android. The paired phone searches the local network and verifies the saved CA before connecting. Scanning another QR code is available if discovery is unavailable.
 

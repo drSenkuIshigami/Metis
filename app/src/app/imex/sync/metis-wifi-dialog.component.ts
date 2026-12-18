@@ -16,6 +16,7 @@ import { IS_ELECTRON } from '../../app.constants';
 
 const wifi = registerPlugin<{
   scan(): Promise<{ text?: string }>;
+  redeem(options: { code: string }): Promise<MetisWifiPairing>;
   pair(options: { url: string; ca: string; id: string }): Promise<void>;
   discover(): Promise<{ url?: string }>;
 }>('MetisWifi');
@@ -34,7 +35,7 @@ const PAIR_URL = 'metis-wifi-paired-url';
         <img
           [src]="pairing.qr"
           alt="Metis pairing QR code"
-          style="display:block; width:min(320px, 100%); margin:auto; background:white"
+          style="display:block; width:min(420px, 100%); margin:auto; background:white"
         />
       }
       @if (status()) {
@@ -132,7 +133,9 @@ export class MetisWifiDialogComponent implements OnInit {
     try {
       const { text } = await wifi.scan();
       if (!text) return;
-      const pairing = JSON.parse(text) as MetisWifiPairing;
+      const pairing = text.startsWith('M2:')
+        ? await wifi.redeem({ code: text })
+        : (JSON.parse(text) as MetisWifiPairing);
       if (
         pairing.v !== 1 ||
         pairing.userName !== 'metis' ||
