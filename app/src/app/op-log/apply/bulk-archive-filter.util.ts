@@ -84,13 +84,19 @@ export const filterTaskIdArraysFromTagOrProjectPayload = (
 const TASK_FEATURE_KEY = 'tasks';
 type TaskEntityMap = Record<string, unknown>;
 
-const harvestSubTaskIdsFromTaskLike = (taskLike: unknown, sink: Set<string>): void => {
-  if (!taskLike || typeof taskLike !== 'object') return;
+const harvestSubTaskIdsFromTaskLike = (
+  taskLike: unknown,
+  sink: Set<string>,
+  visited: Set<object> = new Set(),
+): void => {
+  if (!taskLike || typeof taskLike !== 'object' || visited.has(taskLike)) return;
+  visited.add(taskLike);
   const subTasks = (taskLike as { subTasks?: unknown }).subTasks;
   if (Array.isArray(subTasks)) {
     for (const st of subTasks) {
       const id = (st as { id?: unknown } | null)?.id;
       if (typeof id === 'string') sink.add(id);
+      harvestSubTaskIdsFromTaskLike(st, sink, visited);
     }
   }
   const subTaskIds = (taskLike as { subTaskIds?: unknown }).subTaskIds;
@@ -139,25 +145,28 @@ const harvestTaskEntityMapSubTaskIdsForParents = (
     includeParentIdBackRefs: boolean;
   },
 ): void => {
-  if (parentIds.size === 0) return;
-
-  for (const parentId of parentIds) {
-    harvestSubTaskIdsFromTaskLike(entityMap[parentId], sink);
+  const children = new Map<string, string[]>();
+  if (options.includeParentIdBackRefs) {
+    for (const taskLike of Object.values(entityMap)) {
+      if (!taskLike || typeof taskLike !== 'object') continue;
+      const task = taskLike as { id?: unknown; parentId?: unknown };
+      if (typeof task.id !== 'string' || typeof task.parentId !== 'string') continue;
+      const siblings = children.get(task.parentId) ?? [];
+      siblings.push(task.id);
+      children.set(task.parentId, siblings);
+    }
   }
-
-  if (!options.includeParentIdBackRefs) return;
-
-  // Mirror deleteTaskHelper's defensive path: the parent payload/subTaskIds can
-  // be stale while child.parentId is already present in state.
-  for (const taskLike of Object.values(entityMap)) {
-    if (!taskLike || typeof taskLike !== 'object') continue;
-    const task = taskLike as { id?: unknown; parentId?: unknown };
-    if (
-      typeof task.id === 'string' &&
-      typeof task.parentId === 'string' &&
-      parentIds.has(task.parentId)
-    ) {
-      sink.add(task.id);
+  const seen = new Set<string>();
+  const pending = [...parentIds];
+  while (pending.length) {
+    const parentId = pending.pop()!;
+    if (seen.has(parentId)) continue;
+    seen.add(parentId);
+    const found = new Set<string>(children.get(parentId) ?? []);
+    harvestSubTaskIdsFromTaskLike(entityMap[parentId], found);
+    for (const id of found) {
+      sink.add(id);
+      if (!seen.has(id)) pending.push(id);
     }
   }
 };

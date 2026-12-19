@@ -212,9 +212,6 @@ export class TaskRepeatCfgWriteService {
     // The schedule dialog only offers "Repeat" for top-level tasks that are
     // not linked to an issue, and edits the existing config of a task that
     // already repeats.
-    if (task.parentId) {
-      return invalid('Subtasks cannot repeat');
-    }
     if (task.issueId) {
       return invalid('Tasks linked to an issue cannot repeat');
     }
@@ -366,6 +363,7 @@ export class TaskRepeatCfgWriteService {
           DEFAULT_GLOBAL_CONFIG.reminder.defaultTaskRemindOption)
         : undefined,
       shouldInheritSubtasks: task.subTaskIds.length > 0,
+      parentTaskId: task.parentId,
       title: task.title,
       notes: task.notes || undefined,
       tagIds: unique(task.tagIds),

@@ -1,3 +1,5 @@
+import { selectTaskEntities } from '../store/task.selectors';
+import { wouldCreateTaskCycle } from '../util/task-hierarchy';
 import { PLAINSPACE_PROJECT_ROWS } from '../../plainspace/plainspace-shared-task.model';
 import { TaskMultiDragService } from '../task-multi-drag.service';
 import { TaskGroupDragPreviewComponent } from '../task-group-drag-preview/task-group-drag-preview.component';
@@ -158,6 +160,7 @@ export class TaskListComponent implements OnDestroy, AfterViewInit {
   listId = input.required<TaskListId>();
   listModelId = input.required<ListModelId>();
   parentId = input<string | undefined>(undefined);
+  private readonly _hierarchyEntities = this._store.selectSignal(selectTaskEntities);
   // Tag id of the group this list renders in the grouped work view.
   // `undefined` (default) = not inside the grouped view; `null` = a non-tag
   // group or a no-single-tag bucket ('Unknown tag' / a title shared by multiple
@@ -312,6 +315,11 @@ export class TaskListComponent implements OnDestroy, AfterViewInit {
     const targetModelId = drop.data.listModelId;
     const targetListId = drop.data.listId;
     const isSubtask = !!task.parentId;
+    if (
+      targetListId === 'SUB' &&
+      wouldCreateTaskCycle(task.id, targetModelId, this._hierarchyEntities())
+    )
+      return false;
 
     if (targetModelId === 'OVERDUE' || targetModelId === 'LATER_TODAY') {
       return false;

@@ -1216,7 +1216,7 @@ describe('TaskContextMenuInnerComponent', () => {
   });
 
   describe('addSubTask()', () => {
-    it('requests the inline subtask input for the parent task', () => {
+    it('requests a child input on the selected nested task', () => {
       component.task = {
         id: 'SUB_ID',
         title: 'Subtask',
@@ -1227,7 +1227,7 @@ describe('TaskContextMenuInnerComponent', () => {
 
       component.addSubTask();
 
-      expect(addSubtaskInputService.requestOpen).toHaveBeenCalledWith('PARENT_ID');
+      expect(addSubtaskInputService.requestOpen).toHaveBeenCalledWith('SUB_ID');
     });
   });
 

@@ -1,3 +1,4 @@
+import { collectTaskSubtreeIds } from './util/task-hierarchy';
 import { inject, Injectable } from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
 import { Store } from '@ngrx/store';
@@ -37,8 +38,15 @@ export class RestoreArchivedTaskService {
    * is nothing to restore: not in the archive, or already active.
    */
   findRestorableTask(task: Task, archive: TaskArchive): Task | null {
-    const rootId = task.parentId || task.id;
-    return this.isActive(task) ? null : (archive.entities[rootId] ?? null);
+    let root =
+      archive.entities[task.id] ??
+      (task.parentId ? archive.entities[task.parentId] : undefined);
+    const visited = new Set<string>();
+    while (root?.parentId && !visited.has(root.id)) {
+      visited.add(root.id);
+      root = archive.entities[root.parentId];
+    }
+    return this.isActive(task) ? null : (root ?? null);
   }
 
   /** Resolves true when the confirmed task is active and can be opened. */
@@ -69,11 +77,12 @@ export class RestoreArchivedTaskService {
     if (this.isActive(displayedTask)) {
       return true;
     }
-    const task = archive.entities[displayedTask.id];
+    const task = this.findRestorableTask(displayedTask, archive);
     if (!task) {
       return false;
     }
-    const subTasks = (task.subTaskIds ?? [])
+    const subTasks = collectTaskSubtreeIds([task.id], archive.entities)
+      .filter((id) => id !== task.id)
       .map((id) => archive.entities[id])
       .filter((sub): sub is Task => !!sub);
     // Read after the archive load so a restore confirmed across midnight still

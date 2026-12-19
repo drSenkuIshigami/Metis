@@ -169,7 +169,7 @@ export class TaskRepeatCfgService {
     if (!taskRepeatCfg) {
       return;
     }
-    const task = this._getTaskFromRepeatCfg(taskRepeatCfg, dateStr, false);
+    const task = await this._getTaskFromRepeatCfg(taskRepeatCfg, dateStr, false);
     const skippedDates = taskRepeatCfg.deletedInstanceDates ?? [];
     [
       // Skip first: an interrupted detach then loses the occurrence instead of
@@ -249,17 +249,19 @@ export class TaskRepeatCfgService {
     // Noon, like the series' own copies: `created` labels the repeat day.
     created.setHours(12, 0, 0, 0);
     const task: Task = {
-      ...this._getTaskFromRepeatCfg(taskRepeatCfg, dayStr, true),
+      ...(await this._getTaskFromRepeatCfg(taskRepeatCfg, dayStr, true)),
       created: created.getTime(),
     };
     // Built before the first dispatch, so the copy's ops go out back to back.
     const actions = [
       this._getAddTaskAction(taskRepeatCfg, task),
-      ...(await this._getAddToSectionsOfPreviousInstance(
-        taskRepeatCfg,
-        task.id,
-        liveInstances,
-      )),
+      ...(task.parentId
+        ? []
+        : await this._getAddToSectionsOfPreviousInstance(
+            taskRepeatCfg,
+            task.id,
+            liveInstances,
+          )),
       // A past reminder is neither scheduled natively nor shown before the
       // caller's Done (mobile-notification.effects, reminder worker interval).
       ...this._getScheduleActions(taskRepeatCfg, task, created),
@@ -408,7 +410,7 @@ export class TaskRepeatCfgService {
       ];
     }
 
-    const task = this._getTaskFromRepeatCfg(taskRepeatCfg, targetDateStr, true);
+    const task = await this._getTaskFromRepeatCfg(taskRepeatCfg, targetDateStr, true);
     const taskWithTargetDates: Task = {
       ...task,
       // NOTE if moving this to top isCreateNew check above would not work as intended
@@ -426,11 +428,13 @@ export class TaskRepeatCfgService {
       this._getAddTaskAction(taskRepeatCfg, taskWithTargetDates),
       // A separate action, not part of addTask: older clients apply addTask
       // without placing the task in a section, but all of them handle this.
-      ...(await this._getAddToSectionsOfPreviousInstance(
-        taskRepeatCfg,
-        taskWithTargetDates.id,
-        existingTaskInstances,
-      )),
+      ...(taskWithTargetDates.parentId
+        ? []
+        : await this._getAddToSectionsOfPreviousInstance(
+            taskRepeatCfg,
+            taskWithTargetDates.id,
+            existingTaskInstances,
+          )),
       updateTaskRepeatCfg({
         taskRepeatCfg: {
           id: taskRepeatCfg.id,
@@ -506,7 +510,8 @@ export class TaskRepeatCfgService {
   private _getAddTaskAction(
     taskRepeatCfg: TaskRepeatCfg,
     task: Task,
-  ): ReturnType<typeof TaskSharedActions.addTask> {
+  ): ReturnType<typeof TaskSharedActions.addTask> | ReturnType<typeof addSubTask> {
+    if (task.parentId) return addSubTask({ task, parentId: task.parentId });
     return TaskSharedActions.addTask({
       task,
       // Use the repeat config's projectId when available to ensure the task
@@ -563,29 +568,36 @@ export class TaskRepeatCfgService {
     if (!taskRepeatCfg.shouldInheritSubtasks || !taskRepeatCfg.subTaskTemplates) {
       return [];
     }
-    return taskRepeatCfg.subTaskTemplates.map((subTask, i) =>
-      addSubTask({
-        task: this._taskService.createNewTaskWithDefaults({
-          title: subTask.title,
-          id: getId(i),
-          additional: {
-            notes: subTask.notes ?? '',
-            timeEstimate: subTask.timeEstimate ?? 0,
-            parentId: parent.id,
-            projectId: taskRepeatCfg.projectId || undefined,
-            isDone: false, // Always start fresh
-          },
-        }),
-        parentId: parent.id,
-      }),
-    );
+    const created: Task[] = [];
+    return taskRepeatCfg.subTaskTemplates.map((subTask, i) => {
+      const parentTask =
+        subTask.parentIndex === undefined
+          ? parent
+          : (created[subTask.parentIndex] ?? parent);
+      const task = this._taskService.createNewTaskWithDefaults({
+        title: subTask.title,
+        id: getId(i),
+        additional: {
+          notes: subTask.notes ?? '',
+          timeEstimate: subTask.timeEstimate ?? 0,
+          parentId: parentTask.id,
+          projectId: taskRepeatCfg.projectId || undefined,
+          isDone: false,
+        },
+      });
+      created.push(task);
+      return addSubTask({ task, parentId: parentTask.id });
+    });
   }
 
-  private _getTaskFromRepeatCfg(
+  private async _getTaskFromRepeatCfg(
     taskRepeatCfg: TaskRepeatCfg,
     dueDay: string,
     isLinkedToSeries: boolean,
-  ): Task {
+  ): Promise<Task> {
+    const parent = taskRepeatCfg.parentTaskId
+      ? await firstValueFrom(this._taskService.getByIdOnce$(taskRepeatCfg.parentTaskId))
+      : undefined;
     return this._taskService.createNewTaskWithDefaults({
       title: taskRepeatCfg.title,
       // The series recognises its instances by `repeatCfgId` and the
@@ -596,7 +608,8 @@ export class TaskRepeatCfgService {
         ...(isLinkedToSeries ? { repeatCfgId: taskRepeatCfg.id } : {}),
         timeEstimate: taskRepeatCfg.defaultEstimate || 0,
         priority: getTaskPriority(taskRepeatCfg.priority),
-        projectId: taskRepeatCfg.projectId || undefined,
+        ...(parent && { parentId: parent.id }),
+        projectId: parent?.projectId ?? taskRepeatCfg.projectId ?? undefined,
         notes: taskRepeatCfg.notes || '',
         dueDay,
         deadlineDay: getRepeatDeadlineDay(taskRepeatCfg, dueDay),

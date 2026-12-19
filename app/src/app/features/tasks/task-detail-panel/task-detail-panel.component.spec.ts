@@ -1043,7 +1043,7 @@ describe('TaskDetailPanelComponent add sub-task', () => {
     expect(component.isAddSubtaskInputVisible()).toBe(true);
   });
 
-  it('creates a sibling directly when adding a subtask from a subtask panel', () => {
+  it('opens a child draft when adding a subtask from a nested task panel', () => {
     const subFixture = TestBed.createComponent(TaskDetailPanelComponent);
     const subComponent = subFixture.componentInstance;
     subFixture.componentRef.setInput('task', {
@@ -1056,8 +1056,8 @@ describe('TaskDetailPanelComponent add sub-task', () => {
 
     subComponent.addSubTask();
 
-    expect(addSubTaskToSpy).toHaveBeenCalledWith('P');
-    expect(subComponent.isAddSubtaskInputVisible()).toBe(false);
+    expect(addSubTaskToSpy).not.toHaveBeenCalled();
+    expect(subComponent.isAddSubtaskInputVisible()).toBe(true);
   });
 
   it('drops an open draft when the sub-task section is collapsed', () => {

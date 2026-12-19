@@ -1,3 +1,6 @@
+import { findTaskCycleBreakIds } from '../util/task-hierarchy';
+import { mapSubTasksToTask, flattenTasks } from './task.selectors';
+import { deleteTaskHelper } from './task.reducer.util';
 /* eslint-disable @typescript-eslint/naming-convention */
 import { HideSubTasksMode, Task, TaskDetailTargetPanel, TaskState } from '../task.model';
 import { initialTaskState, taskReducer } from './task.reducer';
@@ -139,6 +142,72 @@ describe('Task Reducer', () => {
 
       expect(result.selectedTaskId).toBeNull();
       expect(result.taskDetailTargetPanel).toBeNull();
+    });
+  });
+
+  describe('unlimited task hierarchy', () => {
+    it('chooses the same task to break a synchronized cycle regardless of insertion order', () => {
+      const a = createTask('a', { parentId: 'b' });
+      const b = createTask('b', { parentId: 'c' });
+      const c = createTask('c', { parentId: 'a' });
+      expect(findTaskCycleBreakIds({ a, b, c })).toEqual(['a']);
+      expect(findTaskCycleBreakIds({ c, b, a })).toEqual(['a']);
+    });
+
+    it('creates and replays nested children, preserves fields in a serialized snapshot, and deletes a whole branch', () => {
+      let local = stateWithTasks;
+      const actions = [
+        fromActions.addSubTask({ task: createTask('level3'), parentId: 'subTask1' }),
+        fromActions.addSubTask({
+          task: createTask('level4', {
+            notes: 'deep note',
+            priority: 2,
+            dueDay: '2027-01-01',
+          }),
+          parentId: 'level3',
+        }),
+      ];
+      for (const action of actions) local = taskReducer(local, action);
+      let replayed = stateWithTasks;
+      for (const action of actions)
+        replayed = taskReducer(replayed, JSON.parse(JSON.stringify(action)));
+      expect(JSON.parse(JSON.stringify(replayed.entities))).toEqual(
+        JSON.parse(JSON.stringify(local.entities)),
+      );
+      const snapshot = JSON.parse(JSON.stringify(local)) as TaskState;
+      const projected = mapSubTasksToTask(snapshot.entities['task1']!, snapshot)!;
+      const flattened = flattenTasks([projected]);
+      expect(flattened.map((task) => task.id)).toEqual([
+        'task1',
+        'subTask1',
+        'level3',
+        'level4',
+        'subTask2',
+      ]);
+      expect(snapshot.entities['level4']?.notes).toBe('deep note');
+      expect(snapshot.entities['level4']?.dueDay).toBe('2027-01-01');
+      const afterDelete = deleteTaskHelper(snapshot, projected);
+      expect(afterDelete.ids).toEqual(['task2']);
+    });
+
+    it('rejects moving an ancestor underneath its descendant', () => {
+      const nested = taskReducer(
+        stateWithTasks,
+        fromActions.addSubTask({
+          task: createTask('level3'),
+          parentId: 'subTask1',
+        }),
+      );
+      const result = taskReducer(
+        nested,
+        fromActions.moveSubTask({
+          taskId: 'subTask1',
+          srcTaskId: 'task1',
+          targetTaskId: 'level3',
+          afterTaskId: null,
+        }),
+      );
+      expect(result).toBe(nested);
     });
   });
 

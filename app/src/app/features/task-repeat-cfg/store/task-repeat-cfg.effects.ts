@@ -541,6 +541,22 @@ export class TaskRepeatCfgEffects {
         ofType(...SUBTASK_TEMPLATE_ACTIONS),
         concatMap((action) => this._affectedParentIds$(action)),
         concatMap((parentId) =>
+          this._taskService.taskFeatureState$.pipe(
+            first(),
+            switchMap((state) => {
+              const ancestors: string[] = [];
+              const seen = new Set<string>();
+              let id: string | undefined = parentId;
+              while (id && !seen.has(id)) {
+                seen.add(id);
+                ancestors.push(id);
+                id = state.entities[id]?.parentId;
+              }
+              return from(ancestors);
+            }),
+          ),
+        ),
+        concatMap((parentId) =>
           this._taskService.getByIdOnce$(parentId).pipe(
             first(),
             switchMap((parent: Task | null) => {
@@ -592,9 +608,9 @@ export class TaskRepeatCfgEffects {
             }),
             filter((res): res is { cfg: TaskRepeatCfgCopy; newest: Task } => !!res),
             switchMap(({ cfg, newest }) =>
-              this._taskService.getByIdsLive$(newest.subTaskIds).pipe(
+              this._taskService.getByIdWithSubTaskData$(newest.id).pipe(
                 first(),
-                map((subs) => ({ cfg, newest, subs })),
+                map((task) => ({ cfg, newest, subs: task?.subTasks ?? [] })),
               ),
             ),
             mergeMap(({ cfg, subs }) => {
@@ -659,9 +675,9 @@ export class TaskRepeatCfgEffects {
                 }
 
                 if (newestLive) {
-                  return this._taskService.getByIdsLive$(newestLive.subTaskIds).pipe(
+                  return this._taskService.getByIdWithSubTaskData$(newestLive.id).pipe(
                     first(),
-                    map((subs) => ({ cfg, subs })),
+                    map((task) => ({ cfg, subs: task?.subTasks ?? [] })),
                   );
                 }
 
@@ -678,9 +694,10 @@ export class TaskRepeatCfgEffects {
                     const newest = arch.reduce((a, b) => (a.created > b.created ? a : b));
                     return from(this._taskArchiveService.load()).pipe(
                       map((archiveState) => {
-                        const subs = newest.subTaskIds
-                          .map((id) => archiveState.entities[id])
-                          .filter(Boolean) as unknown as Task[];
+                        const subs = this._toArchiveSubTasks(
+                          newest,
+                          archiveState.entities,
+                        );
                         return { cfg, subs };
                       }),
                     );
@@ -950,7 +967,8 @@ export class TaskRepeatCfgEffects {
       if (
         ai.title !== bi.title ||
         (ai.notes || '') !== (bi.notes || '') ||
-        (ai.timeEstimate || 0) !== (bi.timeEstimate || 0)
+        (ai.timeEstimate || 0) !== (bi.timeEstimate || 0) ||
+        ai.parentIndex !== bi.parentIndex
       ) {
         return false;
       }
@@ -994,14 +1012,42 @@ export class TaskRepeatCfgEffects {
   /**
    * Converts tasks to subtask templates with only essential fields
    */
+  private _toArchiveSubTasks(
+    root: Task,
+    entities: Record<string, Task | undefined>,
+  ): Task[] {
+    const seen = new Set([root.id]);
+    const visit = (task: Task): Task[] =>
+      task.subTaskIds.flatMap((id) => {
+        const child = entities[id];
+        if (!child || seen.has(id)) return [];
+        seen.add(id);
+        return [{ ...child, subTasks: visit(child) }];
+      });
+    return visit(root);
+  }
+
   private _toSubTaskTemplates(
     subs: Task[],
   ): NonNullable<TaskRepeatCfgCopy['subTaskTemplates']> {
-    return subs.map((st) => ({
-      title: st.title,
-      notes: st.notes,
-      timeEstimate: st.timeEstimate,
-    }));
+    const templates: NonNullable<TaskRepeatCfgCopy['subTaskTemplates']> = [];
+    const seen = new Set<string>();
+    const visit = (tasks: Task[], parentIndex?: number): void => {
+      for (const task of tasks) {
+        if (seen.has(task.id)) continue;
+        seen.add(task.id);
+        const index = templates.length;
+        templates.push({
+          title: task.title,
+          notes: task.notes,
+          timeEstimate: task.timeEstimate,
+          ...(parentIndex !== undefined && { parentIndex }),
+        });
+        visit((task as Task & { subTasks?: Task[] }).subTasks ?? [], index);
+      }
+    };
+    visit(subs);
+    return templates;
   }
 
   private _isLatestInstance(task: Task, cfg: TaskRepeatCfgCopy): boolean {

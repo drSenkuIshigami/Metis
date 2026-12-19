@@ -1,3 +1,4 @@
+import { collectTaskSubtreeIds } from './util/task-hierarchy';
 import { nanoid } from 'nanoid';
 import typia from 'typia';
 import { distinctUntilChanged, first, map, take, withLatestFrom } from 'rxjs/operators';
@@ -453,7 +454,9 @@ export class TaskService {
     this._taskTimeSync.clearOne(task.id);
     // Clear via subTaskIds (always present) not subTasks: the keyboard-delete path
     // passes a raw Task entity whose subTasks array is undefined (see #9280).
-    task.subTaskIds.forEach((id) => this._taskTimeSync.clearOne(id));
+    collectTaskSubtreeIds([task.id], this._taskEntities()).forEach((id) =>
+      this._taskTimeSync.clearOne(id),
+    );
     this._store.dispatch(TaskSharedActions.deleteTask({ task }));
   }
 
@@ -461,9 +464,7 @@ export class TaskService {
     // Store issue metadata in the sidecar *before* dispatching, so the
     // deleteIssueOnBulkTaskDelete$ effect can pick it up.
     const entities = this._taskEntities();
-    const affectedTaskIds = Array.from(
-      new Set(taskIds.flatMap((id) => [id, ...(entities[id]?.subTaskIds ?? [])])),
-    );
+    const affectedTaskIds = Array.from(new Set(collectTaskSubtreeIds(taskIds, entities)));
     const tasks = affectedTaskIds
       .map((id) => entities[id])
       .filter((task): task is Task => !!task);
@@ -494,15 +495,7 @@ export class TaskService {
       Object.prototype.hasOwnProperty.call(changedFields, 'projectId') &&
       task &&
       !task.parentId
-        ? unique([
-            ...task.subTaskIds,
-            ...Object.values(entities)
-              .filter(
-                (candidate): candidate is Task =>
-                  !!candidate && candidate.parentId === id,
-              )
-              .map((subTask) => subTask.id),
-          ])
+        ? collectTaskSubtreeIds([id], entities).filter((taskId) => taskId !== id)
         : undefined;
 
     this._store.dispatch(
@@ -916,9 +909,6 @@ export class TaskService {
   }
 
   moveToProject(task: TaskWithSubTasks, projectId: string): void {
-    if (!!task.parentId) {
-      throw new Error('Wrong task model');
-    }
     this._store.dispatch(
       TaskSharedActions.moveToOtherProject({ task, targetProjectId: projectId }),
     );

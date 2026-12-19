@@ -1,3 +1,4 @@
+import { removeTaskFromParentSideEffects } from '../../../features/tasks/store/task.reducer.util';
 import { Action, ActionReducer, MetaReducer } from '@ngrx/store';
 import { Update } from '@ngrx/entity';
 import { RootState } from '../../root-state';
@@ -13,6 +14,7 @@ import { Task, TaskWithSubTasks } from '../../../features/tasks/task.model';
 import { unique } from '../../../util/unique';
 import {
   ActionHandlerMap,
+  collectTaskAndSubTaskIds,
   enrichDeleteProjectAction,
   getProject,
   removeTasksFromAllTags,
@@ -53,9 +55,18 @@ const handleMoveToOtherProject = (
     ...(task.subTaskIds ?? []),
   ]);
   const currentProjectId = canonicalTask?.projectId ?? task.projectId;
-  const allTaskIds = unique([task.id, ...canonicalSubTaskIds]);
+  const allTaskIds = collectTaskAndSubTaskIds(state, [task.id], canonicalSubTaskIds);
 
   let updatedState = state;
+  if (canonicalTask?.parentId && currentProjectId !== targetProjectId) {
+    updatedState = {
+      ...updatedState,
+      [TASK_FEATURE_NAME]: removeTaskFromParentSideEffects(
+        updatedState[TASK_FEATURE_NAME],
+        canonicalTask,
+      ),
+    };
+  }
 
   // Remove tasks from current project if it exists
   if (currentProjectId && state[PROJECT_FEATURE_NAME].entities[currentProjectId]) {
@@ -81,6 +92,9 @@ const handleMoveToOtherProject = (
     id,
     changes: {
       projectId: targetProjectId,
+      ...(id === task.id &&
+        canonicalTask?.parentId &&
+        currentProjectId !== targetProjectId && { parentId: undefined }),
     },
   }));
 

@@ -27,8 +27,8 @@ describe('canConvertTaskToSubTask', () => {
     expect(canConvertTaskToSubTask({ ...eligible(), parentId: 'p1' })).toBe(false);
   });
 
-  it('rejects a task that already has subtasks', () => {
-    expect(canConvertTaskToSubTask({ ...eligible(), subTaskIds: ['s1'] })).toBe(false);
+  it('accepts a task that already has subtasks', () => {
+    expect(canConvertTaskToSubTask({ ...eligible(), subTaskIds: ['s1'] })).toBe(true);
   });
 
   it('rejects a repeating task', () => {
@@ -66,7 +66,7 @@ describe('canDropTaskIntoSubTaskList', () => {
   it('still rejects the other blocking fields', () => {
     expect(canDropTaskIntoSubTaskList({ ...eligible(), repeatCfgId: 'r1' })).toBe(false);
     expect(canDropTaskIntoSubTaskList({ ...eligible(), issueId: 'i1' })).toBe(false);
-    expect(canDropTaskIntoSubTaskList({ ...eligible(), subTaskIds: ['s1'] })).toBe(false);
+    expect(canDropTaskIntoSubTaskList({ ...eligible(), subTaskIds: ['s1'] })).toBe(true);
     // legacy reminder: unscheduleTask doesn't clear reminderId
     expect(canDropTaskIntoSubTaskList({ ...eligible(), reminderId: 'rem1' })).toBe(false);
   });
@@ -97,9 +97,9 @@ describe('canApplyConvertToSubTask', () => {
     ).toBe(false);
   });
 
-  it('rejects nesting under a task that is itself a subtask', () => {
+  it('accepts nesting under a task that is itself a subtask', () => {
     expect(canApplyConvertToSubTask(task, { id: 'p1', parentId: 'grandparent' })).toBe(
-      false,
+      true,
     );
   });
 

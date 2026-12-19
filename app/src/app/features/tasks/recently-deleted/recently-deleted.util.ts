@@ -1,3 +1,4 @@
+import { flattenTasks } from '../store/task.selectors';
 import { Action } from '@ngrx/store';
 import { Task, TaskWithSubTasks } from '../task.model';
 import { TaskSharedActions } from '../../../root-store/meta/task-shared.actions';
@@ -74,7 +75,7 @@ export const getRecentlyDeletedEntriesFromAction = (
   if (action.type === TaskSharedActions.deleteTask.type) {
     const { task } = action as ReturnType<typeof TaskSharedActions.deleteTask>;
     if (!isTaskLike(task)) return [];
-    const subTasks = Array.isArray(task.subTasks) ? task.subTasks : [];
+    const subTasks = flattenTasks([task]).slice(1);
     return createEntry(task, subTasks, deletedAt);
   }
 
@@ -101,7 +102,17 @@ export const getRecentlyDeletedEntriesFromAction = (
       const task = byId.get(id);
       // A subtask deleted together with its parent belongs to the parent's entry.
       if (!task || (task.parentId && deletedIds.has(task.parentId))) return [];
-      return createEntry(task, childrenByParentId.get(id) ?? [], deletedAt);
+      const descendants: Task[] = [];
+      const seen = new Set([id]);
+      const pending = [...(childrenByParentId.get(id) ?? [])];
+      while (pending.length) {
+        const child = pending.shift()!;
+        if (seen.has(child.id)) continue;
+        seen.add(child.id);
+        descendants.push(child);
+        pending.push(...(childrenByParentId.get(child.id) ?? []));
+      }
+      return createEntry(task, descendants, deletedAt);
     });
   }
 

@@ -1,3 +1,4 @@
+import { collectTaskSubtreeIds } from '../util/task-hierarchy';
 // HELPER
 // ------
 import {
@@ -36,8 +37,9 @@ export const reCalcTimesForParentIfParent = (
 export const reCalcTimeSpentForParentIfParent = (
   parentId: string,
   state: TaskState,
+  visited: ReadonlySet<string> = new Set(),
 ): TaskState => {
-  if (parentId) {
+  if (parentId && !visited.has(parentId)) {
     const parentTask = state.entities[parentId];
     if (!parentTask) {
       TaskLog.err(
@@ -64,7 +66,7 @@ export const reCalcTimeSpentForParentIfParent = (
         });
       }
     });
-    return taskAdapter.updateOne(
+    const updated = taskAdapter.updateOne(
       {
         id: parentId,
         changes: {
@@ -74,6 +76,13 @@ export const reCalcTimeSpentForParentIfParent = (
       },
       state,
     );
+    return parentTask.parentId
+      ? reCalcTimeSpentForParentIfParent(
+          parentTask.parentId,
+          updated,
+          new Set(visited).add(parentId),
+        )
+      : updated;
   } else {
     return state;
   }
@@ -83,7 +92,9 @@ export const reCalcTimeEstimateForParentIfParent = (
   parentId: string,
   state: TaskState,
   upd?: Update<TaskCopy>,
+  visited: ReadonlySet<string> = new Set(),
 ): TaskState => {
+  if (visited.has(parentId)) return state;
   const parentTask = state.entities[parentId];
   if (!parentTask) {
     TaskLog.err(
@@ -112,7 +123,7 @@ export const reCalcTimeEstimateForParentIfParent = (
   //     1000,
   // );
 
-  return taskAdapter.updateOne(
+  const updated = taskAdapter.updateOne(
     {
       id: parentId,
       changes: {
@@ -121,6 +132,14 @@ export const reCalcTimeEstimateForParentIfParent = (
     },
     state,
   );
+  return parentTask.parentId
+    ? reCalcTimeEstimateForParentIfParent(
+        parentTask.parentId,
+        updated,
+        undefined,
+        new Set(visited).add(parentId),
+      )
+    : updated;
 };
 
 export const updateDoneOnForTask = (upd: Update<Task>, state: TaskState): TaskState => {
@@ -214,7 +233,7 @@ const updateParentTimeSpentIncremental = (
     }
   }
 
-  return taskAdapter.updateOne(
+  const updated = taskAdapter.updateOne(
     {
       id: parentId,
       changes: {
@@ -224,6 +243,9 @@ const updateParentTimeSpentIncremental = (
     },
     state,
   );
+  return parent.parentId
+    ? reCalcTimeSpentForParentIfParent(parent.parentId, updated)
+    : updated;
 };
 
 export const updateTimeSpentForTask = (
@@ -290,6 +312,7 @@ export const updateTimeEstimateForTask = (
 export const deleteTaskHelper = (
   state: TaskState,
   taskToDelete: TaskWithSubTasks | Task,
+  isCopyTimesAfterLast = true,
 ): TaskState => {
   // #9946: without this, an id-less task makes the `parentId === taskToDelete.id`
   // subtask lookup below match every top-level task (whose parentId is also
@@ -307,7 +330,11 @@ export const deleteTaskHelper = (
   // PARENT TASK side effects
   // also delete from parent task if any
   if (taskToDelete.parentId) {
-    stateCopy = removeTaskFromParentSideEffects(stateCopy, taskToDelete, true);
+    stateCopy = removeTaskFromParentSideEffects(
+      stateCopy,
+      taskToDelete,
+      isCopyTimesAfterLast,
+    );
   }
 
   // SUB TASK side effects
@@ -337,7 +364,10 @@ export const deleteTaskHelper = (
   }
 
   // Combine both lists to ensure all subtasks are removed
-  const allSubTaskIds = [...new Set([...payloadSubTaskIds, ...stateSubTaskIds])];
+  const allSubTaskIds = collectTaskSubtreeIds(
+    [...payloadSubTaskIds, ...stateSubTaskIds],
+    state.entities,
+  ).filter((id) => id !== taskToDelete.id);
 
   if (allSubTaskIds.length > 0) {
     stateCopy = taskAdapter.removeMany(allSubTaskIds, stateCopy);

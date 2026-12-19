@@ -67,15 +67,19 @@ export const collectArchivedTaskEntityIds = (tasks: readonly unknown[]): string[
     return typeof id === 'string' && id !== '' ? [id] : [];
   });
   const ids = new Set<string>(topLevelIds);
-  for (const task of tasks) {
-    const taskLike = asArchivedTaskLike(task);
-    if (!taskLike) continue;
+  const visited = new Set<object>();
+  const pending = [...tasks].reverse();
+  while (pending.length) {
+    const taskLike = asArchivedTaskLike(pending.pop());
+    if (!taskLike || visited.has(taskLike)) continue;
+    visited.add(taskLike);
     for (const id of asArray(taskLike.subTaskIds)) {
       if (typeof id === 'string' && id !== '') ids.add(id);
     }
     for (const subTask of asArray(taskLike.subTasks)) {
       const id = asArchivedTaskLike(subTask)?.id;
       if (typeof id === 'string' && id !== '') ids.add(id);
+      pending.push(subTask);
     }
   }
   // The server rejects an op declaring more ids than this (INVALID_ENTITY_ID),

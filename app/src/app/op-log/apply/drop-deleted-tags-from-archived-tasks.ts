@@ -46,15 +46,18 @@ export const dropDeletedTagsFromArchivedTasks = (
 ): TaskWithSubTasks[] =>
   tasks.map((task) => {
     const subTasks = task?.subTasks ?? [];
+    const nested = subTasks.map((subTask) =>
+      subTask
+        ? dropDeletedTagsFromArchivedTasks(
+            [subTask as TaskWithSubTasks],
+            existingTagIds,
+          )[0]
+        : subTask,
+    );
     if (
       !hasMissingTag(task, existingTagIds) &&
-      !subTasks.some((st) => hasMissingTag(st, existingTagIds))
-    ) {
-      // Nothing deleted here; malformed entries are left to sanitizeTasksForArchiving.
+      nested.every((subTask, index) => subTask === subTasks[index])
+    )
       return task;
-    }
-    return {
-      ...keepExistingTags(task, existingTagIds),
-      subTasks: subTasks.map((st) => (st ? keepExistingTags(st, existingTagIds) : st)),
-    };
+    return { ...keepExistingTags(task, existingTagIds), subTasks: nested };
   });

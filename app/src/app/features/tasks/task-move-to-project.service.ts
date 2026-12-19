@@ -40,7 +40,7 @@ export class TaskMoveToProjectService {
     projectId: string,
     opts: { isSkipConfirm?: boolean } = {},
   ): Promise<boolean> {
-    if (projectId === task.projectId || task.parentId) {
+    if (projectId === task.projectId) {
       return false;
     }
     if (!task.repeatCfgId) {
@@ -77,7 +77,10 @@ export class TaskMoveToProjectService {
 
     // Only a single instance (probably just created): update the config directly.
     if (nonArchiveInstancesWithSubTasks.length === 1 && archiveInstances.length === 0) {
-      this._taskRepeatCfgService.updateTaskRepeatCfg(repeatCfg.id, { projectId });
+      this._taskRepeatCfgService.updateTaskRepeatCfg(repeatCfg.id, {
+        projectId,
+        ...(repeatCfg.parentTaskId && { parentTaskId: undefined }),
+      });
       this._taskService.moveToProject(task, projectId);
       return true;
     }
@@ -102,7 +105,10 @@ export class TaskMoveToProjectService {
       return false;
     }
 
-    this._taskRepeatCfgService.updateTaskRepeatCfg(repeatCfg.id, { projectId });
+    this._taskRepeatCfgService.updateTaskRepeatCfg(repeatCfg.id, {
+      projectId,
+      ...(repeatCfg.parentTaskId && { parentTaskId: undefined }),
+    });
     nonArchiveInstancesWithSubTasks.forEach((instance) => {
       this._taskService.moveToProject(instance, projectId);
     });

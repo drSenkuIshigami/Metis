@@ -47,6 +47,7 @@ describe('TaskDuplicateService', () => {
   beforeEach(() => {
     taskService = jasmine.createSpyObj<TaskService>('TaskService', [
       'add',
+      'addSubTaskTo',
       'createNewTaskWithDefaults',
     ]);
     store = jasmine.createSpyObj<Store>('Store', ['dispatch']);
@@ -278,15 +279,20 @@ describe('TaskDuplicateService', () => {
     ).toBe('high');
   });
 
-  it('does not duplicate a subtask', () => {
+  it('duplicates a nested task under the same parent', () => {
+    taskService.addSubTaskTo.and.returnValue('new-child');
     const result = service.duplicate({
       ...parentTask,
       parentId: 'another-parent',
+      subTaskIds: [],
+      subTasks: [],
     });
-
-    expect(result).toBeNull();
+    expect(result).toBe('new-child');
+    expect(taskService.addSubTaskTo).toHaveBeenCalledWith(
+      'another-parent',
+      jasmine.objectContaining({ title: 'Parent task (copy)' }),
+    );
     expect(taskService.add).not.toHaveBeenCalled();
-    expect(store.dispatch).not.toHaveBeenCalled();
   });
 
   it('does not duplicate a completed task', () => {

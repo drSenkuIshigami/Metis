@@ -33,6 +33,8 @@ export type MonthlyWeekOfMonth = 1 | 2 | 3 | 4 | -1;
 export type MonthlyWeekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 export interface TaskRepeatCfgCopy {
+  /** The active parent for independently repeating nested tasks. */
+  parentTaskId?: string;
   id: string;
   projectId: string | null;
   // TODO remove at some point
@@ -101,6 +103,8 @@ export interface TaskRepeatCfgCopy {
     title: string;
     timeEstimate?: number;
     notes?: string;
+    /** Index of the template parent; absent for a direct child. */
+    parentIndex?: number;
   }[];
   // Exception list for deleted instances (ISO date strings YYYY-MM-DD)
   deletedInstanceDates?: string[];

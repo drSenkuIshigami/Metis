@@ -89,35 +89,36 @@ export const sanitizeTasksForArchiving = (
   let droppedRootTasks = 0;
   let droppedSubTasks = 0;
 
-  const sanitizedTasks = tasksIn.flatMap((task) => {
-    if (!task || !isValidEntityId(task.id)) {
-      droppedRootTasks++;
+  const sanitize = (
+    task: TaskWithSubTasks,
+    visited: Set<string>,
+    isRoot: boolean,
+  ): TaskWithSubTasks[] => {
+    if (!task || !isValidEntityId(task.id) || visited.has(task.id)) {
+      if (isRoot) droppedRootTasks++;
+      else droppedSubTasks++;
       return [];
     }
-
-    const subTasks = (task.subTasks || []).filter((subTask) => {
-      const isValid = !!subTask && isValidEntityId(subTask.id);
-      if (!isValid) {
-        droppedSubTasks++;
-      }
-      return isValid;
-    });
-
-    // Keep subTaskIds in sync with the surviving subTasks so the archived
-    // parent cannot carry dangling references when subtasks are dropped.
-    const survivingSubTaskIds = new Set(subTasks.map((st) => st.id));
+    visited.add(task.id);
+    const subTasks = (task.subTasks || []).flatMap((subTask) =>
+      sanitize(subTask as TaskWithSubTasks, visited, false),
+    );
+    const surviving = new Set(subTasks.map((subTask) => subTask.id));
     const subTaskIds = Array.isArray(task.subTaskIds)
-      ? task.subTaskIds.filter((id) => survivingSubTaskIds.has(id))
+      ? task.subTaskIds.filter((id) => surviving.has(id))
       : [];
-
     return [
       {
         ...task,
+        ...(isRoot &&
+          task.parentId && { archivedParentId: task.parentId, parentId: undefined }),
         subTasks,
         subTaskIds,
       },
     ];
-  });
+  };
+  const visited = new Set<string>();
+  const sanitizedTasks = tasksIn.flatMap((task) => sanitize(task, visited, true));
 
   if (droppedRootTasks > 0 || droppedSubTasks > 0) {
     Log.warn(`[ArchiveService] ${logPrefix}: Dropped malformed archive payload tasks`, {

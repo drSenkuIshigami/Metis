@@ -34,44 +34,44 @@ export const isCalendarIssueTask = (task: Task | undefined): task is Task =>
   !!task.issueType &&
   (task.issueType === 'ICAL' || isPluginIssueProvider(task.issueType));
 
+// Resolve the same task entity at any depth. The path guard also makes a
+// malformed import or concurrent cycle safe to display.
+const mapTaskTree = (
+  task: Task,
+  entities: TaskState['entities'],
+  path: ReadonlySet<string> = new Set(),
+): TaskWithSubTasks => {
+  const nextPath = new Set(path).add(task.id);
+  const subTasks = task.subTaskIds.flatMap((id) => {
+    const child = entities[id];
+    if (!child || nextPath.has(id)) return [];
+    return [child.subTaskIds.length ? mapTaskTree(child, entities, nextPath) : child];
+  });
+  return { ...task, subTasks };
+};
+
 export const mapSubTasksToTask = (
   task: Task | null,
-  s: TaskState,
-): TaskWithSubTasks | null => {
-  if (!task) {
-    return null;
-  }
-  const subTasks: Task[] = [];
-  for (const id of task.subTaskIds) {
-    const subTask = s.entities[id];
-    if (subTask) {
-      subTasks.push(subTask);
-    } else {
-      devError('Task data not found for ' + id);
-    }
-  }
-  return {
-    ...task,
-    subTasks,
-  };
-};
+  s: Pick<TaskState, 'entities'>,
+): TaskWithSubTasks | null => (task ? mapTaskTree(task, s.entities) : null);
 
 export const flattenTasks = (tasksIN: TaskWithSubTasks[]): TaskWithSubTasks[] => {
   const flatTasks: TaskWithSubTasks[] = [];
-  tasksIN.forEach((task) => {
-    if (!task) {
-      return;
+  const seen = new Set<string>();
+  const stack: { task: Task; root: boolean }[] = tasksIN
+    .filter(Boolean)
+    .map((task) => ({ task, root: true }))
+    .reverse();
+  while (stack.length) {
+    const { task, root } = stack.pop()!;
+    if (seen.has(task.id)) continue;
+    seen.add(task.id);
+    const children = (task as TaskWithSubTasks).subTasks ?? [];
+    flatTasks.push(root ? (task as TaskWithSubTasks) : { ...task, subTasks: [] });
+    for (let i = children.length - 1; i >= 0; i--) {
+      if (children[i]) stack.push({ task: children[i], root: false });
     }
-    flatTasks.push(task);
-    if (task.subTasks && task.subTasks.length > 0) {
-      // NOTE: in order for the model to be identical we add an empty subTasks array
-      for (const subTask of task.subTasks) {
-        if (subTask !== null && subTask !== undefined) {
-          flatTasks.push({ ...subTask, subTasks: [] });
-        }
-      }
-    }
-  });
+  }
   return flatTasks;
 };
 
@@ -120,8 +120,7 @@ export const selectStartableTasks = createSelector(
     return s.ids
       .map((id) => s.entities[id])
       .filter(
-        (task): task is Task =>
-          !!task && !task.isDone && (!!task.parentId || task.subTaskIds.length === 0),
+        (task): task is Task => !!task && !task.isDone && task.subTaskIds.length === 0,
       );
   },
 );
@@ -329,60 +328,50 @@ const createStableTaskIdMapper = <T extends Task = Task>(): ((
 // whose entity ref AND resolved subtask refs are unchanged (SPAP-19 per-id cache).
 // Missing subtask entities are skipped (parity with legacy mapSubTasksToTasks /
 // subtasksByParentId shaping).
+const resolveTreeWithCache = (
+  task: Task,
+  entities: TaskState['entities'],
+  cache: TaskWithSubTasksCache,
+  seen: Set<string>,
+  path: ReadonlySet<string>,
+  childIds: readonly string[] = task.subTaskIds,
+): TaskWithSubTasks => {
+  seen.add(task.id);
+  const nextPath = new Set(path).add(task.id);
+  const subTasks = childIds.flatMap((id) => {
+    const child = entities[id];
+    if (!child || nextPath.has(id)) return [];
+    return [
+      child.subTaskIds.length
+        ? resolveTreeWithCache(child, entities, cache, seen, nextPath)
+        : child,
+    ];
+  });
+  const cached = cache.get(task.id);
+  if (cached && cached.task === task && fastArrayCompare(cached.subTasks, subTasks)) {
+    return cached.result;
+  }
+  const result = { ...task, subTasks };
+  cache.set(task.id, { task, subTasks, result });
+  return result;
+};
+
 const createStableWithSubTasksMapper = (): ((
   structure: readonly SnapshotStructureEntry[],
   entities: Record<string, Task | undefined>,
 ) => TaskWithSubTasks[]) => {
-  const cache = new Map<
-    string,
-    { task: Task; subTasks: Task[]; result: TaskWithSubTasks }
-  >();
+  const cache: TaskWithSubTasksCache = new Map();
   let prevResult: TaskWithSubTasks[] = [];
-  return (
-    structure: readonly SnapshotStructureEntry[],
-    entities: Record<string, Task | undefined>,
-  ): TaskWithSubTasks[] => {
-    const result: TaskWithSubTasks[] = [];
+  return (structure, entities) => {
     const seen = new Set<string>();
-    let changed = structure.length !== prevResult.length;
-    for (let i = 0; i < structure.length; i++) {
-      const entry = structure[i];
+    const result = structure.flatMap((entry) => {
       const task = entities[entry.id];
-      if (!task) {
-        changed = true;
-        continue;
-      }
-      seen.add(entry.id);
-      const subTasks: Task[] = [];
-      for (const sid of entry.subTaskIds) {
-        const sub = entities[sid];
-        if (sub) {
-          subTasks.push(sub);
-        }
-      }
-      const cached = cache.get(entry.id);
-      let built: TaskWithSubTasks;
-      if (cached && cached.task === task && fastArrayCompare(cached.subTasks, subTasks)) {
-        built = cached.result;
-      } else {
-        built = { ...task, subTasks };
-        cache.set(entry.id, { task, subTasks, result: built });
-      }
-      result.push(built);
-      if (!changed && prevResult[i] !== built) {
-        changed = true;
-      }
-    }
-    if (cache.size > seen.size) {
-      for (const key of cache.keys()) {
-        if (!seen.has(key)) {
-          cache.delete(key);
-        }
-      }
-    }
-    if (!changed) {
-      return prevResult;
-    }
+      return task
+        ? [resolveTreeWithCache(task, entities, cache, seen, new Set(), entry.subTaskIds)]
+        : [];
+    });
+    for (const key of cache.keys()) if (!seen.has(key)) cache.delete(key);
+    if (fastArrayCompare(prevResult, result)) return prevResult;
     prevResult = result;
     return result;
   };
@@ -847,51 +836,12 @@ export const mapIdsToTasksWithSubTasks = (
   entities: TaskState['entities'],
   cache: TaskWithSubTasksCache,
 ): TaskWithSubTasks[] => {
-  const result: TaskWithSubTasks[] = [];
   const seen = new Set<string>();
-  for (const id of ids) {
+  const result = ids.flatMap((id) => {
     const task = entities[id];
-    // Same filtering as the legacy selector: drop missing/deleted entities.
-    if (!task) {
-      continue;
-    }
-    seen.add(id);
-
-    // Resolve current subtask entities (same shaping as mapSubTasksToTask).
-    const subTasks: Task[] = [];
-    for (const subTaskId of task.subTaskIds) {
-      const subTask = entities[subTaskId];
-      if (subTask) {
-        subTasks.push(subTask);
-      } else {
-        devError('Task data not found for ' + subTaskId);
-      }
-    }
-
-    const cached = cache.get(id);
-    if (
-      cached &&
-      cached.task === task &&
-      cached.subTasks.length === subTasks.length &&
-      cached.subTasks.every((st, i) => st === subTasks[i])
-    ) {
-      // Nothing referentially changed → reuse the exact previous object.
-      result.push(cached.result);
-    } else {
-      const built: TaskWithSubTasks = { ...task, subTasks };
-      cache.set(id, { task, subTasks, result: built });
-      result.push(built);
-    }
-  }
-  // Prune entries for ids no longer requested so the cache can't grow
-  // unbounded, including a long-lived cache across id-sets.
-  if (cache.size > seen.size) {
-    for (const key of cache.keys()) {
-      if (!seen.has(key)) {
-        cache.delete(key);
-      }
-    }
-  }
+    return task ? [resolveTreeWithCache(task, entities, cache, seen, new Set())] : [];
+  });
+  for (const key of cache.keys()) if (!seen.has(key)) cache.delete(key);
   return result;
 };
 
@@ -1112,10 +1062,12 @@ export const selectTasksWithDueTimeUntil = createSelector(
 // REPEATABLE TASKS
 // ----------------
 export const selectAllRepeatableTaskWithSubTasks = createSelector(
-  selectAllTasksWithSubTasks,
-  (tasks: TaskWithSubTasks[]) => {
-    return tasks.filter((task) => !!task && !!task.repeatCfgId);
-  },
+  selectTaskFeatureState,
+  (state): TaskWithSubTasks[] =>
+    state.ids.flatMap((id) => {
+      const task = state.entities[id];
+      return task?.repeatCfgId ? [mapSubTasksToTask(task, state)!] : [];
+    }),
 );
 
 /**
@@ -1149,7 +1101,7 @@ export const selectTasksByRepeatConfigId = createSelector(
 );
 
 export const selectTaskWithSubTasksByRepeatConfigId = createSelector(
-  selectAllTasksWithSubTasks,
+  selectAllRepeatableTaskWithSubTasks,
   (tasks: TaskWithSubTasks[], props: { repeatCfgId: string }) => {
     return tasks.filter((task) => !!task && task.repeatCfgId === props.repeatCfgId);
   },

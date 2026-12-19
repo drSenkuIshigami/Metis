@@ -1,3 +1,4 @@
+import { collectTaskSubtreeIds } from '../../../features/tasks/util/task-hierarchy';
 import { Update } from '@ngrx/entity';
 import { Action, MetaReducer } from '@ngrx/store';
 import { RootState } from '../../root-state';
@@ -87,25 +88,10 @@ export const collectTaskAndSubTaskIds = (
   parentTaskIds: string[],
   payloadSubTaskIds: string[] | undefined = [],
 ): string[] => {
-  const parentIdSet = new Set(parentTaskIds);
-  const taskIds = new Set([...parentTaskIds, ...(payloadSubTaskIds ?? [])]);
-  const taskState = state[TASK_FEATURE_NAME];
-
-  for (const parentTaskId of parentTaskIds) {
-    const parentTask = taskState.entities[parentTaskId];
-    for (const subTaskId of parentTask?.subTaskIds ?? []) {
-      taskIds.add(subTaskId);
-    }
-  }
-
-  for (const taskId of taskState.ids as string[]) {
-    const task = taskState.entities[taskId];
-    if (task?.parentId && parentIdSet.has(task.parentId)) {
-      taskIds.add(taskId);
-    }
-  }
-
-  return Array.from(taskIds);
+  return collectTaskSubtreeIds(
+    [...parentTaskIds, ...(payloadSubTaskIds ?? [])],
+    state[TASK_FEATURE_NAME].entities,
+  );
 };
 
 export const isValidTaskProjectIdUpdate = (

@@ -29,6 +29,7 @@ const OPTIONAL_TASK_FIELDS = Object.keys({
   doneOn: true,
   wontDoOn: true,
   parentId: true,
+  archivedParentId: true,
   remindAt: true,
   repeatCfgId: true,
   _hideSubTasksMode: true,

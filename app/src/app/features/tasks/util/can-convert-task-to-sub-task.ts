@@ -1,4 +1,5 @@
 import { Task } from '../task.model';
+import { wouldCreateTaskCycle } from './task-hierarchy';
 
 type ConvertibleTaskFields = Pick<
   Task,
@@ -15,7 +16,6 @@ type ConvertibleTaskFields = Pick<
 
 export const canConvertTaskToSubTask = (task: ConvertibleTaskFields): boolean =>
   !task.parentId &&
-  !task.subTaskIds?.length &&
   !task.repeatCfgId &&
   !task.issueId &&
   !task.issueProviderId &&
@@ -47,9 +47,13 @@ export const canDropTaskIntoSubTaskList = (task: ConvertibleTaskFields): boolean
 export const canApplyConvertToSubTask = (
   task: (ConvertibleTaskFields & Pick<Task, 'id'>) | undefined,
   targetParent: Pick<Task, 'id' | 'parentId'> | undefined,
+  entities: Record<string, Pick<Task, 'id' | 'parentId'> | undefined> = {},
 ): boolean =>
   !!task &&
   !!targetParent &&
   task.id !== targetParent.id &&
-  !targetParent.parentId &&
+  !wouldCreateTaskCycle(task.id, targetParent.id, {
+    ...entities,
+    [targetParent.id]: targetParent,
+  }) &&
   canConvertTaskToSubTask(task);

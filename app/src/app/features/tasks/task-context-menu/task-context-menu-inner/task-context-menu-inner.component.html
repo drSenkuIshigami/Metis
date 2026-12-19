@@ -285,7 +285,7 @@
 
   <mat-divider></mat-divider>
 
-  @if (isAdvancedControls() && !task.parentId && !task.isDone) {
+  @if (isAdvancedControls() && !task.isDone) {
     <button
       (click)="addSubTask()"
       mat-menu-item
@@ -313,7 +313,7 @@
     </button>
   }
 
-  @if (!task.parentId && ((moveToProjectList$ | async)?.length || 0) > 0) {
+  @if (((moveToProjectList$ | async)?.length || 0) > 0) {
     <button
       #projectMenuTrigger="matMenuTrigger"
       [matMenuTriggerFor]="projectMenu"
@@ -414,7 +414,7 @@
   }
 
   <!-- Only show the duplicate command if it is a parent unfinished task -->
-  @if (isAdvancedControls() && !task.parentId && !task.isDone) {
+  @if (isAdvancedControls() && !task.isDone) {
     <button
       (click)="duplicate()"
       mat-menu-item

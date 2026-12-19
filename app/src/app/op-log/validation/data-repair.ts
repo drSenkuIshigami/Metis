@@ -1,3 +1,4 @@
+import { findTaskCycleBreakIds } from '../../features/tasks/util/task-hierarchy';
 import {
   AppBaseDataEntityLikeStates,
   AppDataCompleteLegacy,
@@ -109,6 +110,22 @@ export const dataRepair = (
 
   dataOut = _fixEntityStates(dataOut, summary);
   dataOut = _ensureTaskArrayProperties(dataOut, summary);
+  for (const entities of [
+    dataOut.task.entities,
+    { ...dataOut.archiveYoung.task.entities, ...dataOut.archiveOld.task.entities },
+  ]) {
+    for (const id of findTaskCycleBreakIds(entities)) {
+      const task = entities[id] as TaskCopy;
+      const parent = task.parentId
+        ? (entities[task.parentId] as TaskCopy | undefined)
+        : undefined;
+      if (parent)
+        parent.subTaskIds = parent.subTaskIds.filter((childId) => childId !== id);
+      task.parentId = undefined;
+      summary.relationshipsFixed++;
+    }
+  }
+
   dataOut = _removeMissingTasksFromListsOrRestoreFromArchive(dataOut, summary);
   // Before the subtask steps: a stale archived parent would keep its archived
   // children from being restored to the live parent.
@@ -1414,75 +1431,26 @@ const _setTaskProjectIdAccordingToParent = (
   data: AppDataComplete,
   summary: RepairSummary,
 ): AppDataComplete => {
-  const taskIds: string[] = data.task.ids as string[];
-  taskIds
-    .map((id) => data.task.entities[id])
-    .forEach((taskItem) => {
-      if (!taskItem) {
-        OpLog.log('Missing task entity');
-        throw new Error('No task');
+  for (const entities of [
+    data.task.entities,
+    { ...data.archiveYoung.task.entities, ...data.archiveOld.task.entities },
+  ]) {
+    for (const task of Object.values(entities)) {
+      if (!task?.parentId) continue;
+      const visited = new Set([task.id]);
+      let root = entities[task.parentId];
+      while (root?.parentId && !visited.has(root.id)) {
+        visited.add(root.id);
+        const next = entities[root.parentId];
+        if (!next) break;
+        root = next;
       }
-      if (taskItem.subTaskIds) {
-        const parentProjectId = taskItem.projectId;
-        taskItem.subTaskIds.forEach((stid) => {
-          const subTask = data.task.entities[stid];
-          if (!subTask) {
-            throw new Error('Task data not found');
-          }
-          if (subTask.projectId !== parentProjectId) {
-            (subTask as TaskCopy).projectId = parentProjectId;
-            summary.relationshipsFixed++;
-          }
-        });
+      if (root && task.projectId !== root.projectId) {
+        (task as TaskCopy).projectId = root.projectId;
+        summary.relationshipsFixed++;
       }
-    });
-
-  const archiveYoungTaskIds: string[] = data.archiveYoung.task.ids as string[];
-  archiveYoungTaskIds
-    .map((id) => data.archiveYoung.task.entities[id])
-    .forEach((taskItem) => {
-      if (!taskItem) {
-        OpLog.log('Missing archive task entity');
-        throw new Error('No archive task');
-      }
-      if (taskItem.subTaskIds) {
-        const parentProjectId = taskItem.projectId;
-        taskItem.subTaskIds.forEach((stid) => {
-          const subTask = data.archiveYoung.task.entities[stid];
-          if (!subTask) {
-            throw new Error('Archived Task data not found');
-          }
-          if (subTask.projectId !== parentProjectId) {
-            (subTask as TaskCopy).projectId = parentProjectId;
-            summary.relationshipsFixed++;
-          }
-        });
-      }
-    });
-
-  const archiveOldTaskIds: string[] = data.archiveOld.task.ids as string[];
-  archiveOldTaskIds
-    .map((id) => data.archiveOld.task.entities[id])
-    .forEach((taskItem) => {
-      if (!taskItem) {
-        OpLog.log('Missing old archive task entity');
-        throw new Error('No old archive task');
-      }
-      if (taskItem.subTaskIds) {
-        const parentProjectId = taskItem.projectId;
-        taskItem.subTaskIds.forEach((stid) => {
-          const subTask = data.archiveOld.task.entities[stid];
-          if (!subTask) {
-            throw new Error('Old Archived Task data not found');
-          }
-          if (subTask.projectId !== parentProjectId) {
-            (subTask as TaskCopy).projectId = parentProjectId;
-            summary.relationshipsFixed++;
-          }
-        });
-      }
-    });
-
+    }
+  }
   return data;
 };
 

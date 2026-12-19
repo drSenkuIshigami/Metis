@@ -1,3 +1,4 @@
+import { collectTaskSubtreeIds } from './util/task-hierarchy';
 import { Injectable, inject } from '@angular/core';
 import { Store } from '@ngrx/store';
 import { firstValueFrom } from 'rxjs';
@@ -710,15 +711,6 @@ export class LocalRestApiTaskRoutesService implements LocalRestApiFeatureRoutes 
         );
       }
 
-      if (parent.parentId) {
-        return createErrorResponse(
-          requestId,
-          400,
-          'INVALID_PARENT',
-          'Cannot nest subtasks: parent task is itself a subtask',
-        );
-      }
-
       const subTaskId = isIgnoreShortSyntax
         ? this._featureBridge.addLiteralSubTask(body.parentId, {
             title,
@@ -1094,16 +1086,6 @@ export class LocalRestApiTaskRoutesService implements LocalRestApiFeatureRoutes 
     if (!task) {
       return createErrorResponse(requestId, 404, 'TASK_NOT_FOUND', 'Task not found');
     }
-    // moveToArchive only archives top-level tasks: a subtask on its own stays where it is.
-    if (task.parentId) {
-      return createErrorResponse(
-        requestId,
-        400,
-        'INVALID_INPUT',
-        'Cannot archive a subtask on its own; archive its parent task, which takes its subtasks with it',
-      );
-    }
-
     await this._taskArchiveOrchestrator.moveToArchive(task);
     return createSuccessResponse(requestId, 200, { id: taskId, archived: true });
   }
@@ -1135,7 +1117,10 @@ export class LocalRestApiTaskRoutesService implements LocalRestApiFeatureRoutes 
 
     if (archivedTask.subTaskIds?.length) {
       const archive = await this._taskArchiveService.load();
-      for (const subTaskId of archivedTask.subTaskIds) {
+      for (const subTaskId of collectTaskSubtreeIds(
+        [archivedTask.id],
+        archive.entities,
+      ).filter((id) => id !== archivedTask.id)) {
         if (archive.entities[subTaskId]) {
           subTasks.push(archive.entities[subTaskId]);
         }

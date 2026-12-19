@@ -73,6 +73,42 @@ test.describe('Subtask inline input', () => {
     await expect(parentTask).toBeFocused();
   });
 
+  test('creates multiple nested levels and restores their hierarchy after reload', async ({
+    page,
+    workViewPage,
+    taskPage,
+  }) => {
+    await workViewPage.waitForTaskList();
+    await workViewPage.addTask('Nested root');
+    const root = taskPage.getTaskByText('Nested root');
+    let parent = root;
+    for (const title of [
+      'Nested child',
+      'Nested grandchild',
+      'Nested great-grandchild',
+    ]) {
+      await parent.focus();
+      await page.keyboard.press('a');
+      const draft = parent.locator('.e2e-add-subtask-input');
+      await expect(draft).toBeFocused();
+      await draft.fill(title);
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Escape');
+      const child = parent.locator('.sub-tasks task').filter({ hasText: title }).last();
+      await expect(child).toBeVisible();
+      parent = child;
+    }
+    await page.reload();
+    await workViewPage.waitForTaskList();
+    await expect(
+      root
+        .locator('.sub-tasks task')
+        .filter({ hasText: 'Nested great-grandchild' })
+        .last(),
+    ).toBeVisible();
+    await expect(root.locator('.sub-tasks .sub-tasks .sub-tasks task')).toHaveCount(1);
+  });
+
   test('returns focus to the originating subtask on Escape', async ({
     page,
     workViewPage,

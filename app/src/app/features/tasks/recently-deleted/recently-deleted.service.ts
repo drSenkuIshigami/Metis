@@ -220,7 +220,17 @@ const createTaskLookup = (entities: TaskEntities): TaskLookup => {
           else childrenByParentId.set(task.parentId, [task]);
         }
       }
-      return childrenByParentId.get(parentId) ?? [];
+      const result: Task[] = [];
+      const seen = new Set([parentId]);
+      const pending = [...(childrenByParentId.get(parentId) ?? [])];
+      while (pending.length) {
+        const child = pending.shift()!;
+        if (seen.has(child.id)) continue;
+        seen.add(child.id);
+        result.push(child);
+        pending.push(...(childrenByParentId.get(child.id) ?? []));
+      }
+      return result;
     },
   };
 };

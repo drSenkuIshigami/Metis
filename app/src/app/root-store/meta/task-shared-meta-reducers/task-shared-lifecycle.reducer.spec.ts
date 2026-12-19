@@ -89,6 +89,38 @@ describe('taskSharedLifecycleMetaReducer', () => {
     });
   }
 
+  it('restores an entire archived nested hierarchy without changing parent links', () => {
+    const root = createMockTask({ id: 'root', subTaskIds: ['child'] });
+    const child = createMockTask({
+      id: 'child',
+      parentId: 'root',
+      subTaskIds: ['grandchild'],
+    });
+    const grandchild = createMockTask({
+      id: 'grandchild',
+      parentId: 'child',
+      subTaskIds: ['great-grandchild'],
+      notes: 'preserve nested notes',
+    });
+    const greatGrandchild = createMockTask({
+      id: 'great-grandchild',
+      parentId: 'grandchild',
+    });
+    const result = metaReducer(
+      baseState,
+      TaskSharedActions.restoreTask({
+        task: root,
+        subTasks: [child, grandchild, greatGrandchild],
+      }),
+    ) as RootState;
+    const entities = result[TASK_FEATURE_NAME].entities;
+    expect(entities['root']?.subTaskIds).toEqual(['child']);
+    expect(entities['child']?.parentId).toBe('root');
+    expect(entities['grandchild']?.parentId).toBe('child');
+    expect(entities['great-grandchild']?.parentId).toBe('grandchild');
+    expect(entities['grandchild']?.notes).toBe('preserve nested notes');
+  });
+
   describe('moveToArchive action', () => {
     // Helper to create archive action with tasks
     const createArchiveAction = (tasks: TaskWithSubTasks[]) =>

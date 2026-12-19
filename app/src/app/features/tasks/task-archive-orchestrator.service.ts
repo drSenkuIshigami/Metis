@@ -1,3 +1,4 @@
+import { collectTaskSubtreeIds } from './util/task-hierarchy';
 import { inject, Injectable } from '@angular/core';
 import { Store } from '@ngrx/store';
 import { Update } from '@ngrx/entity';
@@ -6,13 +7,10 @@ import { ArchiveTask, Task, TaskArchive, TaskWithSubTasks } from './task.model';
 import { TaskService } from './task.service';
 import { IssueProviderKey } from '../issue/issue.model';
 import { RootState } from '../../root-store/root-state';
-import { WorkContextService } from '../work-context/work-context.service';
-import { WorkContextType } from '../work-context/work-context.model';
 import { ArchiveService } from '../archive/archive.service';
 import { TaskArchiveService } from '../archive/task-archive.service';
 import { TaskSharedActions } from '../../root-store/meta/task-shared.actions';
 import { TaskLog } from '../../core/log';
-import { devError } from '../../util/dev-error';
 
 /**
  * Archive moves and store+archive lookups for tasks; persists the archive
@@ -24,7 +22,6 @@ import { devError } from '../../util/dev-error';
 export class TaskArchiveOrchestratorService {
   private readonly _store = inject<Store<RootState>>(Store);
   private readonly _taskService = inject(TaskService);
-  private readonly _workContextService = inject(WorkContextService);
   private readonly _archiveService = inject(ArchiveService);
   private readonly _taskArchiveService = inject(TaskArchiveService);
   private readonly _archiveTaskPromisesById = new Map<string, Promise<void>>();
@@ -59,35 +56,23 @@ export class TaskArchiveOrchestratorService {
       isArray: Array.isArray(tasks),
     });
 
-    // NOTE: malformed tasks (missing/invalid ids) are dropped inside archive.service
-    // via sanitizeTasksForArchiving, which also covers writeTasksToArchiveForRemoteSync.
-    // We only update real parents here since otherwise we'd move sub-tasks without
-    // their parent into the archive.
-    const subTasks = tasks.filter((t) => t?.parentId);
-    const parentTasks = tasks.filter((t) => t && !t.parentId);
-
-    TaskLog.log('[TaskArchiveOrchestrator] Filtered tasks:', {
-      parentTasks: parentTasks.map((t) => t.id),
-      subTasks: subTasks.map((t) => t.id),
-    });
-
-    if (subTasks.length) {
-      if (this._workContextService.activeWorkContextType !== WorkContextType.TAG) {
-        // this should be handled by moving parentTasks to archive
-        devError('Trying to move sub tasks into archive for project');
-      } else {
-        // when on a tag such as today, we simply remove the tag instead of attempting to move to archive
-        const tagId = this._workContextService.activeWorkContextId;
-        TaskLog.log('[TaskArchiveOrchestrator] Removing tag from subtasks:', tagId);
-        subTasks.forEach((st) => {
-          this._taskService.updateTags(
-            st,
-            st.tagIds.filter((tid) => tid !== tagId),
-          );
-        });
+    // Every task can be archived independently. If both a branch and any
+    // of its descendants are selected, archive the branch only once.
+    const selected = new Set(tasks.filter(Boolean).map((task) => task.id));
+    const state = tasks.some((task) => !!task?.parentId)
+      ? await this._taskService.taskFeatureState$.pipe(first()).toPromise()
+      : undefined;
+    const parentTasks = tasks.filter((task) => {
+      if (!task) return false;
+      const seen = new Set([task.id]);
+      let parentId = task.parentId;
+      while (parentId && !seen.has(parentId)) {
+        if (selected.has(parentId)) return false;
+        seen.add(parentId);
+        parentId = state?.entities[parentId]?.parentId;
       }
-    }
-
+      return true;
+    });
     const parentTasksToArchive: TaskWithSubTasks[] = [];
     const reservedTaskIds = new Set<string>();
     const existingArchivePromises = new Set<Promise<void>>();
@@ -110,7 +95,6 @@ export class TaskArchiveOrchestratorService {
     }
 
     if (parentTasksToArchive.length) {
-      // Only move parent tasks to archive, never subtasks
       // Note: Full task payload required for sync - see docs/sync-and-op-log/operation-log-architecture.md
       // Persist first: dispatch removes the tasks from NgRx and makes the captured
       // operation eligible for a full-state snapshot. If archive persistence were
@@ -263,7 +247,11 @@ export class TaskArchiveOrchestratorService {
           ? {
               task: archiveTaskWithSameIssue as Task,
               subTasks: archiveTaskWithSameIssue.subTaskIds
-                ? archiveTaskWithSameIssue.subTaskIds
+                ? collectTaskSubtreeIds(
+                    [archiveTaskWithSameIssue.id],
+                    archiveTaskState.entities,
+                  )
+                    .filter((id) => id !== archiveTaskWithSameIssue.id)
                     .map((id) => archiveTaskState.entities[id])
                     .filter((task): task is Task => !!task)
                 : null,

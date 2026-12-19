@@ -11,7 +11,7 @@ import { TaskSharedActions } from '../../../root-store/meta/task-shared.actions'
 import { getDbDateStr } from '../../../util/get-db-date-str';
 import { waitForSyncWindow } from '../../../util/wait-for-sync-window.operator';
 import { selectAllRepeatableTaskWithSubTasks } from '../../tasks/store/task.selectors';
-import { TaskWithSubTasks } from '../../tasks/task.model';
+import { Task, TaskWithSubTasks } from '../../tasks/task.model';
 import { TaskRepeatCfg } from '../task-repeat-cfg.model';
 import { selectAllTaskRepeatCfgs } from './task-repeat-cfg.selectors';
 import { DateService } from '../../../core/date/date.service';
@@ -112,11 +112,22 @@ const _hasTemplateSubTasks = (
   timeTrackingCfg: TimeTrackingConfig,
 ): boolean => {
   const templates = cfg.shouldInheritSubtasks ? (cfg.subTaskTemplates ?? []) : [];
-  if (task.subTasks.length !== templates.length) {
+  const allSubTasks: Task[] = [];
+  const seen = new Set<string>();
+  const visit = (tasks: Task[]): void => {
+    for (const child of tasks) {
+      if (seen.has(child.id)) continue;
+      seen.add(child.id);
+      allSubTasks.push(child);
+      visit((child as TaskWithSubTasks).subTasks ?? []);
+    }
+  };
+  visit(task.subTasks);
+  if (allSubTasks.length !== templates.length) {
     return false;
   }
   return templates.every((template, index) => {
-    const subTask = task.subTasks[index];
+    const subTask = allSubTasks[index];
     return (
       !!subTask &&
       subTask.title === template.title &&
@@ -128,7 +139,10 @@ const _hasTemplateSubTasks = (
       (subTask.notes ?? '').trim() === (template.notes ?? '').trim() &&
       (subTask.attachments?.length ?? 0) === 0 &&
       _sameStringSet(subTask.tagIds ?? [], []) &&
-      subTask.parentId === task.id &&
+      subTask.parentId ===
+        (template.parentIndex === undefined
+          ? task.id
+          : allSubTasks[template.parentIndex]?.id) &&
       subTask.projectId === (cfg.projectId || task.projectId) &&
       _isNil(subTask.remindAt) &&
       _hasNoDeadlineFields(subTask)

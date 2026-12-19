@@ -152,10 +152,7 @@ export class DialogScheduleTaskComponent implements AfterViewInit {
   // Repeat row gating). Hidden in select-due-only mode, since that mode IS the
   // repeat dialog's own start-date picker and a repeat field there is circular.
   readonly canRepeat =
-    !this.data.isSelectDueOnly &&
-    !!this.data.task &&
-    !this.data.task.parentId &&
-    !this.data.task.issueId;
+    !this.data.isSelectDueOnly && !!this.data.task && !this.data.task.issueId;
 
   // Reactive label for the repeat field. Tracks the live task in the store so it
   // flips from "does not repeat" to e.g. "Daily" the moment the repeat sub-dialog

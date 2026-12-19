@@ -1,3 +1,4 @@
+import { collectTaskSubtreeIds } from '../../features/tasks/util/task-hierarchy';
 import { RootState } from '../root-state';
 import { Dictionary } from '@ngrx/entity';
 import { Task, TaskWithSubTasks } from '../../features/tasks/task.model';
@@ -94,14 +95,19 @@ export const undoTaskDeleteMetaReducer = (
 /**
  * Creates a dictionary of all tasks to be deleted (main task + subtasks)
  */
-const createDeletedTaskEntities = (task: TaskWithSubTasks): Dictionary<Task> => {
-  return {
-    [task.id]: task,
-    ...(task.subTasks?.reduce<Dictionary<Task>>(
-      (acc, subTask) => ({ ...acc, [subTask.id]: subTask }),
-      {},
-    ) || {}),
-  };
+const createDeletedTaskEntities = (
+  task: TaskWithSubTasks,
+  state: RootState,
+): Dictionary<Task> => {
+  const entities = state[TASK_FEATURE_NAME].entities;
+  const ids = collectTaskSubtreeIds([task.id], entities);
+  const deletedTaskEntities: Dictionary<Task> = {};
+  for (const id of ids) {
+    const entity = entities[id];
+    if (entity) deletedTaskEntities[id] = entity;
+  }
+  deletedTaskEntities[task.id] = task;
+  return deletedTaskEntities;
 };
 
 /**
@@ -168,8 +174,10 @@ const captureTaskDeletePayload = (
   state: RootState,
   task: TaskWithSubTasks,
 ): RestoreDeletedTaskPayload => {
-  const deletedTaskEntities = createDeletedTaskEntities(task);
-  const allDeletedTasks = [task, ...(task.subTasks || [])];
+  const deletedTaskEntities = createDeletedTaskEntities(task, state);
+  const allDeletedTasks = Object.values(deletedTaskEntities).filter(
+    (entry): entry is Task => !!entry,
+  );
   const tagTaskIdMap = buildTagTaskIdMap(state, allDeletedTasks);
 
   // Handle subtask deletion - capture parent context

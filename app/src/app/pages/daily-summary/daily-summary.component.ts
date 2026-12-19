@@ -1,3 +1,4 @@
+import { mapSubTasksToTask } from '../../features/tasks/store/task.selectors';
 import { AsyncPipe } from '@angular/common';
 import {
   AfterViewInit,
@@ -618,16 +619,7 @@ export class DailySummaryComponent implements OnInit, OnDestroy, AfterViewInit {
       // to order sub tasks after their parents
       return filteredTasks
         .filter((task) => !task.parentId)
-        .map((task) =>
-          task.subTaskIds?.length
-            ? {
-                ...task,
-                subTasks: task.subTaskIds
-                  .map((tid) => taskState.entities[tid])
-                  .filter((t) => t),
-              }
-            : task,
-        ) as TaskWithSubTasks[];
+        .map((task) => mapSubTasksToTask(task, taskState)!) as TaskWithSubTasks[];
     };
 
     const _mapFilterToFlatToday = (tasks: TaskWithSubTasks[]): TaskWithSubTasks[] => {

@@ -227,31 +227,17 @@ describe('TaskArchiveOrchestratorService', () => {
       ]);
     });
 
-    it('strips the active tag from subtasks before persisting and dispatching parents', async () => {
-      workContext.activeWorkContextType = WorkContextType.TAG;
-      workContext.activeWorkContextId = 'tag-a';
-      const parent = createMockTaskWithSubTasks(createMockTask('p1'));
+    it('archives a nested branch independently and preserves tags', async () => {
       const sub = createMockTaskWithSubTasks(
         createMockTask('s1', { parentId: 'p1', tagIds: ['tag-a', 'tag-b'] }),
       );
-      const log: string[] = [];
-      taskService.updateTags.and.callFake((t: Task) => {
-        log.push(`updateTags:${t.id}`);
-      });
-      archiveService.moveTasksToArchiveAndFlushArchiveIfDue.and.callFake(async () => {
-        log.push('persist');
-      });
-      (store.dispatch as jasmine.Spy).and.callFake(() => log.push('dispatch'));
-
-      await orchestrator.moveToArchive([parent, sub]);
-
-      expect(log).toEqual(['updateTags:s1', 'persist', 'dispatch']);
-      expect(taskService.updateTags).toHaveBeenCalledWith(sub, ['tag-b']);
+      await orchestrator.moveToArchive([sub]);
+      expect(taskService.updateTags).not.toHaveBeenCalled();
       expect(archiveService.moveTasksToArchiveAndFlushArchiveIfDue).toHaveBeenCalledWith([
-        parent,
+        sub,
       ]);
       expect(store.dispatch).toHaveBeenCalledOnceWith(
-        TaskSharedActions.moveToArchive({ tasks: [parent] }),
+        TaskSharedActions.moveToArchive({ tasks: [sub] }),
       );
     });
   });

@@ -1,3 +1,4 @@
+import { flattenTasks, mapSubTasksToTask } from '../../tasks/store/task.selectors';
 import { createFeatureSelector, createSelector, MemoizedSelector } from '@ngrx/store';
 import { WorkContext, WorkContextState, WorkContextType } from '../work-context.model';
 import {
@@ -263,7 +264,9 @@ export const selectTrackableTasksForActiveContext = createSelector(
         devError('Task not found');
       } else if (task.subTaskIds && task.subTaskIds.length) {
         trackableTasks = trackableTasks.concat(
-          task.subTaskIds.map((sid) => entities[sid]).filter((t): t is Task => !!t),
+          flattenTasks([mapSubTasksToTask(task, { entities })!])
+            .map((entry) => entities[entry.id])
+            .filter((t): t is Task => !!t && !t.subTaskIds.length),
         );
       } else {
         trackableTasks.push(task);
@@ -288,7 +291,7 @@ export const selectTrackableTasksActiveContextFirst = createSelector(
     const activeContextIdSet = new Set(forActiveContext.map((item) => item.id));
     const otherTasks = allActiveTasks.filter(
       (task): task is Task =>
-        (!!task.parentId || !task.subTaskIds?.length) && !activeContextIdSet.has(task.id),
+        !task.subTaskIds?.length && !activeContextIdSet.has(task.id),
     );
     return [...forActiveContext, ...otherTasks].sort(sortDoneLast);
   },

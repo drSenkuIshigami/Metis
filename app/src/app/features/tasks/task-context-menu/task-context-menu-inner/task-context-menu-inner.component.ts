@@ -669,7 +669,7 @@ export class TaskContextMenuInnerComponent implements OnInit, AfterViewInit, OnD
   }
 
   addSubTask(): void {
-    this._addSubtaskInputService.requestOpen(this.task.parentId || this.task.id);
+    this._addSubtaskInputService.requestOpen(this.task.id);
   }
 
   async duplicate(): Promise<void> {

@@ -1,3 +1,4 @@
+import { reCalcTimesForParentIfParent } from '../../../features/tasks/store/task.reducer.util';
 import { Action, MetaReducer } from '@ngrx/store';
 import { Update } from '@ngrx/entity';
 import { RootState } from '../../root-state';
@@ -108,30 +109,47 @@ const handleRestoreTask = (
 
   // Normalize stale refs before adding to active state
   const normalizedRestoredTask = normalizeRestoredTask(
-    { ...task, isDone: false, doneOn: undefined },
+    { ...task, isDone: false, doneOn: undefined } as Task,
     state,
   );
+  const originalParent = normalizedRestoredTask.archivedParentId
+    ? state[TASK_FEATURE_NAME].entities[normalizedRestoredTask.archivedParentId]
+    : undefined;
   const restoredTask = {
     ...normalizedRestoredTask,
-    projectId: normalizedRestoredTask.projectId ?? '',
+    ...(originalParent && { parentId: originalParent.id }),
+    archivedParentId: undefined,
+    projectId: originalParent?.projectId ?? normalizedRestoredTask.projectId ?? '',
   };
   const declaredSubTaskIds = new Set(restoredTask.subTaskIds ?? []);
-  const restoredSubTasks = subTasks
-    .filter((subTask) => {
-      const existingSubTask = state[TASK_FEATURE_NAME].entities[subTask.id];
-      const belongsToRestoredTask =
-        subTask.parentId === restoredTask.id ||
-        (!subTask.parentId && declaredSubTaskIds.has(subTask.id));
-      return (
-        belongsToRestoredTask &&
-        (!existingSubTask || existingSubTask.parentId === restoredTask.id)
-      );
-    })
-    .map((subTask) => ({
-      ...normalizeRestoredTask(subTask, state),
-      parentId: restoredTask.id,
-      projectId: restoredTask.projectId,
-    }));
+  const restoredSubTasks: Task[] = [];
+  const children = new Map<string, Task[]>();
+  for (const subTask of subTasks) {
+    const parentId =
+      subTask.parentId ||
+      (declaredSubTaskIds.has(subTask.id) ? restoredTask.id : undefined);
+    if (!parentId) continue;
+    const siblings = children.get(parentId) ?? [];
+    siblings.push(subTask);
+    children.set(parentId, siblings);
+  }
+  const visited = new Set([restoredTask.id]);
+  const pending = [restoredTask.id];
+  while (pending.length) {
+    const parentId = pending.pop()!;
+    for (const subTask of children.get(parentId) ?? []) {
+      if (visited.has(subTask.id)) continue;
+      const existing = state[TASK_FEATURE_NAME].entities[subTask.id];
+      if (existing && existing.parentId !== parentId) continue;
+      visited.add(subTask.id);
+      restoredSubTasks.push({
+        ...normalizeRestoredTask(subTask, state),
+        parentId,
+        projectId: restoredTask.projectId,
+      });
+      pending.push(subTask.id);
+    }
+  }
 
   const updatedTaskState = taskAdapter.addMany(
     [restoredTask as Task, ...restoredSubTasks],
@@ -157,7 +175,18 @@ const handleRestoreTask = (
       updatedState[TASK_FEATURE_NAME].entities[id]?.parentId === restoredTask.id,
   );
   const normalizedSubTaskIds = unique(verifiedSubTaskIds);
-  const restoredTaskIds = [restoredTask.id, ...normalizedSubTaskIds];
+  const restoredTaskIds = collectTaskAndSubTaskIds(updatedState, [
+    restoredTask.id,
+  ]).filter((id) => {
+    const seen = new Set<string>();
+    let current: string | undefined = id;
+    while (current && !seen.has(current)) {
+      if (current === restoredTask.id) return true;
+      seen.add(current);
+      current = updatedState[TASK_FEATURE_NAME].entities[current]?.parentId;
+    }
+    return false;
+  });
   const restoredTaskUpdates: Update<Task>[] = normalizedSubTaskIds.map((id) => ({
     id,
     changes: { projectId: restoredTask.projectId },
@@ -182,8 +211,22 @@ const handleRestoreTask = (
   };
   updatedState = removeTasksFromAllProjects(updatedState, restoredTaskIds);
 
-  // Update project
-  if (restoredTask.projectId) {
+  if (originalParent) {
+    const taskState = taskAdapter.updateOne(
+      {
+        id: originalParent.id,
+        changes: { subTaskIds: unique([...originalParent.subTaskIds, restoredTask.id]) },
+      },
+      updatedState[TASK_FEATURE_NAME],
+    );
+    updatedState = {
+      ...updatedState,
+      [TASK_FEATURE_NAME]: reCalcTimesForParentIfParent(originalParent.id, taskState),
+    };
+  }
+
+  // Only roots belong to project lists.
+  if (restoredTask.projectId && !originalParent) {
     const project = getProjectOrUndefined(updatedState, restoredTask.projectId);
     if (project) {
       updatedState = {

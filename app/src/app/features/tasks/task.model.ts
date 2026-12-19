@@ -102,6 +102,9 @@ export interface TaskCopy
 
   // Additional app-specific fields
 
+  /** Original parent of a branch archived independently, if any. */
+  archivedParentId?: string;
+
   /**
    * Optional priority: 1/low = Low, 2/medium = Medium, 3/high = High. `undefined` and `null` both
    * mean "no priority" and are treated the same by sorting and filtering.

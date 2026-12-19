@@ -910,7 +910,7 @@ export class DialogEditTaskRepeatCfgComponent {
       const createdRepeatCfgId = this._taskRepeatCfgService.addTaskRepeatCfgToTask(
         (this._data.task as Task).id,
         (this._data.task as Task).projectId || null,
-        newRepeatCfg,
+        { ...newRepeatCfg, parentTaskId: (this._data.task as Task).parentId },
       );
       this.close(createdRepeatCfgId);
     }

@@ -14,7 +14,7 @@ export class TaskDuplicateService {
   private readonly _store = inject(Store);
 
   duplicate(task: TaskWithSubTasks): string | null {
-    if (task.parentId || task.isDone) {
+    if (task.isDone) {
       return null;
     }
 
@@ -34,18 +34,32 @@ export class TaskDuplicateService {
       ...(task.dueWithTime && { dueWithTime: task.dueWithTime }),
       ...(task.timeEstimate && { timeEstimate: task.timeEstimate }),
     };
-    const taskId = this._taskService.add(
-      `${task.title} (copy)`,
-      false,
-      { ...taskData, ...timeData },
-      false,
-    );
+    const taskId = task.parentId
+      ? this._taskService.addSubTaskTo(task.parentId, {
+          title: `${task.title} (copy)`,
+          ...taskData,
+          ...timeData,
+        })
+      : this._taskService.add(
+          `${task.title} (copy)`,
+          false,
+          { ...taskData, ...timeData },
+          false,
+        );
 
-    for (const subTask of task.subTasks) {
+    const pending = (task.subTasks ?? []).map((subTask) => ({
+      subTask,
+      parentId: taskId,
+    }));
+    const visited = new Set<string>();
+    for (let i = 0; i < pending.length; i++) {
+      const { subTask, parentId } = pending[i];
+      if (visited.has(subTask.id)) continue;
+      visited.add(subTask.id);
       const subTaskObj = this._taskService.createNewTaskWithDefaults({
         title: subTask.title,
         additional: {
-          parentId: taskId,
+          parentId,
           isDone: subTask.isDone,
           ...(isWontDoTask(subTask) && {
             doneOn: subTask.doneOn,
@@ -66,9 +80,12 @@ export class TaskDuplicateService {
       this._store.dispatch(
         addSubTask({
           task: subTaskObj,
-          parentId: taskId,
+          parentId,
         }),
       );
+      for (const child of (subTask as TaskWithSubTasks).subTasks ?? []) {
+        pending.push({ subTask: child, parentId: subTaskObj.id });
+      }
       if (subTask.dueDay) {
         this._store.dispatch(
           PlannerActions.planTaskForDay({

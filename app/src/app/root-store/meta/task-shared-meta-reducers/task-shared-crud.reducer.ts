@@ -1,3 +1,4 @@
+import { collectTaskSubtreeIds } from '../../../features/tasks/util/task-hierarchy';
 import { Action, MetaReducer } from '@ngrx/store';
 import { Update } from '@ngrx/entity';
 import { RootState } from '../../root-state';
@@ -324,7 +325,11 @@ const handleConvertToSubTask = (
   // The `!task || !targetParent` checks also narrow the types below; the full
   // eligibility rule (incl. self-target and not-a-subtask) lives in the shared
   // guard so the section meta-reducer stays in lock-step.
-  if (!task || !targetParent || !canApplyConvertToSubTask(task, targetParent)) {
+  if (
+    !task ||
+    !targetParent ||
+    !canApplyConvertToSubTask(task, targetParent, state[TASK_FEATURE_NAME].entities)
+  ) {
     return state;
   }
 
@@ -365,15 +370,17 @@ const handleConvertToSubTask = (
           ),
         },
       },
-      {
-        id: task.id,
+      ...collectTaskSubtreeIds([task.id], taskState.entities).map((id) => ({
+        id,
         changes: {
-          parentId: targetParent.id,
           projectId: targetParent.projectId,
-          dueDay: undefined,
-          modified: Date.now(),
+          ...(id === task.id && {
+            parentId: targetParent.id,
+            dueDay: undefined,
+            modified: Date.now(),
+          }),
         },
-      },
+      })),
     ],
     taskState,
   );
@@ -447,13 +454,21 @@ const updateCalendarAutoImportDismissals = (
 
 const handleDeleteTask = (state: RootState, task: TaskWithSubTasks): RootState => {
   let updatedState = state;
+  const subtreeIds = collectTaskSubtreeIds(
+    [task.id, ...(task.subTaskIds || [])],
+    state[TASK_FEATURE_NAME].entities,
+  );
 
   // Delete task from task state using helper
   updatedState = {
     ...updatedState,
     [TASK_FEATURE_NAME]: updateCalendarAutoImportDismissals(
       deleteTaskHelper(updatedState[TASK_FEATURE_NAME], task),
-      getCalendarAutoImportDismissals([task, ...(task.subTasks ?? [])]),
+      getCalendarAutoImportDismissals(
+        subtreeIds
+          .map((id) => state[TASK_FEATURE_NAME].entities[id])
+          .filter((entry): entry is Task => !!entry),
+      ),
       true,
     ),
   };
@@ -464,12 +479,12 @@ const handleDeleteTask = (state: RootState, task: TaskWithSubTasks): RootState =
   // task deleted later in the batch, so a move that travelled as a
   // `projectId` row (#11685) is not applied there and the task is still
   // listed in the project it left.
-  updatedState = removeTasksFromAllProjects(updatedState, [task.id]);
+  updatedState = removeTasksFromAllProjects(updatedState, subtreeIds);
 
   // Find affected tags from CURRENT STATE, not payload — during sync the
   // receiving client may have different tag associations, so all tags are
   // scanned (incl. the task's subtask ids) for complete cleanup.
-  return removeTasksFromAllTags(updatedState, [task.id, ...(task.subTaskIds || [])]);
+  return removeTasksFromAllTags(updatedState, subtreeIds);
 };
 
 const handleDeleteTasks = (
@@ -487,7 +502,7 @@ const handleDeleteTasks = (
       if (task.projectId) {
         projectIdsSet.add(task.projectId);
       }
-      return [...acc, id, ...task.subTaskIds];
+      return [...acc, ...collectTaskSubtreeIds([id], state[TASK_FEATURE_NAME].entities)];
     }
     return [...acc, id];
   }, []);

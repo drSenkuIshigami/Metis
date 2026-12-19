@@ -1219,7 +1219,7 @@ describe('LocalRestApiTaskRoutesService', () => {
           expect(taskServiceMock.addSubTaskTo).not.toHaveBeenCalled();
         });
 
-        it('should return 400 when parentId refers to a task that is itself a subtask', async () => {
+        it('creates a task beneath a nested parent', async () => {
           const nestedParent = createMockTask('parent-1', { parentId: 'grandparent' });
           Object.defineProperty(taskServiceMock, 'getByIdOnce$', {
             get: () => (_id: string) => of(nestedParent),
@@ -1231,10 +1231,11 @@ describe('LocalRestApiTaskRoutesService', () => {
             }),
           );
 
-          expect(response.body.ok).toBe(false);
-          expect(response.status).toBe(400);
-          expect((response.body as any).error.code).toBe('INVALID_PARENT');
-          expect(taskServiceMock.addSubTaskTo).not.toHaveBeenCalled();
+          expect(response.body.ok).toBe(true);
+          expect(response.status).toBe(201);
+          expect(taskServiceMock.addSubTaskTo).toHaveBeenCalledWith('parent-1', {
+            title: 'Child',
+          });
         });
 
         it('should return 400 when parentId is not a string', async () => {
@@ -3106,7 +3107,7 @@ describe('LocalRestApiTaskRoutesService', () => {
 
       // moveToArchive only archives top-level tasks, so a subtask on its own was left in
       // place while the response said it was archived.
-      it('should reject a subtask with 400 and not archive anything', async () => {
+      it('archives a subtask independently', async () => {
         const subTask = createMockTask('sub-1', { parentId: 'parent-1' });
         Object.defineProperty(taskServiceMock, 'getByIdWithSubTaskData$', {
           get: () => (_id: string) => of(createMockTaskWithSubTasks(subTask)),
@@ -3116,10 +3117,9 @@ describe('LocalRestApiTaskRoutesService', () => {
           createRequest('POST', '/tasks/sub-1/archive'),
         );
 
-        expect(response.status).toBe(400);
-        expect(response.body.ok).toBe(false);
-        expect((response.body as any).error.code).toBe('INVALID_INPUT');
-        expect(taskArchiveOrchestratorMock.moveToArchive).not.toHaveBeenCalled();
+        expect(response.status).toBe(200);
+        expect(response.body.ok).toBe(true);
+        expect(taskArchiveOrchestratorMock.moveToArchive).toHaveBeenCalled();
       });
     });
 

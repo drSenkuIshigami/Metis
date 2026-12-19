@@ -1,3 +1,4 @@
+import { findTaskCycleBreakIds } from '../../features/tasks/util/task-hierarchy';
 import { devError } from '../../util/dev-error';
 import { AppDataComplete } from '../model/model-config';
 import { OpLog } from '../../core/log';
@@ -443,6 +444,19 @@ const validateSubTasks = (
   archiveYoungTaskIds: Set<string>,
   archiveOldTaskIds: Set<string>,
 ): boolean => {
+  const cycleRoots = [
+    ...findTaskCycleBreakIds(d.task.entities),
+    ...findTaskCycleBreakIds({
+      ...d.archiveYoung?.task?.entities,
+      ...d.archiveOld?.task?.entities,
+    }),
+  ];
+  if (cycleRoots.length) {
+    _validityError('Inconsistent Task State: Circular task hierarchy', {
+      taskId: cycleRoots[0],
+    });
+    return false;
+  }
   // Check for lonely sub tasks and missing sub tasks in active tasks
   for (const tid of taskIds) {
     const task = d.task.entities[tid];

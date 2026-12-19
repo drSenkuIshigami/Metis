@@ -1,3 +1,4 @@
+import { collectTaskSubtreeIds, wouldCreateTaskCycle } from '../util/task-hierarchy';
 import { PersistentActionMeta } from '../../../op-log/core/persistent-action.interface';
 import {
   __updateMultipleTaskSimple,
@@ -59,29 +60,6 @@ import { applyClearedFields } from '../../../util/cleared-update-fields';
 export { taskAdapter };
 
 export const TASK_FEATURE_NAME = 'tasks';
-
-/**
- * Checks if moving a task under a new parent would create a circular reference.
- * A circular reference occurs when taskId would become a subtask of one of its descendants.
- */
-const wouldCreateCircularReference = (
-  state: TaskState,
-  taskId: string,
-  newParentId: string,
-): boolean => {
-  // Check if newParentId is taskId itself or a descendant of taskId
-  let current = newParentId;
-  const visited = new Set<string>();
-
-  while (current) {
-    if (current === taskId) return true; // Would create cycle
-    if (visited.has(current)) return false; // Already visited, no cycle
-    visited.add(current);
-    const task = state.entities[current];
-    current = task?.parentId || '';
-  }
-  return false;
-};
 
 // Normalize timeSpentOnDay at the data boundary so all consumers can trust the
 // invariant: timeSpentOnDay is always a valid object, never undefined. This mirrors
@@ -407,6 +385,7 @@ export const taskReducer = createReducer<TaskState>(
     if (
       !state.entities[srcTaskId] ||
       !state.entities[targetTaskId] ||
+      !state.entities[taskId] ||
       taskId === srcTaskId ||
       taskId === targetTaskId
     ) {
@@ -419,7 +398,7 @@ export const taskReducer = createReducer<TaskState>(
     }
 
     // Prevent circular references (task becoming subtask of its own descendant)
-    if (wouldCreateCircularReference(state, taskId, targetTaskId)) {
+    if (wouldCreateTaskCycle(taskId, targetTaskId, state.entities)) {
       TaskLog.err(
         `Cannot move task ${taskId} under ${targetTaskId}: would create circular reference`,
       );
@@ -456,14 +435,14 @@ export const taskReducer = createReducer<TaskState>(
     newState = reCalcTimesForParentIfParent(newPar.id, newState);
 
     // change parent id for moving task
-    newState = taskAdapter.updateOne(
-      {
-        id: taskId,
+    newState = taskAdapter.updateMany(
+      collectTaskSubtreeIds([taskId], newState.entities).map((id) => ({
+        id,
         changes: {
-          parentId: newPar.id,
+          ...(id === taskId && { parentId: newPar.id }),
           projectId: newPar.projectId,
         },
-      },
+      })),
       newState,
     );
 
@@ -511,8 +490,8 @@ export const taskReducer = createReducer<TaskState>(
 
   on(addSubTask, (state, { task, parentId }) => {
     const parentTask = state.entities[parentId];
-    if (!parentTask) {
-      devError(`Parent task ${parentId} not found when trying to add sub task`);
+    if (!parentTask || wouldCreateTaskCycle(task.id, parentId, state.entities)) {
+      devError(`Invalid parent task ${parentId} when trying to add sub task`);
       return state;
     }
 
@@ -534,7 +513,6 @@ export const taskReducer = createReducer<TaskState>(
           ? { timeEstimate: parentTask.timeEstimate }
           : {}),
         parentId,
-        // should always be empty
         tagIds: [],
         // should always be the one of the parent
         projectId: parentTask.projectId,
@@ -643,7 +621,7 @@ export const taskReducer = createReducer<TaskState>(
   on(TaskSharedActions.moveToArchive, (state, { tasks }) => {
     let copyState = state;
     tasks.forEach((task) => {
-      copyState = deleteTaskHelper(copyState, task);
+      copyState = deleteTaskHelper(copyState, task, false);
     });
     return {
       ...copyState,
