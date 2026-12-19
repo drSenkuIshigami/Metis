@@ -47,6 +47,7 @@ beforePack: ./tools/beforePack.js
 afterPack: ./tools/afterPack.js
 
 win:
+  icon: build/icon.png
   extraResources:
     - from: ../Phase-0/wifi-host-dist/metis-wifi-host
       to: metis-wifi-host
