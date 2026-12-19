@@ -61,6 +61,9 @@ call "%ANDROID_HOME%\build-tools\36.0.0\apksigner.bat" verify "%APK%" || goto :b
 set "STEP=copying the finished packages"
 copy /y ".tmp\metis-build\metis.exe" "%OUTPUT%\Metis.exe" >nul || goto :build_failed
 copy /y "%APK%" "%OUTPUT%\Metis.apk" >nul || goto :build_failed
+rem Refresh Explorer after replacing the executable at the same path.
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%ROOT%app\tools\refresh-build-icon.ps1" -Path "%OUTPUT%\Metis.exe"
+if errorlevel 1 echo Warning: Could not refresh the Windows Explorer icon cache. 1>&2
 popd
 echo Built "%OUTPUT%\Metis.exe" and "%OUTPUT%\Metis.apk"
 exit /b 0
