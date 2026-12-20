@@ -128,7 +128,6 @@
               [isShowRemoveFromToday]="isShowRemoveFromToday()"
               [task]="t"
               [isCurrent]="isCurrent()"
-              [isSelected]="isSelected()"
               class="hover-controls"
             ></task-hover-controls>
           }
@@ -281,10 +280,13 @@
             </button>
           }
 
-          <div>
-            @if (isShowToggleButton()) {
+          <div class="detail-panel-control">
+            @let isHoverDetailToggle =
+              !isShowToggleButton() && isFirstLineHover && !isTouchActive();
+            @if (isShowToggleButton() || isHoverDetailToggle) {
               <button
-                (click)="onToggleDetailPanelBtnClick($event)"
+                (click)="onToggleDetailPanelBtnClick($event, isHoverDetailToggle)"
+                [attr.aria-label]="T.F.TASK.CMP.TOGGLE_DETAIL_PANEL | translate"
                 title="{{ T.F.TASK.CMP.TOGGLE_DETAIL_PANEL | translate }}  {{
                   kb.taskToggleDetailPanelOpen
                     ? '[' + kb.taskToggleDetailPanelOpen + ']'
@@ -298,7 +300,13 @@
                   [class.updated-icon]="toggleButtonIcon() === 'update'"
                   [color]="toggleButtonIcon() === 'update' ? 'accent' : ''"
                 >
-                  {{ toggleButtonIcon() }}
+                  {{
+                    isHoverDetailToggle
+                      ? isSelected()
+                        ? 'close'
+                        : 'right_panel_open'
+                      : toggleButtonIcon()
+                  }}
                 </mat-icon>
               </button>
             }

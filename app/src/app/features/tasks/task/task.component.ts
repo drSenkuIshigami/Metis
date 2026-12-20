@@ -1263,7 +1263,7 @@ export class TaskComponent implements OnDestroy, AfterViewInit {
   // iff issueWasUpdated). This is the always-available way to clear it — unlike
   // the issue-content "mark as checked" button, it does not depend on the issue
   // data (re)loading, so the badge can never get stuck (e.g. removed remote issue).
-  onToggleDetailPanelBtnClick(ev?: MouseEvent): void {
+  onToggleDetailPanelBtnClick(ev?: MouseEvent, isHoverOnly = false): void {
     const task = this.task();
     if (task.issueWasUpdated) {
       this._taskService.markIssueUpdatesAsRead(task.id);
@@ -1274,19 +1274,20 @@ export class TaskComponent implements OnDestroy, AfterViewInit {
     // than the collapsed accordion; on mobile that used to cost a second tap
     // on "Note" (#9850).
     const targetPanel =
-      this.toggleButtonIcon() === 'chat' && task.notes
+      !isHoverOnly && this.toggleButtonIcon() === 'chat' && task.notes
         ? TaskDetailTargetPanel.Notes
         : TaskDetailTargetPanel.Default;
-    this.toggleShowDetailPanel(ev, targetPanel);
+    this.toggleShowDetailPanel(ev, targetPanel, true);
   }
 
   toggleShowDetailPanel(
     ev?: MouseEvent,
     targetPanel: TaskDetailTargetPanel = TaskDetailTargetPanel.Default,
+    isExplicitButton = false,
   ): void {
     const isInTaskDetailPanel =
       this._elementRef.nativeElement.closest('task-detail-panel');
-    if (isInTaskDetailPanel && !this._wasClickedInDoubleClickRange) {
+    if (isInTaskDetailPanel && !isExplicitButton && !this._wasClickedInDoubleClickRange) {
       this._wasClickedInDoubleClickRange = true;
       window.clearTimeout(this._doubleClickTimeout);
       this._doubleClickTimeout = window.setTimeout(() => {
@@ -1295,14 +1296,13 @@ export class TaskComponent implements OnDestroy, AfterViewInit {
       return;
     }
 
+    // An explicit button must own the action even inside a nested detail panel.
+    ev?.preventDefault();
+    ev?.stopPropagation();
     if (this.isSelected()) {
       this._taskService.setSelectedId(null);
     } else {
       this._taskService.setSelectedId(this.task().id, targetPanel);
-    }
-    if (ev) {
-      ev.preventDefault();
-      ev.stopPropagation();
     }
   }
 

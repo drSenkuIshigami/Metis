@@ -12,7 +12,6 @@ import { T } from 'src/app/t.const';
 import { TaskComponent } from '../task.component';
 import { TranslateModule } from '@ngx-translate/core';
 import { KeyboardConfig } from '@sp/keyboard-config';
-import { ICAL_TYPE, PLAINSPACE_TYPE } from '../../../issue/issue.const';
 import { MatIconButton } from '@angular/material/button';
 import { GlobalConfigService } from '../../../config/global-config.service';
 
@@ -29,7 +28,6 @@ export class TaskHoverControlsComponent {
 
   task = input.required<TaskWithSubTasks>();
   isCurrent = input.required<boolean>();
-  isSelected = input.required<boolean>();
   isShowAddToToday = input.required<boolean>();
   isShowRemoveFromToday = input.required<boolean>();
 
@@ -42,7 +40,4 @@ export class TaskHoverControlsComponent {
   get kb(): KeyboardConfig {
     return this.parent.kb;
   }
-
-  protected readonly ICAL_TYPE = ICAL_TYPE;
-  protected readonly PLAINSPACE_TYPE = PLAINSPACE_TYPE;
 }

@@ -248,9 +248,9 @@ task-priority-indicator {
 // Hide the time-wrapper while hover-controls are mounted: they're absolutely
 // positioned over .time-wrapper and would let its digits ghost through on
 // translucent themes (velvet, glass) and paint redundantly on solid ones.
-// Angular only renders task-hover-controls on hover (non-touch), so :has()
-// exactly matches the visibility intent without needing :hover guards.
-.first-line:has(task-hover-controls) .time-wrapper {
+// Only hide the time display when there is an actual overlay button. The
+// detail-panel toggle now lives directly in the row at every nesting depth.
+.first-line:has(task-hover-controls:not(:empty)) .time-wrapper {
   visibility: hidden;
 }
 
@@ -400,6 +400,14 @@ done-toggle {
       transform: rotate(-45deg);
     }
   }
+}
+
+// Keep the detail toggle inside its own row rather than in the absolutely
+// positioned hover toolbar, where nested ancestor controls can cover it.
+.detail-panel-control {
+  position: relative;
+  flex: none;
+  z-index: var(--z-first-line-controls-hover);
 }
 
 .attachment-btn,

@@ -13,6 +13,7 @@
 
   &:before {
     content: '';
+    pointer-events: none;
     border-left: var(--hover-controls-border);
     width: 1px;
     height: 90%;
@@ -40,6 +41,8 @@
   }
 
   button {
+    position: relative;
+    z-index: 1;
     height: 100% !important;
     border-radius: var(--card-border-radius) !important;
     margin-top: auto;
@@ -116,6 +119,7 @@
     left: calc(-1 * var(--s) * 1.5);
     bottom: calc(-1 * var(--s) * 1.5);
     content: '';
+    pointer-events: none;
 
     :host-context([dir='rtl']) & {
       right: calc(-1 * var(--s) * 1.5);

@@ -49,30 +49,3 @@
     <mat-icon>timer_off</mat-icon>
   </button>
 }
-@if (
-  !task().notes &&
-  (!task().issueId ||
-    task().issueType === ICAL_TYPE ||
-    task().issueType === PLAINSPACE_TYPE) &&
-  !task().issueWasUpdated &&
-  !isSelected()
-) {
-  <button
-    (click)="parent.toggleShowDetailPanel($event)"
-    title="{{ T.F.TASK.CMP.TOGGLE_DETAIL_PANEL | translate }} {{
-      kb.taskToggleDetailPanelOpen ? '[' + kb.taskToggleDetailPanelOpen + ']' : ''
-    }}"
-    class="ico-btn show-additional-info-btn"
-    color=""
-    mat-icon-button
-  >
-    @if (!task().issueWasUpdated) {
-      <mat-icon>right_panel_open</mat-icon>
-    }
-    <!--            <mat-icon *ngIf="!task().issueWasUpdated">toc</mat-icon>-->
-    <!--            <mat-icon *ngIf="!task().issueWasUpdated">chevron_right</mat-icon>-->
-    @if (task().issueWasUpdated) {
-      <mat-icon color="accent">update</mat-icon>
-    }
-  </button>
-}
