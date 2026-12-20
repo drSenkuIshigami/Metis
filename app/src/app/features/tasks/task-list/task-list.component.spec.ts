@@ -1,5 +1,6 @@
 import { PLAINSPACE_PROJECT_ROWS } from '../../plainspace/plainspace-shared-task.model';
 import { TaskMultiDragService } from '../task-multi-drag.service';
+import { signal, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { TaskListComponent } from './task-list.component';
 import { MockStore, provideMockStore } from '@ngrx/store/testing';
@@ -15,10 +16,11 @@ import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { of } from 'rxjs';
 import { SectionService } from '../../section/section.service';
 import { moveSubTask } from '../store/task.actions';
+import { selectTaskEntities } from '../store/task.selectors';
 import { moveTaskInTodayList } from '../../work-context/store/work-context-meta.actions';
 import { WorkContextType } from '../../work-context/work-context.model';
 import { TaskSharedActions } from '../../../root-store/meta/task-shared.actions';
-import { Task, TaskWithSubTasks } from '../task.model';
+import { DEFAULT_TASK, Task, TaskWithSubTasks } from '../task.model';
 import { Section } from '../../section/section.model';
 
 describe('TaskListComponent', () => {
@@ -32,6 +34,7 @@ describe('TaskListComponent', () => {
     setActiveDragPointer: jasmine.Spy;
     isSubTaskDragStarting: jasmine.Spy;
     markSubTaskDragStarting: jasmine.Spy;
+    nestDropTargetId: WritableSignal<string | null>;
     hitTestPointerSubTaskList: jasmine.Spy;
     blockAniTrigger$: { next: jasmine.Spy };
   };
@@ -71,6 +74,7 @@ describe('TaskListComponent', () => {
       isSubTaskDragStarting: jasmine
         .createSpy('isSubTaskDragStarting')
         .and.returnValue(false),
+      nestDropTargetId: signal<string | null>(null),
       markSubTaskDragStarting: jasmine.createSpy('markSubTaskDragStarting'),
       // Pass-through: tests exercise the real _computePointerSubTaskList; the
       // per-pointer memo only matters at runtime (not under mocked hit-tests).
@@ -145,6 +149,7 @@ describe('TaskListComponent', () => {
 
     store = TestBed.inject(MockStore);
     spyOn(store, 'dispatch').and.callThrough();
+    store.overrideSelector(selectTaskEntities, {});
 
     fixture = TestBed.createComponent(TaskListComponent);
     component = fixture.componentInstance;
@@ -447,6 +452,18 @@ describe('TaskListComponent', () => {
         });
       });
 
+      it('routes a drag to the deepest list under the pointer, rejecting an enclosing list', () => {
+        withPointerOverSubList({ listModelId: 'grandchild', overRow: true }, () => {
+          const drag = subtaskDragFrom('parent1');
+          expect(component.enterPredicate(drag, createMockDrop('parent1', 'SUB'))).toBe(
+            false,
+          );
+          expect(
+            component.enterPredicate(drag, createMockDrop('grandchild', 'SUB')),
+          ).toBe(true);
+        });
+      });
+
       it('should accept a foreign subtask list when the pointer is in the LEADING `.sub-tasks` wrapper strip (drop as first child instead of converting at parent slot)', () => {
         // The strip between the parent header and the first subtask sits
         // OUTSIDE `.task-list-inner` but inside `.sub-tasks`. Without the
@@ -556,11 +573,11 @@ describe('TaskListComponent', () => {
         expect(component.enterPredicate(drag, drop)).toBe(true);
       });
 
-      it('should block parent task with subtasks from dropping to subtask list', () => {
+      it('should allow a parent branch to drop into another subtask list', () => {
         const task = { id: 'task1', parentId: null, subTaskIds: ['sub1'] };
         const drag = createMockDrag(task);
         const drop = createMockDrop('some-task-id', 'SUB');
-        expect(component.enterPredicate(drag, drop)).toBe(false);
+        expect(component.enterPredicate(drag, drop)).toBe(true);
       });
 
       it('should allow parent task with a plain due day to drop to subtask list', () => {
@@ -722,13 +739,65 @@ describe('TaskListComponent', () => {
       expect(dropListServiceMock.markSubTaskDragStarting).toHaveBeenCalledTimes(1);
     });
 
-    it('does NOT open the drag-start window for a top-level task drag', () => {
+    it('opens the drag-start window for a top-level task drag', () => {
       component.onDragStarted(
         { id: 'top1' } as TaskWithSubTasks,
         createStartEvent() as never,
       );
-      expect(dropListServiceMock.markSubTaskDragStarting).not.toHaveBeenCalled();
+      expect(dropListServiceMock.markSubTaskDragStarting).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('nests a dragged subtask inside a childless row when dragged to the right', async () => {
+    const source: TaskWithSubTasks = {
+      ...DEFAULT_TASK,
+      projectId: 'project',
+      id: 'source',
+      parentId: 'parent',
+      subTasks: [],
+    };
+    const leaf: Task = {
+      ...DEFAULT_TASK,
+      projectId: 'project',
+      id: 'leaf',
+      parentId: 'grandparent',
+    };
+    store.overrideSelector(selectTaskEntities, { source, leaf });
+    store.refreshState();
+    const row = document.createElement('task');
+    row.setAttribute('data-task-id', leaf.id);
+    row.innerHTML = '<div class="first-line"></div>';
+    document.body.appendChild(row);
+    const line = row.firstElementChild as HTMLElement;
+    spyOn(document, 'elementFromPoint').and.returnValue(line);
+    spyOn(line, 'getBoundingClientRect').and.returnValue(new DOMRect(0, 0, 300, 50));
+    dropListServiceMock.activeDragPointer.and.returnValue({ x: 80, y: 20 });
+    try {
+      component.onDragStarted(source, { source: { _dragRef: {} } } as never);
+      window.dispatchEvent(
+        new PointerEvent('pointermove', { clientX: 250, clientY: 20 }),
+      );
+      expect(dropListServiceMock.nestDropTargetId()).toBe('leaf');
+      const container = createMockDrop('parent', 'SUB');
+      await component.drop({
+        previousContainer: container,
+        container,
+        item: { data: source },
+        currentIndex: 0,
+        previousIndex: 0,
+      } as never);
+      expect(store.dispatch).toHaveBeenCalledWith(
+        moveSubTask({
+          taskId: 'source',
+          srcTaskId: 'parent',
+          targetTaskId: 'leaf',
+          afterTaskId: null,
+        }),
+      );
+    } finally {
+      component.onDragEnded();
+      row.remove();
+    }
   });
 
   // _move() routes drag drops to the correct dispatch path. The crux of the

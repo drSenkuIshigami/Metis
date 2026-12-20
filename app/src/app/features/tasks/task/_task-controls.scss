@@ -371,7 +371,8 @@ done-toggle {
   position: absolute !important;
   transform: translateY(-50%);
   left: -20px;
-  top: 50%;
+  // Keep the toggle attached to the head of its own branch at any depth.
+  top: var(--s2);
   z-index: var(--z-toggle-sub-task-btn) !important;
   min-width: 0;
   min-height: 0;

@@ -49,6 +49,7 @@
       [cdkDragLockAxis]="isXs() ? 'y' : ''"
       [cdkDragDisabled]="listModelId() === 'LATER_TODAY' || isTouchSelectionMode()"
       [cdkDragData]="task"
+      [class.nest-drop-target]="dropListService.nestDropTargetId() === task.id"
       [class.multi-drag-source]="
         !isInView && multiDrag.isListGroupDrag() && multiDrag.draggedIds().has(task.id)
       "
