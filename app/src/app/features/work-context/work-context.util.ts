@@ -1,4 +1,5 @@
 import { Task, TaskWithSubTasks } from '../tasks/task.model';
+import { findTaskInTree, iterateTaskTree } from '../../util/task-tree';
 import { isTodayWithOffset } from '../../util/is-today.util';
 
 /**
@@ -36,41 +37,22 @@ export const isDoneTaskForToday = (
   isValidTsToday(task.dueWithTime, todayStr, startOfNextDayDiffMs) ||
   isValidTsToday(task.doneOn, todayStr, startOfNextDayDiffMs);
 
-export const mapEstimateRemainingFromTasks = (tasks: TaskWithSubTasks[]): number =>
-  tasks &&
-  tasks.length &&
-  tasks.reduce((acc: number, task: TaskWithSubTasks): number => {
-    if (!task) {
-      return acc;
-    }
-    let estimateRemaining;
-    if (task.subTasks && task.subTasks.length > 0) {
-      estimateRemaining = task.subTasks.reduce((subAcc, subTask) => {
-        if (!subTask) {
-          return subAcc;
-        }
-        const estimateRemainingSub = +subTask.timeEstimate - +subTask.timeSpent;
-        const isTrackValSub = estimateRemainingSub > 0 && !subTask.isDone;
-        return subAcc + (isTrackValSub ? estimateRemainingSub : 0);
-      }, 0);
-    } else {
-      estimateRemaining = +task.timeEstimate - +task.timeSpent;
-    }
-    const isTrackVal = estimateRemaining > 0 && !task.isDone;
-    return acc + (isTrackVal ? estimateRemaining : 0);
-  }, 0);
-
-export const hasTasksToWorkOn = (tasks: TaskWithSubTasks[]): boolean => {
-  const _tasksToWorkOn = tasks.filter((t) => {
-    if (!t) {
-      return false;
-    }
-    return (
-      !t.isDone &&
-      (!t.subTasks ||
-        t.subTasks.length === 0 ||
-        t.subTasks.filter((st) => st && !st.isDone).length > 0)
-    );
-  });
-  return _tasksToWorkOn && _tasksToWorkOn.length > 0;
+export const mapEstimateRemainingFromTasks = (tasks: TaskWithSubTasks[]): number => {
+  let total = 0;
+  for (const { task } of iterateTaskTree(
+    tasks?.filter((entry) => entry && !entry.isDone),
+    (entry) => !entry.isDone,
+  )) {
+    if ((task as Partial<TaskWithSubTasks>).subTasks?.length) continue;
+    const remaining = +task.timeEstimate - +task.timeSpent;
+    if (remaining > 0) total += remaining;
+  }
+  return total;
 };
+
+export const hasTasksToWorkOn = (tasks: TaskWithSubTasks[]): boolean =>
+  !!findTaskInTree(
+    tasks?.filter((entry) => entry && !entry.isDone),
+    (task) => !task.isDone && !(task as Partial<TaskWithSubTasks>).subTasks?.length,
+    (entry) => !entry.isDone,
+  );

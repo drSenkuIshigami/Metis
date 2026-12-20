@@ -1,3 +1,4 @@
+import { getTaskAncestors } from '../../../util/task-tree';
 import { inject, Injectable } from '@angular/core';
 import { createEffect } from '@ngrx/effects';
 import {
@@ -196,8 +197,8 @@ export class TaskDueEffects {
                   todayTagTaskIds,
                 ]) => {
                   const context = { today: todayStr, startOfNextDayDiffMs };
-                  const taskById = new Map(
-                    allTasks.map((task) => [task.id, task] as const),
+                  const taskById = Object.fromEntries(
+                    allTasks.map((task) => [task.id, task]),
                   );
 
                   // Tasks with dueWithTime set have dueDay cleared (mutual exclusivity),
@@ -218,7 +219,10 @@ export class TaskDueEffects {
                     // (preventParentAndSubTaskInTodayList$ will remove them anyway,
                     // causing an infinite add/remove loop and phantom sync changes)
                     .filter(
-                      (task) => !task.parentId || !todayTaskIdSet.has(task.parentId),
+                      (task) =>
+                        !getTaskAncestors(task, taskById).some((ancestor) =>
+                          todayTaskIdSet.has(ancestor.id),
+                        ),
                     )
                     .map((task) => task.id);
 
@@ -228,17 +232,18 @@ export class TaskDueEffects {
                   ]);
                   const missingDeadlineTaskIds: string[] = [];
 
-                  for (const task of [...allTasks].sort(
-                    (a, b) => Number(!!a.parentId) - Number(!!b.parentId),
-                  )) {
-                    const parentTask = task.parentId
-                      ? taskById.get(task.parentId)
-                      : undefined;
+                  const tasksByDepth = allTasks
+                    .map((task) => ({
+                      task,
+                      ancestors: getTaskAncestors(task, taskById),
+                    }))
+                    .sort((a, b) => a.ancestors.length - b.ancestors.length);
+                  for (const { task, ancestors } of tasksByDepth) {
                     const decision = getDeadlineAutoPlanDecision(
                       task,
                       context,
                       plannedTodayIds,
-                      parentTask,
+                      ancestors,
                     );
 
                     if (decision.shouldAutoPlan) {

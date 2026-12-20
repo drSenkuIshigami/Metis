@@ -1,3 +1,4 @@
+import { getTaskAncestors } from '../../../util/task-tree';
 import { createFeatureSelector, createSelector, MemoizedSelector } from '@ngrx/store';
 import { TASK_FEATURE_NAME } from './task.reducer';
 import {
@@ -512,7 +513,7 @@ const selectOverdueTaskIdsForToday = createSelector(
     const todayStartMs = getLogicalTodayStartMs(todayStr, startOfNextDayDiffMs);
     const ids: string[] = [];
     // built lazily: only needed for missed-deadline subtasks, which are rare
-    let byId: Map<string, SchedulingSnapshot> | undefined;
+    let byId: Record<string, SchedulingSnapshot | undefined> | undefined;
     for (const snap of snapshot) {
       if (isTaskOverdueByThreshold(snap, todayStr, todayStartMs)) {
         ids.push(snap.id);
@@ -524,11 +525,14 @@ const selectOverdueTaskIdsForToday = createSelector(
         continue;
       }
       if (snap.parentId) {
-        byId ??= new Map(snapshot.map((s) => [s.id, s]));
-        const parent = byId.get(snap.parentId);
+        byId ??= Object.fromEntries(snapshot.map((s) => [s.id, s]));
         // A planned parent wins: the subtask already shows nested under it, and
         // listing it here would let "Add all to My Day" plan it a second time.
-        if (parent && (parent.dueDay || parent.dueWithTime)) {
+        if (
+          getTaskAncestors(snap, byId).some(
+            (parent) => parent.dueDay || parent.dueWithTime,
+          )
+        ) {
           continue;
         }
       }
@@ -572,7 +576,11 @@ const selectOverdueStructure = createSelector(
     return ids
       .map((id) => snapById[id])
       .filter(
-        (snap) => (!snap.parentId || !overdueIdSet.has(snap.parentId)) && !snap.isDone,
+        (snap) =>
+          !snap.isDone &&
+          !getTaskAncestors(snap, snapById).some((ancestor) =>
+            overdueIdSet.has(ancestor.id),
+          ),
       )
       .map((snap) => ({
         entry: { id: snap.id, subTaskIds: snap.subTaskIds },
@@ -617,12 +625,9 @@ export const selectCurrentTaskParentOrCurrent = createSelector(
     const currentTask = s.entities[s.currentTaskId];
     if (!currentTask) return undefined;
 
-    // If current task has a parent, return the parent
-    if (currentTask.parentId) {
-      const parentTask = s.entities[currentTask.parentId];
-      if (parentTask) return parentTask;
-    }
-    return currentTask;
+    // The outermost ancestor owns the work-context badges of a tracked descendant.
+    const ancestors = getTaskAncestors(currentTask, s.entities);
+    return ancestors[ancestors.length - 1] ?? currentTask;
   },
 );
 
@@ -657,15 +662,20 @@ export const selectLaterTodayStructure = createSelector(
     // since the parent is the entry this panel would render, and a tracked
     // PARENT takes its subtasks out, or a scheduled one would be left behind
     // as a top-level entry with no parent context.
-    const trackedParentId =
-      currentTaskId && snapshot.find((s) => s.id === currentTaskId)?.parentId;
+    const snapshotById = Object.fromEntries(snapshot.map((snap) => [snap.id, snap]));
+    const trackedTask = currentTaskId ? snapshotById[currentTaskId] : undefined;
+    const trackedAncestorIds = new Set(
+      trackedTask
+        ? getTaskAncestors(trackedTask, snapshotById).map((ancestor) => ancestor.id)
+        : [],
+    );
     const isTracked = (snap: SchedulingSnapshot): boolean =>
-      // guard: with nothing tracked both ids are null, which would match every
-      // top-level task on the parentId comparison
       !!currentTaskId &&
       (snap.id === currentTaskId ||
-        snap.id === trackedParentId ||
-        snap.parentId === currentTaskId);
+        trackedAncestorIds.has(snap.id) ||
+        getTaskAncestors(snap, snapshotById).some(
+          (ancestor) => ancestor.id === currentTaskId,
+        ));
 
     // Helper to check if task is "in TODAY" via virtual tag pattern
     // Priority: dueWithTime takes precedence over dueDay (mutual exclusivity)
@@ -684,10 +694,16 @@ export const selectLaterTodayStructure = createSelector(
     const scheduledParentTasks: SchedulingSnapshot[] = [];
     const scheduledSubtasks: SchedulingSnapshot[] = [];
     const unscheduledParentsInToday: SchedulingSnapshot[] = [];
-    const dueWithTimeById = new Map<string, number | null>();
-
+    const earliestTimeById = new Map<string, number>();
     for (const snap of snapshot) {
-      dueWithTimeById.set(snap.id, snap.dueWithTime);
+      if (snap.dueWithTime) {
+        for (const entry of [snap, ...getTaskAncestors(snap, snapshotById)]) {
+          earliestTimeById.set(
+            entry.id,
+            Math.min(earliestTimeById.get(entry.id) ?? Infinity, snap.dueWithTime),
+          );
+        }
+      }
 
       if (snap.isDone || isTracked(snap) || !isInToday(snap)) continue;
 
@@ -708,7 +724,9 @@ export const selectLaterTodayStructure = createSelector(
 
     // Create set for O(1) lookup
     const parentIdsWithScheduledSubtasks = new Set(
-      scheduledSubtasks.map((subtask) => subtask.parentId),
+      scheduledSubtasks.flatMap((subtask) =>
+        getTaskAncestors(subtask, snapshotById).map((ancestor) => ancestor.id),
+      ),
     );
 
     // Parents to include: scheduled parents OR parents with scheduled subtasks
@@ -720,11 +738,16 @@ export const selectLaterTodayStructure = createSelector(
     ];
 
     // Get IDs of parents that will be included
-    const parentIdsInLaterToday = new Set(parentsToInclude.map((snap) => snap.id));
+    const displayedCandidateIds = new Set(
+      [...parentsToInclude, ...scheduledSubtasks].map((snap) => snap.id),
+    );
 
-    // Find orphaned subtasks (scheduled subtasks whose parents are NOT in Later Today)
+    // A scheduled task is its own row only when no displayed ancestor already renders it.
     const orphanedScheduledSubtasks = scheduledSubtasks.filter(
-      (subtask) => !parentIdsInLaterToday.has(subtask.parentId!),
+      (subtask) =>
+        !getTaskAncestors(subtask, snapshotById).some((ancestor) =>
+          displayedCandidateIds.has(ancestor.id),
+        ),
     );
 
     // Combine parents and orphaned subtasks
@@ -738,10 +761,7 @@ export const selectLaterTodayStructure = createSelector(
     // changes on reorder, so the panel would ignore drag & drop (#9614).
     const withTimes = allTopLevel.map((snap) => {
       const childIds = snap.subTaskIds;
-      const earliestTime = Math.min(
-        snap.dueWithTime || Infinity,
-        ...childIds.map((cid) => dueWithTimeById.get(cid) || Infinity),
-      );
+      const earliestTime = earliestTimeById.get(snap.id) ?? Infinity;
       return { entry: { id: snap.id, subTaskIds: childIds }, earliestTime };
     });
 

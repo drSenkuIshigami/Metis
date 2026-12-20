@@ -5,6 +5,7 @@ import { TaskService } from '../../features/tasks/task.service';
 import { TaskArchiveOrchestratorService } from '../../features/tasks/task-archive-orchestrator.service';
 import { Router } from '@angular/router';
 import { HideSubTasksMode, Task } from '../../features/tasks/task.model';
+import { getTaskAncestors } from '../../util/task-tree';
 import { INBOX_PROJECT } from '../../features/project/project.const';
 import { getDbDateStr } from '../../util/get-db-date-str';
 import { DateService } from '../../core/date/date.service';
@@ -139,14 +140,18 @@ export class NavigateToTaskService {
 
   /** For a subtask, the top-level parent that owns the destination context. */
   private async _getContextTask(task: Task, isArchiveTask: boolean): Promise<Task> {
-    if (!task.parentId) {
-      return task;
+    let current = task;
+    const seen = new Set([task.id]);
+    while (current.parentId && !seen.has(current.parentId)) {
+      const parent = await this._taskArchiveOrchestrator.getByIdFromEverywhere(
+        current.parentId,
+        isArchiveTask,
+      );
+      if (!parent || parent.id !== current.parentId) break;
+      seen.add(parent.id);
+      current = parent;
     }
-    const parentTask = await this._taskArchiveOrchestrator.getByIdFromEverywhere(
-      task.parentId,
-      isArchiveTask,
-    );
-    return parentTask ?? task;
+    return current;
   }
 
   /**
@@ -248,35 +253,25 @@ export class NavigateToTaskService {
     if (isArchiveTask || !task.parentId) {
       return;
     }
-    const parent = this._taskEntities()[task.parentId];
-    if (parent?.id !== task.parentId) {
-      return;
+    let child = task;
+    for (const parent of getTaskAncestors(task, this._taskEntities())) {
+      // Each collapsed branch hides its own immediate child, so reveal every
+      // ancestor that would otherwise prevent the requested row from rendering.
+      const mode = parent._hideSubTasksMode;
+      const isHiddenByParent =
+        mode === HideSubTasksMode.HideDone
+          ? child.isDone
+          : !!mode && this._currentTaskId() !== child.id;
+      if (isHiddenByParent) {
+        recordSearchNavDebug('navigateToTask:expandParent', {
+          taskId: task.id,
+          parentId: parent.id,
+          hideSubTasksMode: mode ?? null,
+        });
+        this._taskService.showSubTasks(parent.id);
+      }
+      child = parent;
     }
-    // Mirrors `filterDoneTasks` together with the bindings that feed it
-    // (`task.component.html`: isHideDone = mode === HideDone, isHideAll = !!mode,
-    // and isHideDone wins): HideDone drops only done subtasks, any OTHER truthy
-    // mode keeps just the currently TRACKED one. That exemption is why the
-    // tracked-task pill — which navigates to exactly that task — must not expand
-    // the parent on every device to reveal a row already on screen.
-    //
-    // Reading `!!mode` rather than `=== HideAll` matters for legacy or
-    // out-of-enum values: the template hides those rows, but a strict enum check
-    // would decide nothing was wrong and the reveal would fail exactly as it did
-    // before this fix.
-    const mode = parent._hideSubTasksMode;
-    const isHiddenByParent =
-      mode === HideSubTasksMode.HideDone
-        ? task.isDone
-        : !!mode && this._currentTaskId() !== task.id;
-    if (!isHiddenByParent) {
-      return;
-    }
-    recordSearchNavDebug('navigateToTask:expandParent', {
-      taskId: task.id,
-      parentId: parent.id,
-      hideSubTasksMode: parent._hideSubTasksMode ?? null,
-    });
-    this._taskService.showSubTasks(parent.id);
   }
 
   private _repairProjectMembership(taskId: string, targetProjectId: string): void {
@@ -380,11 +375,13 @@ export class NavigateToTaskService {
 
     if (task.parentId) {
       const tasks = await this._taskArchiveOrchestrator.getArchivedTasks();
-      const parentTask = tasks.find((innerTask) => innerTask.id === task.parentId);
-      if (parentTask && parentTask.timeSpentOnDay) {
-        dateStr = Object.keys(parentTask.timeSpentOnDay)[0];
-        return dateStr ?? getDbDateStr(parentTask.created);
+      const byId = Object.fromEntries(tasks.map((entry) => [entry.id, entry]));
+      const ancestors = getTaskAncestors(task, byId);
+      for (const parent of ancestors) {
+        dateStr = Object.keys(parent.timeSpentOnDay ?? {})[0];
+        if (dateStr) return dateStr;
       }
+      if (ancestors.length) return getDbDateStr(ancestors[ancestors.length - 1].created);
     }
 
     return getDbDateStr(task.created);

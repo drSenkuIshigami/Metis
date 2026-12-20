@@ -1,3 +1,4 @@
+import { getTaskAncestors } from '../../util/task-tree';
 import { collectTaskSubtreeIds } from './util/task-hierarchy';
 import { nanoid } from 'nanoid';
 import typia from 'typia';
@@ -335,6 +336,7 @@ export class TaskService {
       throw new Error('No task with parent task given');
     }
     const parentTask = await this.getByIdOnce$(task.parentId).toPromise();
+    if (!parentTask) throw new Error('Parent task was not found');
     const activeContext = await this._workContextService.activeWorkContext$
       .pipe(first())
       .toPromise();
@@ -343,15 +345,22 @@ export class TaskService {
       throw new Error('No active work context');
     }
 
-    // Check if parent task is actually visible in the current context
-    const isParentVisibleInCurrentContext = activeContext.taskIds.includes(task.parentId);
+    const ancestors = [parentTask, ...getTaskAncestors(parentTask, this._taskEntities())];
+    const contextIds = new Set([
+      ...activeContext.taskIds,
+      ...(activeContext.backlogTaskIds ?? []),
+    ]);
+    const isParentVisibleInCurrentContext = ancestors.some((ancestor) =>
+      contextIds.has(ancestor.id),
+    );
+    const contextTask = ancestors[ancestors.length - 1];
 
     if (!isParentVisibleInCurrentContext) {
       // Navigate to the context where the parent task belongs
-      if (parentTask.projectId) {
-        await this._router.navigate([`project/${parentTask.projectId}/tasks`]);
-      } else if (parentTask.tagIds[0]) {
-        await this._router.navigate([`tag/${parentTask.tagIds[0]}/tasks`]);
+      if (contextTask.projectId) {
+        await this._router.navigate([`project/${contextTask.projectId}/tasks`]);
+      } else if (contextTask.tagIds[0]) {
+        await this._router.navigate([`tag/${contextTask.tagIds[0]}/tasks`]);
       } else {
         throw new Error('No valid context found for parent task');
       }

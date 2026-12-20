@@ -1,3 +1,4 @@
+import { getTaskAncestors, iterateTaskTree } from '../../util/task-tree';
 import { mapSubTasksToTask } from '../../features/tasks/store/task.selectors';
 import { AsyncPipe } from '@angular/common';
 import {
@@ -623,38 +624,27 @@ export class DailySummaryComponent implements OnInit, OnDestroy, AfterViewInit {
     };
 
     const _mapFilterToFlatToday = (tasks: TaskWithSubTasks[]): TaskWithSubTasks[] => {
-      let flatTasks: TaskWithSubTasks[] = [];
-      tasks.forEach((pt: TaskWithSubTasks) => {
-        if (pt.subTasks && pt.subTasks.length) {
-          const subTasks = pt.subTasks.filter((st) => _isWorkedOnDoneOrDueToday(st));
-          if (subTasks.length) {
-            flatTasks.push(pt);
-            flatTasks = flatTasks.concat(subTasks as TaskWithSubTasks[]);
-          }
-        } else if (_isWorkedOnDoneOrDueToday(pt)) {
-          flatTasks.push(pt);
+      const flatTasks: TaskWithSubTasks[] = [];
+      for (const root of tasks) {
+        const entries = [...iterateTaskTree([root])];
+        if (entries.length === 1) {
+          if (_isWorkedOnDoneOrDueToday(root)) flatTasks.push(root);
+          continue;
         }
-      });
-      return flatTasks;
-    };
-
-    const _mapFilterToFlatOrRepeatToday = (
-      tasks: TaskWithSubTasks[],
-    ): TaskWithSubTasks[] => {
-      let flatTasks: TaskWithSubTasks[] = [];
-      tasks.forEach((pt: TaskWithSubTasks) => {
-        if (pt.subTasks && pt.subTasks.length) {
-          const subTasks: TaskWithSubTasks[] = pt.subTasks
-            .filter((st) => _isWorkedOnDoneOrDueToday(st))
-            .map((t) => ({ ...t, subTasks: [] }));
-          if (subTasks.length) {
-            flatTasks.push(pt);
-            flatTasks = flatTasks.concat(subTasks);
+        const entities = Object.fromEntries(entries.map(({ task }) => [task.id, task]));
+        const includedIds = new Set<string>();
+        for (const { task, depth } of entries) {
+          if (depth > 0 && _isWorkedOnDoneOrDueToday(task)) {
+            includedIds.add(task.id);
+            for (const ancestor of getTaskAncestors(task, entities))
+              includedIds.add(ancestor.id);
           }
-        } else if (_isWorkedOnDoneOrDueToday(pt)) {
-          flatTasks.push(pt);
         }
-      });
+        for (const { task, depth } of entries) {
+          if (includedIds.has(task.id))
+            flatTasks.push(depth === 0 ? root : { ...task, subTasks: [] });
+        }
+      }
       return flatTasks;
     };
 
@@ -679,7 +669,7 @@ export class DailySummaryComponent implements OnInit, OnDestroy, AfterViewInit {
       this._taskService.taskFeatureState$.pipe(
         withLatestFrom(this.workContextService.activeWorkContextTypeAndId$),
         map(_mapEntities),
-        map(_mapFilterToFlatOrRepeatToday),
+        map(_mapFilterToFlatToday),
       );
 
     return combineLatest([

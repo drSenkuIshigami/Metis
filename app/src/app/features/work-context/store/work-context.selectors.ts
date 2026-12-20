@@ -1,3 +1,4 @@
+import { getTaskAncestors } from '../../../util/task-tree';
 import { flattenTasks, mapSubTasksToTask } from '../../tasks/store/task.selectors';
 import { createFeatureSelector, createSelector, MemoizedSelector } from '@ngrx/store';
 import { WorkContext, WorkContextState, WorkContextType } from '../work-context.model';
@@ -89,7 +90,12 @@ export const computeOrderedTaskIdsForToday = (
   const tasksForTodaySet = new Set(tasksForToday);
   const topLevelTasksForToday = tasksForToday.filter((taskId) => {
     const task = taskEntities[taskId];
-    return !task?.parentId || !tasksForTodaySet.has(task.parentId);
+    return (
+      !task ||
+      !getTaskAncestors(task, taskEntities).some((ancestor) =>
+        tasksForTodaySet.has(ancestor.id),
+      )
+    );
   });
 
   if (topLevelTasksForToday.length === 0) {
@@ -442,6 +448,7 @@ export const selectTimelineTasks = createSelector(
     // Use Set for O(1) lookup instead of O(n) .includes() in filter
     const allPlannedIdSet = new Set(allPlannedTasks.map((t) => t.id));
 
+    const entities = Object.fromEntries(activeTaskMap);
     // Helper used to convert an array of taskIds to their Task counterpart removing
     // tasks not found in the task map
     const taskIdsToTasks = (taskIds: string[]): Task[] =>
@@ -450,12 +457,7 @@ export const selectTimelineTasks = createSelector(
     return {
       planned: allPlannedTasks,
       unPlanned: taskIdsToTasks(todayIds)
-        .map(
-          (t): TaskWithSubTasks => ({
-            ...t,
-            subTasks: taskIdsToTasks(t.subTaskIds),
-          }),
-        )
+        .map((t) => mapSubTasksToTask(t, { entities })!)
         .filter((t) => !t.isDone && !allPlannedIdSet.has(t.id)),
     };
   },
@@ -516,15 +518,13 @@ export const selectTodayTagRepair = createSelector(
       const task = taskState.entities[id];
       if (!task) continue;
 
-      if (!task.parentId) {
-        // Parent task with dueDay === today
+      // Any scheduled ancestor already renders this task in its subtree.
+      if (
+        !getTaskAncestors(task, taskState.entities).some((ancestor) =>
+          allTasksWithDueToday.has(ancestor.id),
+        )
+      ) {
         tasksForTodaySet.add(task.id);
-      } else {
-        // Subtask: only include if parent is NOT in today list
-        // (otherwise it will appear nested under parent)
-        if (!allTasksWithDueToday.has(task.parentId)) {
-          tasksForTodaySet.add(task.id);
-        }
       }
     }
 

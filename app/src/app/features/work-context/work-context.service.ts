@@ -1,3 +1,4 @@
+import { findTaskInTree } from '../../util/task-tree';
 import { inject, Injectable } from '@angular/core';
 import { select, Store } from '@ngrx/store';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -358,17 +359,18 @@ export class WorkContextService {
   mainListTasksInProject$: Observable<TaskWithSubTasks[]> = this.mainListTasks$.pipe(
     map((tasks) => {
       const todayStr = this._dateService.todayStr();
+      const projectTodayBranch = (task: Task): TaskWithSubTasks | undefined => {
+        if (!task) return undefined;
+        const subTasks = ((task as Partial<TaskWithSubTasks>).subTasks ?? [])
+          .map(projectTodayBranch)
+          .filter((child): child is TaskWithSubTasks => !!child);
+        return task.dueDay === todayStr || subTasks.length
+          ? { ...task, subTasks }
+          : undefined;
+      };
       return tasks
-        .filter(
-          (task) =>
-            !!task &&
-            (task.dueDay === todayStr ||
-              task.subTasks?.some((subTask) => subTask.dueDay === todayStr)),
-        )
-        .map((task) => ({
-          ...task,
-          subTasks: task.subTasks.filter((subTask) => subTask.dueDay === todayStr),
-        }));
+        .map(projectTodayBranch)
+        .filter((task): task is TaskWithSubTasks => !!task);
     }),
   );
 
@@ -879,8 +881,7 @@ export class WorkContextService {
     );
 
     const isTracked = (task: TaskWithSubTasks): boolean =>
-      !!currentTaskId &&
-      (task.id === currentTaskId || task.subTaskIds.includes(currentTaskId));
+      !!currentTaskId && !!findTaskInTree([task], (entry) => entry.id === currentTaskId);
 
     return tasks.filter(
       (task) =>

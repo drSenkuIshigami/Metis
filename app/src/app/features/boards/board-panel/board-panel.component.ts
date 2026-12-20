@@ -48,7 +48,7 @@ import { selectAllTags } from '../../tag/store/tag.reducer';
 import { Store } from '@ngrx/store';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { T } from '../../../t.const';
-import { DEFAULT_TASK, TaskCopy, TaskWithSubTasks } from '../../tasks/task.model';
+import { DEFAULT_TASK, Task, TaskCopy, TaskWithSubTasks } from '../../tasks/task.model';
 import { TaskService } from '../../tasks/task.service';
 import { BoardsActions } from '../store/boards.actions';
 import { unique } from '../../../util/unique';
@@ -805,7 +805,7 @@ export class BoardPanelComponent implements TaskCardList, ViewTaskListHost {
   // the cached row, so an unchanged row keeps its object).
   private readonly _doneRowSubTaskCache = new WeakMap<
     TaskWithSubTasks,
-    { key: string; row: TaskWithSubTasks }
+    { subTasks: Task[]; row: TaskWithSubTasks }
   >();
 
   /** An open subtask shown as its own row isn't repeated inside its done parent. */
@@ -813,13 +813,19 @@ export class BoardPanelComponent implements TaskCardList, ViewTaskListHost {
     task: TaskWithSubTasks,
     rowIds: ReadonlySet<string>,
   ): TaskWithSubTasks {
-    if (!task.subTasks.some((sub) => rowIds.has(sub.id))) return task;
-    const subTasks = task.subTasks.filter((sub) => !rowIds.has(sub.id));
-    const key = subTasks.map((sub) => sub.id).join();
+    const subTasks = task.subTasks
+      .filter((sub) => !rowIds.has(sub.id))
+      .map((sub) => {
+        const branch = sub as TaskWithSubTasks;
+        return branch.subTasks?.length
+          ? this._withoutOwnRowSubTasks(branch, rowIds)
+          : sub;
+      });
+    if (fastArrayCompare(task.subTasks, subTasks)) return task;
     const cached = this._doneRowSubTaskCache.get(task);
-    if (cached?.key === key) return cached.row;
+    if (cached && fastArrayCompare(cached.subTasks, subTasks)) return cached.row;
     const row = { ...task, subTasks };
-    this._doneRowSubTaskCache.set(task, { key, row });
+    this._doneRowSubTaskCache.set(task, { subTasks, row });
     return row;
   }
   readonly tagsToHide = computed(() => this.panelCfg().includedTagIds ?? []);

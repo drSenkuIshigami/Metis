@@ -1,4 +1,5 @@
 import { Task, TaskWithSubTasks } from './task.model';
+import { iterateTaskTree } from '../../util/task-tree';
 
 const SUB_TASK_INDENT = '  ';
 
@@ -16,7 +17,6 @@ const toChecklistLine = (task: Task, indent: string): string =>
  * ```
  */
 export const taskToMarkdownChecklist = (task: TaskWithSubTasks): string =>
-  [
-    toChecklistLine(task, ''),
-    ...task.subTasks.map((subTask) => toChecklistLine(subTask, SUB_TASK_INDENT)),
-  ].join('\n');
+  Array.from(iterateTaskTree([task]), ({ task: entry, depth }) =>
+    toChecklistLine(entry, SUB_TASK_INDENT.repeat(depth)),
+  ).join('\n');

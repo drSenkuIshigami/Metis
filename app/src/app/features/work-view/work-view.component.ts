@@ -45,6 +45,7 @@ import {
   zip,
 } from 'rxjs';
 import { Task, TaskWithSubTasks } from '../tasks/task.model';
+import { findTaskInTree } from '../../util/task-tree';
 import { TaskFocusService } from '../tasks/task-focus.service';
 import {
   AddSubtaskInputComponent,
@@ -535,7 +536,11 @@ export class WorkViewComponent implements OnInit, OnChanges, OnDestroy {
       if (this.teamRows().some((task) => task.localTaskId === currentSelectedId)) return;
       if (
         this.localSubtaskParents().some((parent) =>
-          parent.subTasks.some((child) => child.id === currentSelectedId),
+          this._hasTaskInList(
+            parent.subTasks,
+            currentSelectedId,
+            (child) => !this._plainspaceProjectRows?.hideNativeTask(child),
+          ),
         )
       )
         return;
@@ -1239,36 +1244,10 @@ export class WorkViewComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   private _hasTaskInList(
-    taskList: TaskWithSubTasks[] | null | undefined,
+    taskList: readonly Task[] | null | undefined,
     taskId: string,
     isSubTaskVisible?: (subTask: Task) => boolean,
   ): boolean {
-    // Array check, not just truthiness: callers index plain object literals by
-    // a key that may be stale, and an inherited Object.prototype member would
-    // otherwise reach the `for…of` below and throw.
-    if (!Array.isArray(taskList) || !taskList.length) {
-      return false;
-    }
-
-    for (const task of taskList) {
-      if (!task) {
-        continue;
-      }
-
-      if (task.id === taskId) {
-        return true;
-      }
-
-      const subTasks = task.subTasks;
-      if (Array.isArray(subTasks) && subTasks.length) {
-        for (const subTask of subTasks) {
-          if (subTask && subTask.id === taskId && (isSubTaskVisible?.(subTask) ?? true)) {
-            return true;
-          }
-        }
-      }
-    }
-
-    return false;
+    return !!findTaskInTree(taskList, (task) => task.id === taskId, isSubTaskVisible);
   }
 }

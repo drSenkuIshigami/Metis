@@ -1,5 +1,6 @@
 import { dateStrToUtcDate } from '../../../util/date-str-to-utc-date';
 import { TaskWithSubTasks } from '../task.model';
+import { findTaskInTree } from '../../../util/task-tree';
 
 /**
  * Last millisecond of `todayStr`, honoring the configurable start-of-next-day
@@ -36,7 +37,8 @@ export const isLaterTodayEntryUpcoming = (
   endOfTodayTime: number,
 ): boolean =>
   isInLaterTodayWindow(task.dueWithTime, now, endOfTodayTime) ||
-  task.subTasks.some(
+  !!findTaskInTree(
+    task.subTasks,
     (subTask) =>
       !subTask.isDone && isInLaterTodayWindow(subTask.dueWithTime, now, endOfTodayTime),
   );

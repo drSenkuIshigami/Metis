@@ -1,3 +1,4 @@
+import { getTaskAncestors } from '../../../util/task-tree';
 import { Injectable, inject } from '@angular/core';
 import { createEffect, ofType } from '@ngrx/effects';
 import { LOCAL_ACTIONS } from '../../../util/local-actions.token';
@@ -216,7 +217,9 @@ export class TaskInternalEffects {
           !!currentTask.dueDay ||
           typeof currentTask.dueWithTime === 'number' ||
           todayTaskIds.includes(currentTaskId) ||
-          (!!currentTask.parentId && todayTaskIds.includes(currentTask.parentId))
+          getTaskAncestors(currentTask, state.entities).some((ancestor) =>
+            todayTaskIds.includes(ancestor.id),
+          )
         ) {
           return EMPTY;
         }

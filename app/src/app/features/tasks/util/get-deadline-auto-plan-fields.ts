@@ -80,7 +80,7 @@ export const getDeadlineAutoPlanDecision = (
   task: Task,
   context: DeadlineAutoPlanContext,
   todayTaskIds: ReadonlySet<string>,
-  parentTask?: Task,
+  parentTask?: Task | readonly Task[],
 ): DeadlineAutoPlanDecision => {
   if (
     task.isDone ||
@@ -89,10 +89,18 @@ export const getDeadlineAutoPlanDecision = (
     return NO_AUTO_PLAN;
   }
 
+  const ancestors: readonly Task[] = parentTask
+    ? Array.isArray(parentTask)
+      ? parentTask
+      : [parentTask as Task]
+    : [];
   if (
     task.parentId &&
     (todayTaskIds.has(task.parentId) ||
-      (parentTask && isTaskDueTodayBySchedule(parentTask, context)))
+      ancestors.some(
+        (ancestor) =>
+          todayTaskIds.has(ancestor.id) || isTaskDueTodayBySchedule(ancestor, context),
+      ))
   ) {
     return NO_AUTO_PLAN;
   }

@@ -1,3 +1,4 @@
+import { getTaskAncestors } from '../../../util/task-tree';
 import { inject, Injectable } from '@angular/core';
 import { createEffect, ofType } from '@ngrx/effects';
 import { TaskSharedActions } from '../../../root-store/meta/task-shared.actions';
@@ -11,7 +12,7 @@ import {
 } from 'rxjs/operators';
 import { moveTaskInTodayList } from '../../work-context/store/work-context-meta.actions';
 import { GlobalConfigService } from '../../config/global-config.service';
-import { EMPTY, Observable } from 'rxjs';
+import { combineLatest, EMPTY, Observable } from 'rxjs';
 import { moveProjectTaskToRegularList } from '../../project/store/project.actions';
 import { TimeTrackingActions } from '../../time-tracking/store/time-tracking.actions';
 import { Store } from '@ngrx/store';
@@ -58,12 +59,17 @@ export class TaskRelatedModelEffects {
         // recompute the O(n) selectTodayTaskIds scan every tick as task entities
         // churn. Semantics are identical: the current value is read synchronously.
         concatMap((action) =>
-          this._store.select(selectTodayTaskIds).pipe(
+          combineLatest([
+            this._store.select(selectTodayTaskIds),
+            this._store.select(selectTaskEntities),
+          ]).pipe(
             first(),
             filter(
-              (todayTaskIds) =>
+              ([todayTaskIds, entities]) =>
                 !todayTaskIds.includes(action.task.id) &&
-                (!action.task.parentId || !todayTaskIds.includes(action.task.parentId)),
+                !getTaskAncestors(action.task, entities).some((ancestor) =>
+                  todayTaskIds.includes(ancestor.id),
+                ),
             ),
             map(() =>
               TaskSharedActions.planTasksForToday({

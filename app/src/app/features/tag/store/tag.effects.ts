@@ -1,3 +1,5 @@
+import { getTaskAncestors } from '../../../util/task-tree';
+import { selectTaskEntities } from '../../tasks/store/task.selectors';
 import { inject, Injectable } from '@angular/core';
 import { createEffect, ofType } from '@ngrx/effects';
 import { LOCAL_ACTIONS } from '../../../util/local-actions.token';
@@ -19,7 +21,7 @@ import { T } from '../../../t.const';
 import { SnackService } from '../../../core/snack/snack.service';
 import { deleteTag, deleteTags, updateTag } from './tag.actions';
 import { TagService } from '../tag.service';
-import { EMPTY, Observable, of } from 'rxjs';
+import { combineLatest, EMPTY, Observable, of } from 'rxjs';
 import { WorkContextType } from '../../work-context/work-context.model';
 import { WorkContextService } from '../../work-context/work-context.service';
 import { Router } from '@angular/router';
@@ -185,14 +187,24 @@ export class TagEffects {
       distinctUntilChanged(fastArrayCompare),
       // NOTE: wait a bit for potential effects to be executed
       switchMap((todayTaskIds) =>
-        this._store$.select(selectAllTasksDueToday).pipe(
+        combineLatest([
+          this._store$.select(selectAllTasksDueToday),
+          this._store$.select(selectTaskEntities),
+        ]).pipe(
           first(),
-          map((allTasksDueToday) => ({ allTasksDueToday, todayTaskIds })),
+          map(([allTasksDueToday, entities]) => ({
+            allTasksDueToday,
+            todayTaskIds,
+            entities,
+          })),
         ),
       ),
-      switchMap(({ allTasksDueToday, todayTaskIds }) => {
+      switchMap(({ allTasksDueToday, todayTaskIds, entities }) => {
+        const todaySet = new Set(todayTaskIds);
         const tasksWithParentInListIds = allTasksDueToday
-          .filter((t) => t.parentId && todayTaskIds.includes(t.parentId))
+          .filter((t) =>
+            getTaskAncestors(t, entities).some((ancestor) => todaySet.has(ancestor.id)),
+          )
           .map((t) => t.id);
 
         const dueNotInListIds = allTasksDueToday

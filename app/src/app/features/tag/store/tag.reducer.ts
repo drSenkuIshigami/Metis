@@ -1,3 +1,4 @@
+import { getTaskAncestors } from '../../../util/task-tree';
 /**
  * Tag Reducer
  *
@@ -122,7 +123,12 @@ export const computeOrderedTaskIdsForTag = (
   const tasksWithTagSet = new Set(tasksWithTag);
   const topLevelTasksWithTag = tasksWithTag.filter((taskId) => {
     const task = taskEntities[taskId];
-    return !task?.parentId || !tasksWithTagSet.has(task.parentId);
+    return (
+      !task ||
+      !getTaskAncestors(task, taskEntities).some((ancestor) =>
+        tasksWithTagSet.has(ancestor.id),
+      )
+    );
   });
 
   if (topLevelTasksWithTag.length === 0) {

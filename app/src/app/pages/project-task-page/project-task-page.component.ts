@@ -1,3 +1,4 @@
+import { iterateTaskTree } from '../../util/task-tree';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -128,8 +129,7 @@ export class ProjectTaskPageComponent {
     const visibleTasks = (tasks: TaskWithSubTasks[]): TaskWithSubTasks[] => {
       const visible: TaskWithSubTasks[] = [];
       for (const task of tasks) {
-        recordLinkedTask(task);
-        task.subTasks.forEach(recordLinkedTask);
+        for (const { task: entry } of iterateTaskTree([task])) recordLinkedTask(entry);
         if (!this.hideNativeTask(task)) {
           // Native task actions (including delete/undo) need the complete task tree.
           visible.push(task);

@@ -1,3 +1,4 @@
+import { iterateTaskTree } from '../../util/task-tree';
 import { Injectable, inject } from '@angular/core';
 import { ProjectService } from '../project/project.service';
 import { TagService } from '../tag/tag.service';
@@ -81,13 +82,15 @@ export class WorkContextMarkdownService {
     // top level. Matches the tag-view selector dedup (tag.reducer.ts:121-127).
     // Build the set from loaded tasks (not raw `ids`) so a stale parent id in
     // tag.taskIds doesn't suppress its real sub-task entry.
-    const loadedIdSet = new Set(
-      tasks.filter((task): task is TaskWithSubTasks => !!task).map((task) => task.id),
-    );
+    const nestedIds = new Set<string>();
+    for (const root of tasks) {
+      for (const { task, depth } of iterateTaskTree([root])) {
+        if (depth > 0) nestedIds.add(task.id);
+      }
+    }
     return {
       tasks: tasks.filter(
-        (task): task is TaskWithSubTasks =>
-          !!task && (!task.parentId || !loadedIdSet.has(task.parentId)),
+        (task): task is TaskWithSubTasks => !!task && !nestedIds.has(task.id),
       ),
       contextTitle,
     };
@@ -136,19 +139,9 @@ export class WorkContextMarkdownService {
   }
 
   private _buildMarkdownChecklist(tasks: TaskWithSubTasks[]): string {
-    const lines: string[] = [];
-
-    tasks.forEach((task) => {
-      lines.push(this._formatTaskLine(task));
-
-      if (task.subTasks?.length) {
-        task.subTasks.forEach((subTask) => {
-          lines.push(this._formatTaskLine(subTask, 1));
-        });
-      }
-    });
-
-    return lines.join('\n');
+    return Array.from(iterateTaskTree(tasks), ({ task, depth }) =>
+      this._formatTaskLine(task, depth),
+    ).join('\n');
   }
 
   private _formatTaskLine(task: Task | TaskWithSubTasks, depth: number = 0): string {
