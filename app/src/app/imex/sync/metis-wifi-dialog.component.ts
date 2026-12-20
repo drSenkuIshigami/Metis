@@ -32,6 +32,10 @@ const PAIR_URL = 'metis-wifi-paired-url';
     <mat-dialog-content>
       @if (host(); as pairing) {
         <p>Open Wi-Fi Sync on Android and scan this code.</p>
+        <p>
+          On Windows, allow Metis Wi-Fi Host through Windows Firewall for your current
+          trusted network if prompted.
+        </p>
         <img
           [src]="pairing.qr"
           alt="Metis pairing QR code"
@@ -44,6 +48,15 @@ const PAIR_URL = 'metis-wifi-paired-url';
     </mat-dialog-content>
     <mat-dialog-actions align="end">
       @if (desktop) {
+        @if (!host()) {
+          <button
+            mat-button
+            [disabled]="busy()"
+            (click)="openHost()"
+          >
+            Retry
+          </button>
+        }
         <button
           mat-flat-button
           [disabled]="busy() || !host()"
@@ -108,7 +121,7 @@ export class MetisWifiDialogComponent implements OnInit {
       }
     } catch {
       this.status.set(
-        'Could not start the Wi-Fi host. Check your network connection and retry.',
+        'Could not start the bundled Wi-Fi host. Check your network connection and Windows Firewall, then retry.',
       );
     } finally {
       this.busy.set(false);
@@ -153,7 +166,7 @@ export class MetisWifiDialogComponent implements OnInit {
       await this.configureAndSync(pairing, true);
     } catch {
       this.status.set(
-        'Pairing failed. Open Wi-Fi Sync on Windows and scan its current code.',
+        'Pairing failed. Open Wi-Fi Sync on Windows, allow the host through Windows Firewall on your trusted network, and scan its current code.',
       );
     } finally {
       this.busy.set(false);

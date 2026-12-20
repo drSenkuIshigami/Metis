@@ -25,6 +25,7 @@
 // See docs/research/snap-wayland-gpu-fix-research.md.
 
 const { promises: fs } = require('fs');
+const { verifyPackagedWifiHost } = require('./verify-metis-wifi-host');
 const { join } = require('path');
 
 const BIN_NAME = 'superproductivity'; // must match linux.executableName
@@ -65,6 +66,10 @@ const verifyPackagedMacIcon = async (context) => {
 };
 
 async function afterPack(context) {
+  if (context.electronPlatformName === 'win32') {
+    await verifyPackagedWifiHost(context.appOutDir);
+    return;
+  }
   if (
     context.electronPlatformName === 'darwin' ||
     context.electronPlatformName === 'mas'

@@ -49,6 +49,9 @@ node tools\copy-metis-notices.js .tmp/angular-dist || goto :build_failed
 call npm run electron:build || goto :build_failed
 node node_modules\electron-builder\cli.js --win portable --x64 --publish never "--config.electronDist=%TOOLS%\electron-win-x64" --config.directories.output=.tmp/metis-build || goto :build_failed
 
+set "STEP=verifying the bundled Windows Wi-Fi host"
+if not exist ".tmp\metis-build\win-unpacked\resources\metis-wifi-host\host-build.sha256" goto :build_failed
+
 set "STEP=building and verifying the Android APK"
 set "BROWSERSLIST_ENV="
 node node_modules\@angular\cli\bin\ng.js build --configuration productionWeb || goto :build_failed

@@ -13,3 +13,6 @@
 *.key
 *.apk
 *.aab
+
+# Local code navigation indexes (Graphify).
+**/graphify-out/

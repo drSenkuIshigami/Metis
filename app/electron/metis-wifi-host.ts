@@ -1,6 +1,7 @@
 import { app, ipcMain } from 'electron';
 import { ChildProcess, spawn } from 'node:child_process';
 import { createHash, X509Certificate } from 'node:crypto';
+import { access, cp, readFile, rm, writeFile } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { MetisWifiHost } from './shared-with-frontend/metis-wifi-sync.model';
@@ -53,6 +54,36 @@ export const verifyMetisWifiCertificate = (url: string, pem: string): boolean =>
   }
 };
 
+const prepareHostExecutable = async (): Promise<string> => {
+  const packaged = join(process.resourcesPath, 'metis-wifi-host');
+  const runtime = join(app.getPath('userData'), 'wifi-host-runtime');
+  const marker = 'host-build.sha256';
+  const executable = join(runtime, 'metis-wifi-host.exe');
+  try {
+    const expected = await readFile(join(packaged, marker), 'utf8');
+    const installed = await readFile(join(runtime, marker), 'utf8').catch(() => '');
+    const available = await access(executable).then(
+      () => true,
+      () => false,
+    );
+    if (installed !== expected || !available) {
+      // Keep the program path stable across portable extraction directories and builds.
+      // The sync data and private keys live separately in wifi-sync.
+      await rm(runtime, { recursive: true, force: true });
+      await cp(packaged, runtime, {
+        recursive: true,
+        filter: (source) => source !== join(packaged, marker),
+      });
+      await writeFile(join(runtime, marker), expected);
+    }
+    return executable;
+  } catch {
+    throw new Error(
+      'The bundled Wi-Fi host could not be installed. Rebuild or download Metis again.',
+    );
+  }
+};
+
 const spawnHost = async (nextAddress: string): Promise<MetisWifiHost> => {
   const previous = child;
   if (previous && previous.exitCode === null && previous.signalCode === null) {
@@ -64,11 +95,7 @@ const spawnHost = async (nextAddress: string): Promise<MetisWifiHost> => {
   host = undefined;
   address = nextAddress;
 
-  const executable = join(
-    process.resourcesPath,
-    'metis-wifi-host',
-    'metis-wifi-host.exe',
-  );
+  const executable = await prepareHostExecutable();
   const processHandle = spawn(
     executable,
     ['--state', join(app.getPath('userData'), 'wifi-sync'), '--address', nextAddress],
