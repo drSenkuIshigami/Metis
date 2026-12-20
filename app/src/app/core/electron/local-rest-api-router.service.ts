@@ -1,3 +1,4 @@
+import { isLocalAppLocked } from '../local-security/local-security';
 import { Injectable, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { firstValueFrom } from 'rxjs';
@@ -72,6 +73,13 @@ export class LocalRestApiRouterService {
       );
     }
 
+    if (isLocalAppLocked())
+      response = createErrorResponse(
+        payload.requestId,
+        423,
+        'APP_LOCKED',
+        'Unlock Metis to access the local API.',
+      );
     window.ea.sendLocalRestApiResponse(response);
   }
 
@@ -79,6 +87,13 @@ export class LocalRestApiRouterService {
     payload: LocalRestApiRequestPayload,
   ): Promise<LocalRestApiResponsePayload> {
     const { method, path, requestId, query } = payload;
+    if (isLocalAppLocked())
+      return createErrorResponse(
+        requestId,
+        423,
+        'APP_LOCKED',
+        'Unlock Metis to access the local API.',
+      );
 
     if (this._isDataLoaded() !== true) {
       return createErrorResponse(

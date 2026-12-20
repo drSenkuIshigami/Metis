@@ -1,4 +1,8 @@
 import { Injectable } from '@angular/core';
+import {
+  decryptLocalRecord,
+  encryptLocalRecord,
+} from '../../../core/local-security/local-record-encryption';
 import { DBSchema, IDBPDatabase, openDB } from 'idb';
 import { LS } from '../../../core/persistence/storage-keys.const';
 import { RecentlyDeletedEntry } from './recently-deleted.util';
@@ -24,7 +28,9 @@ export class RecentlyDeletedStoreService {
   private _dbPromise?: Promise<IDBPDatabase<RecentlyDeletedDb>>;
 
   async getAll(): Promise<RecentlyDeletedEntry[]> {
-    return (await this._db()).getAll(STORE_NAME);
+    return (await (await this._db()).getAll(STORE_NAME)).map((row) =>
+      decryptLocalRecord<RecentlyDeletedEntry>(STORE_NAME, row),
+    );
   }
 
   /** Applies puts and deletes in one transaction, deletes last. */
@@ -32,7 +38,9 @@ export class RecentlyDeletedStoreService {
     if (!puts.length && !deleteIds.length) return;
     const tx = (await this._db()).transaction(STORE_NAME, 'readwrite');
     await Promise.all([
-      ...puts.map((entry) => tx.store.put(entry)),
+      ...puts.map((entry) =>
+        tx.store.put(encryptLocalRecord(STORE_NAME, entry) as RecentlyDeletedEntry),
+      ),
       ...deleteIds.map((id) => tx.store.delete(id)),
       tx.done,
     ]);

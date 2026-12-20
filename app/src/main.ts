@@ -1,4 +1,8 @@
 import {
+  prepareLocalSecurity,
+  startLocalLockMonitoring,
+} from './app/core/local-security/local-security';
+import {
   APP_INITIALIZER,
   provideAppInitializer,
   enableProdMode,
@@ -147,7 +151,12 @@ setLegacyKdfWarningHandler(() => {
 // render, which is too late).
 registerDefaultLocale();
 
-bootstrapApplication(AppComponent, {
+const bootstrapSecuredApplication = (
+  ...args: Parameters<typeof bootstrapApplication>
+): ReturnType<typeof bootstrapApplication> =>
+  prepareLocalSecurity().then(() => bootstrapApplication(...args));
+
+bootstrapSecuredApplication(AppComponent, {
   providers: [
     // Await the browser's own regional locale (en-AU, en-CA, … — navigator-only
     // variants backing "System default") before first render, for the same
@@ -434,6 +443,7 @@ bootstrapApplication(AppComponent, {
 }).then((appRef) => {
   markBoot('bootstrapped');
   appInjector = appRef.injector;
+  startLocalLockMonitoring();
 
   // Expose store and persistence helpers for E2E tests in non-production builds.
   // Used by the screenshot pipeline to flip locale / customTheme inside a

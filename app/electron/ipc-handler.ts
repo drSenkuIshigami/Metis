@@ -1,3 +1,6 @@
+import { ipcMain } from 'electron';
+import { getWin } from './main-window';
+import { setTaskWidgetLocalSecurityLocked } from './task-widget/task-widget';
 import { log } from 'electron-log/main';
 import { pluginNodeExecutor } from './plugin-node-executor';
 import {
@@ -28,4 +31,14 @@ export const initIpcInterfaces = (): void => {
   initClipboardImageHandlers();
   initLocalRestApi();
   initMetisWifiHost();
+  ipcMain.handle('METIS_LOCAL_SECURITY_LOCKED', (event, locked: unknown) => {
+    if (
+      event.sender !== getWin().webContents ||
+      event.senderFrame !== event.sender.mainFrame ||
+      typeof locked !== 'boolean'
+    ) {
+      throw new Error('Invalid local security request.');
+    }
+    setTaskWidgetLocalSecurityLocked(locked);
+  });
 };

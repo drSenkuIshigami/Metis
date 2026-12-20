@@ -125,3 +125,68 @@ body.isIPad {
     }
   }
 }
+
+// The local security screen is mounted before Angular boot and above dialogs.
+.metis-lock-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  background: #10141d;
+  color: #f2f5ff;
+  padding: 24px;
+  font-family: system-ui, sans-serif;
+}
+.metis-lock-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(100%, 380px);
+  padding: 24px;
+  border: 1px solid #354158;
+  border-radius: 16px;
+  background: #1b2230;
+}
+.metis-lock-card h1,
+.metis-lock-card p {
+  margin: 0;
+}
+.metis-lock-card p {
+  color: #bfcce1;
+}
+.metis-lock-card input,
+.metis-lock-card button {
+  box-sizing: border-box;
+  font: inherit;
+  border-radius: 8px;
+  min-height: 44px;
+  padding: 10px 12px;
+}
+.metis-lock-card input {
+  background: #111722;
+  color: #fff;
+  border: 1px solid #6b7891;
+  user-select: text;
+}
+.metis-lock-card button {
+  background: #92b4f8;
+  color: #101827;
+  border: none;
+  cursor: pointer;
+  font-weight: 600;
+}
+.metis-lock-card button:disabled {
+  opacity: 0.6;
+}
+.metis-lock-card button[hidden] {
+  display: none;
+}
+.metis-lock-mark {
+  font-size: 36px;
+  color: #92b4f8;
+}
+.metis-lock-status {
+  min-height: 1.5em;
+}

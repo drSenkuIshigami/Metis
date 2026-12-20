@@ -161,6 +161,7 @@ class CapacitorMainActivity : BridgeActivity() {
         registerPlugin(WebDavHttpPlugin::class.java)
         registerPlugin(com.superproductivity.plugins.webdavhttp.MetisWifiPlugin::class.java)
         registerPlugin(NavigationBarPlugin::class.java)
+        registerPlugin(MetisLocalBiometricPlugin::class.java)
 
         // On Activity recreation (config change / process death) getIntent() still
         // holds the original launch intent and BridgeActivity.load() replays it

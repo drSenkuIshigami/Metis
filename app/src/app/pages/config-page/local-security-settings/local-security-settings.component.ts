@@ -1,0 +1,173 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  inject,
+  OnInit,
+  signal,
+} from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { MatButton } from '@angular/material/button';
+import { MatFormField, MatLabel } from '@angular/material/form-field';
+import { MatInput } from '@angular/material/input';
+import { MatCheckbox } from '@angular/material/checkbox';
+import { MatSelect } from '@angular/material/select';
+import { MatOption } from '@angular/material/core';
+import { OperationWriteFlushService } from '../../../op-log/sync/operation-write-flush.service';
+import { TaskService } from '../../../features/tasks/task.service';
+import {
+  changeLocalCredential,
+  configureLocalSecurity,
+  disableLocalSecurity,
+  LocalCredentialKind,
+  localBiometricAvailable,
+  localSecurityConfig,
+  lockLocalApp,
+  requestLocalEncryption,
+  setLocalBiometric,
+  updateLocalLockPreferences,
+} from '../../../core/local-security/local-security';
+
+@Component({
+  selector: 'metis-local-security-settings',
+  imports: [
+    FormsModule,
+    MatButton,
+    MatFormField,
+    MatLabel,
+    MatInput,
+    MatCheckbox,
+    MatSelect,
+    MatOption,
+  ],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './local-security-settings.component.html',
+  styleUrl: './local-security-settings.component.scss',
+})
+export class LocalSecuritySettingsComponent implements OnInit {
+  private readonly flush = inject(OperationWriteFlushService);
+  private readonly tasks = inject(TaskService);
+  readonly config = localSecurityConfig;
+  readonly busy = signal(false);
+  readonly status = signal('');
+  readonly biometricAvailable = signal(false);
+  readonly intervals = [0, 1, 5, 15, 30, 60];
+  kind: LocalCredentialKind = 'password';
+  password = '';
+  confirmPassword = '';
+  currentPassword = '';
+  lockOnStartup = true;
+  idleMinutes = 5;
+  encrypt = false;
+  showChange = false;
+
+  ngOnInit(): void {
+    const config = this.config();
+    if (config) {
+      this.kind = config.kind;
+      this.lockOnStartup = config.lockOnStartup;
+      this.idleMinutes = config.idleMinutes;
+    }
+    void localBiometricAvailable().then((available) =>
+      this.biometricAvailable.set(available),
+    );
+  }
+
+  private async persistPendingData(): Promise<void> {
+    this.tasks.flushAccumulatedTimeSpent();
+    await this.flush.flushPendingWrites();
+  }
+
+  private async run(action: () => Promise<void>, message: string): Promise<void> {
+    if (this.busy()) return;
+    this.busy.set(true);
+    this.status.set('');
+    try {
+      await action();
+      this.status.set(message);
+      this.password = this.confirmPassword = this.currentPassword = '';
+    } catch (error) {
+      this.status.set(
+        error instanceof Error ? error.message : 'Unable to update local protection.',
+      );
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  setCredentialKind(kind: LocalCredentialKind): void {
+    this.kind = kind;
+    if (kind === 'pin') this.encrypt = false;
+  }
+
+  setEncryptionPreference(encrypt: boolean): void {
+    this.encrypt = encrypt;
+    if (encrypt) this.lockOnStartup = true;
+  }
+
+  async enable(): Promise<void> {
+    await this.run(async () => {
+      if (this.password !== this.confirmPassword)
+        throw new Error('Passwords or PINs do not match.');
+      if (this.encrypt) await this.persistPendingData();
+      await configureLocalSecurity(
+        this.password,
+        this.kind,
+        this.lockOnStartup,
+        this.idleMinutes,
+        this.encrypt,
+      );
+      if (this.encrypt) window.location.reload();
+    }, 'Local protection enabled.');
+  }
+
+  async savePreferences(): Promise<void> {
+    await this.run(
+      () =>
+        updateLocalLockPreferences(
+          this.currentPassword,
+          this.lockOnStartup,
+          this.idleMinutes,
+        ),
+      'Lock preferences saved.',
+    );
+  }
+
+  async changeCredential(): Promise<void> {
+    await this.run(async () => {
+      if (this.password !== this.confirmPassword)
+        throw new Error('Passwords or PINs do not match.');
+      await changeLocalCredential(this.currentPassword, this.password, this.kind);
+      this.showChange = false;
+    }, 'Your local credential was changed.');
+  }
+
+  async toggleBiometric(): Promise<void> {
+    await this.run(
+      () => setLocalBiometric(this.currentPassword, !this.config()?.biometric),
+      'Biometric preference updated.',
+    );
+  }
+
+  async toggleEncryption(): Promise<void> {
+    await this.run(async () => {
+      await this.persistPendingData();
+      await requestLocalEncryption(
+        this.currentPassword,
+        this.config()?.encryption === 'off',
+      );
+      window.location.reload();
+    }, 'Restarting to update encryption.');
+  }
+
+  async disable(): Promise<void> {
+    await this.run(async () => {
+      await this.persistPendingData();
+      if (await disableLocalSecurity(this.currentPassword)) window.location.reload();
+      this.showChange = false;
+    }, 'Local protection disabled.');
+  }
+
+  lockNow(): void {
+    void lockLocalApp();
+  }
+}

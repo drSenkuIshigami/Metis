@@ -1,3 +1,4 @@
+import { LocalSecuritySettingsComponent } from './local-security-settings/local-security-settings.component';
 import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
@@ -109,6 +110,7 @@ const LINKED_SECTION_HIGHLIGHT_MS = 4000;
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     ThemeSelectorComponent,
+    LocalSecuritySettingsComponent,
     ConfigSectionComponent,
     ConfigFormComponent,
     ConfigSoundFormComponent,

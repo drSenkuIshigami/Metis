@@ -15,6 +15,10 @@
 
 import { IDBPDatabase } from 'idb';
 import {
+  decryptLocalRecord,
+  encryptLocalRecord,
+} from '../../core/local-security/local-record-encryption';
+import {
   assertIterateLimit,
   DbCursorDirection,
   DbCursorVisitor,
@@ -89,6 +93,7 @@ const storeOf = (tx: IdbTxLike, store: string): IdbStoreLike =>
  */
 const walkCursor = async <T>(
   source: IdbCursorSourceLike,
+  store: string,
   options: DbIterateOptions,
   visit: DbCursorVisitor<T>,
 ): Promise<void> => {
@@ -97,7 +102,10 @@ const walkCursor = async <T>(
   let cursor = await source.openCursor(query, options.direction ?? 'next');
   let visited = 0;
   while (cursor) {
-    const action = visit(cursor.value as T, cursor.primaryKey as DbKey);
+    const action = visit(
+      decryptLocalRecord<T>(store, cursor.value),
+      cursor.primaryKey as DbKey,
+    );
     if (action === 'delete' || action === 'delete-stop') {
       await cursor.delete();
     }
@@ -175,19 +183,21 @@ export class IndexedDbOpLogAdapter implements OpLogDbAdapter {
   // ── single-store convenience ops ──────────────────────────────────────────
 
   async add(store: string, value: unknown): Promise<number> {
-    return (await this._database.add(store, value)) as number;
+    return (await this._database.add(store, encryptLocalRecord(store, value))) as number;
   }
 
   async put(store: string, value: unknown, key?: DbKey): Promise<void> {
-    await this._database.put(store, value, key);
+    await this._database.put(store, encryptLocalRecord(store, value), key);
   }
 
   async get<T>(store: string, key: DbKey): Promise<T | undefined> {
-    return (await this._database.get(store, key)) as T | undefined;
+    return decryptLocalRecord<T | undefined>(store, await this._database.get(store, key));
   }
 
   async getAll<T>(store: string, range?: DbKeyRange): Promise<T[]> {
-    return (await this._database.getAll(store, toIdbKeyRange(range))) as T[];
+    return (await this._database.getAll(store, toIdbKeyRange(range))).map((row) =>
+      decryptLocalRecord<T>(store, row),
+    );
   }
 
   async delete(store: string, key: DbKey): Promise<void> {
@@ -207,9 +217,10 @@ export class IndexedDbOpLogAdapter implements OpLogDbAdapter {
     index: string,
     key: DbKey | DbKey[],
   ): Promise<T | undefined> {
-    return (await this._database.getFromIndex(store, index, key as IDBValidKey)) as
-      | T
-      | undefined;
+    return decryptLocalRecord<T | undefined>(
+      store,
+      await this._database.getFromIndex(store, index, key as IDBValidKey),
+    );
   }
 
   async getKeyFromIndex(
@@ -227,11 +238,9 @@ export class IndexedDbOpLogAdapter implements OpLogDbAdapter {
     index: string,
     query?: DbIndexQuery,
   ): Promise<T[]> {
-    return (await this._database.getAllFromIndex(
-      store,
-      index,
-      toIdbIndexQuery(query),
-    )) as T[];
+    return (
+      await this._database.getAllFromIndex(store, index, toIdbIndexQuery(query))
+    ).map((row) => decryptLocalRecord<T>(store, row));
   }
 
   async countFromIndex(
@@ -254,7 +263,7 @@ export class IndexedDbOpLogAdapter implements OpLogDbAdapter {
     const source: IdbCursorSourceLike = options.index
       ? objectStore.index(options.index)
       : objectStore;
-    await walkCursor(source, options, visit);
+    await walkCursor(source, store, options, visit);
     await tx.done;
   }
 
@@ -295,19 +304,29 @@ class IdbOpLogTx implements OpLogTx {
   constructor(private readonly _tx: IdbTxLike) {}
 
   async add(store: string, value: unknown): Promise<number> {
-    return (await storeOf(this._tx, store).add(value)) as number;
+    return (await storeOf(this._tx, store).add(
+      encryptLocalRecord(store, value),
+    )) as number;
   }
 
   async put(store: string, value: unknown, key?: DbKey): Promise<void> {
-    await storeOf(this._tx, store).put(value, key as IDBValidKey | undefined);
+    await storeOf(this._tx, store).put(
+      encryptLocalRecord(store, value),
+      key as IDBValidKey | undefined,
+    );
   }
 
   async get<T>(store: string, key: DbKey): Promise<T | undefined> {
-    return (await storeOf(this._tx, store).get(key as IDBValidKey)) as T | undefined;
+    return decryptLocalRecord<T | undefined>(
+      store,
+      await storeOf(this._tx, store).get(key as IDBValidKey),
+    );
   }
 
   async getAll<T>(store: string, range?: DbKeyRange): Promise<T[]> {
-    return (await storeOf(this._tx, store).getAll(toIdbKeyRange(range))) as T[];
+    return (await storeOf(this._tx, store).getAll(toIdbKeyRange(range))).map((row) =>
+      decryptLocalRecord<T>(store, row),
+    );
   }
 
   async delete(store: string, key: DbKey): Promise<void> {
@@ -323,9 +342,12 @@ class IdbOpLogTx implements OpLogTx {
     index: string,
     key: DbKey | DbKey[],
   ): Promise<T | undefined> {
-    return (await storeOf(this._tx, store)
-      .index(index)
-      .get(key as IDBValidKey)) as T | undefined;
+    return decryptLocalRecord<T | undefined>(
+      store,
+      await storeOf(this._tx, store)
+        .index(index)
+        .get(key as IDBValidKey),
+    );
   }
 
   async getKeyFromIndex(
@@ -343,9 +365,9 @@ class IdbOpLogTx implements OpLogTx {
     index: string,
     query?: DbIndexQuery,
   ): Promise<T[]> {
-    return (await storeOf(this._tx, store)
-      .index(index)
-      .getAll(toIdbIndexQuery(query))) as T[];
+    return (
+      await storeOf(this._tx, store).index(index).getAll(toIdbIndexQuery(query))
+    ).map((row) => decryptLocalRecord<T>(store, row));
   }
 
   async iterate<T>(
@@ -357,6 +379,6 @@ class IdbOpLogTx implements OpLogTx {
     const source: IdbCursorSourceLike = options.index
       ? objectStore.index(options.index)
       : objectStore;
-    await walkCursor(source, options, visit);
+    await walkCursor(source, store, options, visit);
   }
 }

@@ -1,4 +1,8 @@
 import {
+  localSecurityConfig,
+  lockLocalApp,
+} from '../../core/local-security/local-security';
+import {
   afterNextRender,
   ChangeDetectionStrategy,
   Component,
@@ -88,6 +92,10 @@ const ACTION_ROW_REVEAL_PIN_MS = 400;
   ],
 })
 export class MainHeaderComponent implements OnDestroy {
+  readonly localSecurityConfig = localSecurityConfig;
+  lockMetis(): void {
+    void lockLocalApp();
+  }
   readonly showWifiSync = IS_ELECTRON || IS_ANDROID_NATIVE;
   openWifiSync(): void {
     this.matDialog.open(MetisWifiDialogComponent);

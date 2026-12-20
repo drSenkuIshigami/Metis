@@ -20,7 +20,8 @@ export const DB_NAME = 'SUP_OPS';
  * Version 11 removes the obsolete User Profiles data store and therefore also
  * prevents older builds from opening the migrated database.
  */
-export const DB_VERSION = 11;
+// Version 12 prevents older clients from opening optional encrypted records.
+export const DB_VERSION = 12;
 
 /** Object store names */
 export const STORE_NAMES = {

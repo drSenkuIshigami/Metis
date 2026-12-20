@@ -36,6 +36,8 @@ let taskWidgetCreationPromise: Promise<void> | null = null;
 let taskWidgetCreationGeneration = 0;
 let pendingShowAfterCreate = false;
 let pendingShowAfterCreateInactive = false;
+let isLocalSecurityLocked = false;
+let restoreWidgetAfterUnlock = false;
 
 const TASK_WIDGET_BOUNDS_KEY = 'taskWidgetBounds';
 const LEGACY_BOUNDS_KEY = 'overlayBounds';
@@ -327,7 +329,7 @@ const createTaskWidgetWindowForGeneration = async (
 };
 
 const showTaskWidgetWindow = (options: ShowTaskWidgetOptions = {}): void => {
-  if (!taskWidgetWin || taskWidgetWin.isDestroyed()) {
+  if (isLocalSecurityLocked || !taskWidgetWin || taskWidgetWin.isDestroyed()) {
     return;
   }
 
@@ -339,7 +341,7 @@ const showTaskWidgetWindow = (options: ShowTaskWidgetOptions = {}): void => {
 };
 
 export const showTaskWidget = (options: ShowTaskWidgetOptions = {}): void => {
-  if (!isTaskWidgetEnabled) {
+  if (isLocalSecurityLocked || !isTaskWidgetEnabled) {
     return;
   }
 
@@ -362,6 +364,19 @@ export const showTaskWidget = (options: ShowTaskWidgetOptions = {}): void => {
     showTaskWidgetWindow(options);
   } else {
     info('Task widget already visible');
+  }
+};
+
+export const setTaskWidgetLocalSecurityLocked = (locked: boolean): void => {
+  if (locked === isLocalSecurityLocked) return;
+  isLocalSecurityLocked = locked;
+  if (locked) {
+    restoreWidgetAfterUnlock =
+      !!taskWidgetWin && !taskWidgetWin.isDestroyed() && taskWidgetWin.isVisible();
+    hideTaskWidget();
+  } else if (restoreWidgetAfterUnlock) {
+    restoreWidgetAfterUnlock = false;
+    showTaskWidget({ inactive: true });
   }
 };
 
@@ -392,7 +407,7 @@ export const hideTaskWidget = (): void => {
  * preference — it just shows or hides the existing widget.
  */
 export const toggleTaskWidgetVisibility = (): void => {
-  if (!isTaskWidgetEnabled) {
+  if (isLocalSecurityLocked || !isTaskWidgetEnabled) {
     return;
   }
 

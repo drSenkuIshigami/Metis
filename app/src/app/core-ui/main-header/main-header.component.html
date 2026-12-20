@@ -121,6 +121,11 @@
           }
         </div>
 
+        @if (localSecurityConfig()) {
+          <button mat-icon-button aria-label="Lock Metis" matTooltip="Lock Metis" (click)="lockMetis()">
+            <mat-icon>lock</mat-icon>
+          </button>
+        }
         @if (showWifiSync) {
           <button mat-icon-button class="secondary-header-action"
                   aria-label="Wi-Fi Sync" matTooltip="Wi-Fi Sync" (click)="openWifiSync()">

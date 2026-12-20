@@ -1,0 +1,212 @@
+<h2>Local security</h2>
+<p>
+  Protect access to Metis on this device. These settings are independent of Wi-Fi sync and
+  never sync to another device.
+</p>
+@if (!config()) {
+  <mat-form-field appearance="outline">
+    <mat-label>Credential type</mat-label>
+    <mat-select
+      [ngModel]="kind"
+      (ngModelChange)="setCredentialKind($event)"
+      [disabled]="busy()"
+    >
+      <mat-option value="password">Password</mat-option>
+      <mat-option value="pin">PIN (6–12 digits)</mat-option>
+    </mat-select>
+  </mat-form-field>
+  <mat-form-field appearance="outline">
+    <mat-label>New password or PIN</mat-label>
+    <input
+      matInput
+      type="password"
+      [attr.inputmode]="kind === 'pin' ? 'numeric' : null"
+      autocomplete="new-password"
+      [(ngModel)]="password"
+      [disabled]="busy()"
+    />
+  </mat-form-field>
+  <mat-form-field appearance="outline">
+    <mat-label>Confirm password or PIN</mat-label>
+    <input
+      matInput
+      type="password"
+      [attr.inputmode]="kind === 'pin' ? 'numeric' : null"
+      autocomplete="new-password"
+      [(ngModel)]="confirmPassword"
+      [disabled]="busy()"
+    />
+  </mat-form-field>
+  <mat-checkbox
+    [(ngModel)]="lockOnStartup"
+    [disabled]="busy() || encrypt"
+    >Lock when Metis starts</mat-checkbox
+  >
+  <mat-form-field appearance="outline">
+    <mat-label>Lock after inactivity</mat-label>
+    <mat-select
+      [(ngModel)]="idleMinutes"
+      [disabled]="busy()"
+    >
+      @for (minutes of intervals; track minutes) {
+        <mat-option [value]="minutes">{{
+          minutes === 0 ? 'Never' : minutes + ' minutes'
+        }}</mat-option>
+      }
+    </mat-select>
+  </mat-form-field>
+  <mat-checkbox
+    [ngModel]="encrypt"
+    (ngModelChange)="setEncryptionPreference($event)"
+    [disabled]="busy() || kind === 'pin'"
+    >Encrypt the local task and note database</mat-checkbox
+  >
+  <p class="security-note">
+    Encryption requires a password of at least 12 characters. Keep a backup and remember
+    your password. There is no cloud password recovery. Exported backups, attachments and
+    system notifications are separate.
+  </p>
+  <button
+    mat-flat-button
+    color="primary"
+    [disabled]="busy()"
+    (click)="enable()"
+  >
+    Enable local protection
+  </button>
+} @else if (config(); as settings) {
+  <p>
+    App lock is enabled ·
+    {{
+      settings.encryption === 'on'
+        ? 'Task and note database encrypted'
+        : 'Task and note database unencrypted'
+    }}.
+  </p>
+  <button
+    mat-stroked-button
+    [disabled]="busy()"
+    (click)="lockNow()"
+  >
+    Lock now
+  </button>
+  <mat-form-field appearance="outline">
+    <mat-label>Current password or PIN</mat-label>
+    <input
+      matInput
+      type="password"
+      autocomplete="current-password"
+      [(ngModel)]="currentPassword"
+      [disabled]="busy()"
+    />
+  </mat-form-field>
+  <mat-checkbox
+    [(ngModel)]="lockOnStartup"
+    [disabled]="busy() || settings.encryption !== 'off'"
+    >Lock when Metis starts</mat-checkbox
+  >
+  <mat-form-field appearance="outline">
+    <mat-label>Lock after inactivity</mat-label>
+    <mat-select
+      [(ngModel)]="idleMinutes"
+      [disabled]="busy()"
+    >
+      @for (minutes of intervals; track minutes) {
+        <mat-option [value]="minutes">{{
+          minutes === 0 ? 'Never' : minutes + ' minutes'
+        }}</mat-option>
+      }
+    </mat-select>
+  </mat-form-field>
+  <button
+    mat-stroked-button
+    [disabled]="busy() || !currentPassword"
+    (click)="savePreferences()"
+  >
+    Save lock preferences
+  </button>
+  <div class="security-actions">
+    <button
+      mat-stroked-button
+      [disabled]="busy()"
+      (click)="showChange = !showChange"
+    >
+      Change password or PIN
+    </button>
+    @if (biometricAvailable() || settings.biometric) {
+      <button
+        mat-stroked-button
+        [disabled]="busy() || !currentPassword"
+        (click)="toggleBiometric()"
+      >
+        {{ settings.biometric ? 'Disable biometric unlock' : 'Enable biometric unlock' }}
+      </button>
+    }
+    <button
+      mat-stroked-button
+      [disabled]="busy() || !currentPassword"
+      (click)="toggleEncryption()"
+    >
+      {{
+        settings.encryption === 'on' ? 'Decrypt local database' : 'Encrypt local database'
+      }}
+    </button>
+    <button
+      mat-stroked-button
+      [disabled]="busy() || !currentPassword"
+      (click)="disable()"
+    >
+      Disable local protection
+    </button>
+  </div>
+  @if (showChange) {
+    <mat-form-field appearance="outline"
+      ><mat-label>New credential type</mat-label
+      ><mat-select [(ngModel)]="kind"
+        ><mat-option value="password">Password</mat-option
+        ><mat-option
+          value="pin"
+          [disabled]="settings.encryption !== 'off'"
+          >PIN</mat-option
+        ></mat-select
+      ></mat-form-field
+    >
+    <mat-form-field appearance="outline"
+      ><mat-label>New password or PIN</mat-label
+      ><input
+        matInput
+        type="password"
+        autocomplete="new-password"
+        [(ngModel)]="password"
+    /></mat-form-field>
+    <mat-form-field appearance="outline"
+      ><mat-label>Confirm new password or PIN</mat-label
+      ><input
+        matInput
+        type="password"
+        autocomplete="new-password"
+        [(ngModel)]="confirmPassword"
+    /></mat-form-field>
+    <button
+      mat-flat-button
+      color="primary"
+      [disabled]="busy() || !currentPassword"
+      (click)="changeCredential()"
+    >
+      Save new credential
+    </button>
+  }
+  <p class="security-note">
+    Changing database encryption restarts Metis. The current password is required.
+    Encrypted tasks and notes can be synchronized and exported while unlocked. Exported
+    backups and attachments are separate.
+  </p>
+}
+@if (status()) {
+  <p
+    role="status"
+    class="security-status"
+  >
+    {{ status() }}
+  </p>
+}
