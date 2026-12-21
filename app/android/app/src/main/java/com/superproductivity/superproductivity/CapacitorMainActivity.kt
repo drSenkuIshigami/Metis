@@ -150,6 +150,11 @@ class CapacitorMainActivity : BridgeActivity() {
         }
         try {
             super.load()
+            bridge?.let {
+                // The generated Browser plugin list is registered after manual plugins.
+                it.registerPlugin(MetisRestrictedBrowserPlugin::class.java)
+                MetisNetworkPolicy.install(it)
+            }
         } catch (e: Throwable) {
             showWebViewInitFailureOrThrow("BridgeActivity.load() failed to initialize WebView", e)
         }
@@ -162,6 +167,9 @@ class CapacitorMainActivity : BridgeActivity() {
         registerPlugin(com.superproductivity.plugins.webdavhttp.MetisWifiPlugin::class.java)
         registerPlugin(NavigationBarPlugin::class.java)
         registerPlugin(MetisLocalBiometricPlugin::class.java)
+        registerPlugin(MetisNetworkPolicyPlugin::class.java)
+        registerPlugin(MetisRestrictedHttpPlugin::class.java)
+        registerPlugin(MetisRestrictedBrowserPlugin::class.java)
 
         // On Activity recreation (config change / process death) getIntent() still
         // holds the original launch intent and BridgeActivity.load() replays it

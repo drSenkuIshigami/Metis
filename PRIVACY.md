@@ -9,3 +9,7 @@ Optional synchronization, issue trackers, calendars, plugins and import integrat
 Local data remains until you delete it, reset the app, uninstall it or remove backups. To remove synchronized copies, delete them from your other devices and configured servers. Revoke optional service access through the relevant service account.
 
 Android may back up eligible application data according to your device and Google account settings. Google Play and Android may process information under their own privacy policies. The Metis maintainers do not operate a mandatory Metis cloud service. This policy may be updated as the application evolves.
+
+## Local Network Only mode
+
+Metis provides an optional device-local network restriction in Settings → Local security. Paired Wi-Fi sync uses the verified local HTTPS host. While the restriction is enabled, the application blocks internet requests through its normal WebView, native HTTP and plugin APIs; online integrations, community plugin downloads and desktop native plugin scripts are unavailable. Changes to the restriction require confirmation in the native application. Installed offline plugins remain available. The mode is an application-level control; operating-system firewalls and already-running external processes have their own network policies.

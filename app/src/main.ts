@@ -1,3 +1,4 @@
+import { loadLocalNetworkPolicy } from './app/core/local-security/local-network-policy';
 import {
   prepareLocalSecurity,
   startLocalLockMonitoring,
@@ -154,7 +155,9 @@ registerDefaultLocale();
 const bootstrapSecuredApplication = (
   ...args: Parameters<typeof bootstrapApplication>
 ): ReturnType<typeof bootstrapApplication> =>
-  prepareLocalSecurity().then(() => bootstrapApplication(...args));
+  loadLocalNetworkPolicy()
+    .then(() => prepareLocalSecurity())
+    .then(() => bootstrapApplication(...args));
 
 bootstrapSecuredApplication(AppComponent, {
   providers: [

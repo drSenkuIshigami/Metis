@@ -7,6 +7,7 @@ import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import kotlinx.coroutines.*
 import okhttp3.*
+import com.superproductivity.superproductivity.MetisNetworkPolicy
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
@@ -91,7 +92,7 @@ class WebDavHttpPlugin : Plugin() {
                 
                 response ?: throw IOException("Failed after $maxRetries retries")
             }
-            .build()
+            .build().also { MetisNetworkPolicy.registerInternetClient(it) }
     }
 
     @PluginMethod

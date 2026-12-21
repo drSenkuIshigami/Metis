@@ -1,3 +1,4 @@
+import { isMetisLocalNetworkOnly, requireMetisInternet } from './metis-network-policy';
 import { BrowserWindow, ipcMain, shell } from 'electron';
 import { createServer, Server } from 'http';
 import { IPC } from './shared-with-frontend/ipc-events.const';
@@ -41,6 +42,7 @@ export const initPluginOAuth = (mainWin: BrowserWindow): void => {
   ipcMain.handle(
     IPC.PLUGIN_OAUTH_PREPARE,
     async (_event, requestedPort?: number): Promise<{ port: number }> => {
+      requireMetisInternet();
       cleanupServer();
 
       return new Promise<{ port: number }>((resolve, reject) => {
@@ -156,6 +158,14 @@ export const initPluginOAuth = (mainWin: BrowserWindow): void => {
       return;
     }
 
+    if (isMetisLocalNetworkOnly()) {
+      mainWin.webContents.send(IPC.PLUGIN_OAUTH_CB, {
+        error: 'local_network_only',
+        state,
+      });
+      cleanupServer();
+      return;
+    }
     shell.openExternal(url).catch((err: unknown) => {
       log('Plugin OAuth: Failed to open system browser:', err);
       mainWin.webContents.send(IPC.PLUGIN_OAUTH_CB, {

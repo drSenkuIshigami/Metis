@@ -33,7 +33,7 @@ const selectAddress = (): string => {
 
 export const matchesMetisWifiHost = (url: string): boolean => {
   try {
-    return !!lastOrigin && new URL(url).origin === lastOrigin;
+    return !!host && !!lastOrigin && new URL(url).origin === lastOrigin;
   } catch {
     return false;
   }

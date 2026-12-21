@@ -1,3 +1,4 @@
+import { requireInternetAccess } from '../../core/local-security/local-network-policy';
 import { inject, Injectable } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { OAuthFlowConfig, OAuthTokenResult } from '@super-productivity/plugin-api';
@@ -51,6 +52,7 @@ export class PluginOAuthBridgeService {
     config: OAuthFlowConfig,
     tokenKey?: string,
   ): Promise<OAuthTokenResult> {
+    requireInternetAccess();
     // Validate URLs before starting the loopback server. On Electron,
     // prepareRedirectUri() starts a server — avoid leaking it if config is invalid.
     this._pluginOAuthService.validateOAuthConfig(config);

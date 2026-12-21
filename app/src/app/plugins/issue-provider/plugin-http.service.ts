@@ -1,3 +1,4 @@
+import { requireInternetAccess } from '../../core/local-security/local-network-policy';
 import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { inject, Injectable, InjectionToken } from '@angular/core';
 import { firstValueFrom, timeout } from 'rxjs';
@@ -175,6 +176,7 @@ export class PluginHttpService {
     allowPrivateNetwork: boolean,
     blockRedirects: boolean,
   ): Promise<T> {
+    requireInternetAccess();
     const upperMethod = method.toUpperCase();
     if (!ALLOWED_HTTP_METHODS.has(upperMethod)) {
       throw new Error(`[PluginHttp] HTTP method not allowed: ${method}`);

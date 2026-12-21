@@ -1,3 +1,4 @@
+import { isMetisLocalNetworkOnly } from './metis-network-policy';
 import { initIpcInterfaces } from './ipc-handler';
 import { initPluginOAuth } from './plugin-oauth';
 import { initCertTrust } from './cert-trust';
@@ -199,6 +200,16 @@ export const startApp = (): void => {
   // the X11 widening block above, but appending twice is harmless (last
   // value wins in Chromium argv parsing).
   //
+  if (isMetisLocalNetworkOnly()) {
+    app.commandLine.appendSwitch('disable-background-networking');
+    app.commandLine.appendSwitch('dns-prefetch-disable');
+    app.commandLine.appendSwitch('disable-quic');
+    app.commandLine.appendSwitch(
+      'force-webrtc-ip-handling-policy',
+      'disable_non_proxied_udp',
+    );
+  }
+
   // IMPORTANT: must stay after every `app.setPath('userData', ...)` call
   // above — the marker lives in userData.
   const gpuDecision = evaluateGpuStartupGuard(app.getPath('userData'));

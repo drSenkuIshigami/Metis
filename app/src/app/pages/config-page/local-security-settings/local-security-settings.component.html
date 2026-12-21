@@ -3,6 +3,16 @@
   Protect access to Metis on this device. These settings are independent of Wi-Fi sync and
   never sync to another device.
 </p>
+@if (networkPolicySupported) {
+  <h3>Network access</h3>
+  <mat-checkbox
+    [checked]="localNetworkOnly() === true"
+    [disabled]="networkBusy() || localNetworkOnly() === null"
+    (change)="changeNetworkPolicy($event.checked)"
+  >Local network only</mat-checkbox>
+  <p>Allow paired local Wi-Fi synchronization while blocking internet access, online integrations, plugin downloads and native plugin scripts. This setting is local to this device. Metis restarts when you change it.</p>
+  @if (networkStatus()) { <p role="status">{{ networkStatus() }}</p> }
+}
 @if (!config()) {
   <mat-form-field appearance="outline">
     <mat-label>Credential type</mat-label>

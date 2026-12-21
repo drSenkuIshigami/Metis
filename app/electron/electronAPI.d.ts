@@ -32,6 +32,8 @@ import { MetisWifiHost } from './shared-with-frontend/metis-wifi-sync.model';
 
 export interface ElectronAPI {
   startMetisWifiHost(): Promise<MetisWifiHost>;
+  getMetisNetworkPolicy(): Promise<boolean>;
+  setMetisNetworkPolicy(restricted: boolean): Promise<boolean>;
   setMetisLocalSecurityLocked(locked: boolean): Promise<void>;
   on(channel: string, listener: (...args: unknown[]) => void): void;
 

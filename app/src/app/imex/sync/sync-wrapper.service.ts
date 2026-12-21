@@ -1,3 +1,4 @@
+import { localNetworkOnly } from '../../core/local-security/local-network-policy';
 import { DestroyRef, inject, Injectable, Injector } from '@angular/core';
 import { BehaviorSubject, combineLatest, firstValueFrom, Observable, of } from 'rxjs';
 import { GlobalConfigService } from '../../features/config/global-config.service';
@@ -536,11 +537,10 @@ export class SyncWrapperService {
     if (!providerId) {
       throw new Error('No Sync Provider for sync()');
     }
-
+    if (localNetworkOnly() && providerId !== SyncProviderId.WebDAV)
+      return 'HANDLED_ERROR';
     // Open a session-validation scope for this sync. Any post-sync
-    // validation failure during the session (download, upload, piggyback,
-    // retry, USE_REMOTE force-download) flips the latch; the wrapper reads
-    // it once before claiming IN_SYNC. (#7330)
+    // validation failure flips the latch before claiming IN_SYNC (#7330).
     return this._sessionValidation.withSession(() =>
       this._syncBody(providerId, isUserTriggered, isEncryptionRequiredSnackSuppressed),
     );

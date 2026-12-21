@@ -2,6 +2,7 @@ package com.superproductivity.superproductivity.service
 
 import android.util.Log
 import com.superproductivity.superproductivity.crypto.OpPayloadDecryptor
+import com.superproductivity.superproductivity.MetisNetworkPolicy
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -67,7 +68,7 @@ class SuperSyncBackgroundProvider(
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .callTimeout(60, TimeUnit.SECONDS)
-            .build()
+            .build().also { MetisNetworkPolicy.registerInternetClient(it) }
 
         /** Tight-timeout client for BroadcastReceiver checks that must complete within goAsync()'s ~10s window. */
         private val quickHttpClient = httpClient.newBuilder()
@@ -126,6 +127,7 @@ class SuperSyncBackgroundProvider(
         limit: Int,
         repeatState: RepeatCfgSyncState,
     ): ReminderChangeResult? {
+        if (MetisNetworkPolicy.isRestricted()) return null
         val url = "${baseUrl.trimEnd('/')}/api/sync/ops?sinceSeq=$lastSeq&limit=$limit"
         // No Accept-Encoding here: OkHttp asks for gzip and decompresses the
         // response only when it adds that header itself. Set by hand, a

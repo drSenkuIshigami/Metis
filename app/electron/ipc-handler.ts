@@ -1,3 +1,4 @@
+import { initMetisNetworkPolicyIpc } from './metis-network-policy';
 import { ipcMain } from 'electron';
 import { getWin } from './main-window';
 import { setTaskWidgetLocalSecurityLocked } from './task-widget/task-widget';
@@ -31,6 +32,7 @@ export const initIpcInterfaces = (): void => {
   initClipboardImageHandlers();
   initLocalRestApi();
   initMetisWifiHost();
+  initMetisNetworkPolicyIpc();
   ipcMain.handle('METIS_LOCAL_SECURITY_LOCKED', (event, locked: unknown) => {
     if (
       event.sender !== getWin().webContents ||

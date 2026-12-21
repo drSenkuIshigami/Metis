@@ -1,6 +1,7 @@
 package com.superproductivity.superproductivity.webview
 
 import android.app.Activity
+import com.superproductivity.superproductivity.MetisNetworkPolicy
 import android.content.Intent
 import android.net.Uri
 import android.webkit.WebResourceRequest
@@ -28,7 +29,7 @@ class WebViewRequestHandler(
             if (InAppNavigationGate.isInAppUrl(url, serviceProtocol, serviceHost)) {
                 false
             } else {
-                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                if (!MetisNetworkPolicy.isRestricted()) activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 true
             }
         } else {
@@ -40,6 +41,8 @@ class WebViewRequestHandler(
     fun interceptWebRequest(request: WebResourceRequest?): WebResourceResponse? {
 
         try {
+            if (request != null && MetisNetworkPolicy.isRestricted() && !MetisNetworkPolicy.allowWebRequest(request.url, Uri.parse("$serviceProtocol://$serviceHost"))) return MetisNetworkPolicy.blockedResponse()
+            if (MetisNetworkPolicy.isRestricted()) return null
             if (request == null || request.isForMainFrame) {
                 return null
             }

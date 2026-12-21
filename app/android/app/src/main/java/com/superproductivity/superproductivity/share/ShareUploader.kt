@@ -1,6 +1,7 @@
 package com.superproductivity.superproductivity.share
 
 import android.content.Context
+import com.superproductivity.superproductivity.MetisNetworkPolicy
 import android.util.Log
 import com.superproductivity.superproductivity.crypto.CaptureSeal
 import com.superproductivity.superproductivity.service.BackgroundSyncCredentialStore
@@ -33,7 +34,7 @@ object ShareUploader {
         .readTimeout(10, TimeUnit.SECONDS)
         .writeTimeout(10, TimeUnit.SECONDS)
         .callTimeout(15, TimeUnit.SECONDS)
-        .build()
+        .build().also { MetisNetworkPolicy.registerInternetClient(it) }
 
     enum class Outcome {
         /** On the server, or no longer this upload's to send. */
@@ -82,6 +83,10 @@ object ShareUploader {
 
     /** The attempt holding [entry]; every exit leaves it acked, released or free. */
     private fun send(context: Context, inbox: CaptureInbox, id: String, entry: JSONObject): Outcome {
+        if (MetisNetworkPolicy.isRestricted()) {
+            inbox.releaseUpload(id)
+            return Outcome.RELEASED
+        }
         val publicKey = CaptureKeyStore.get(context)
         val credentials = BackgroundSyncCredentialStore.get(context)
         val payload = payloadOf(entry)

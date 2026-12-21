@@ -1,3 +1,4 @@
+import { requireInternetAccess } from '../../../core/local-security/local-network-policy';
 import {
   afterNextRender,
   ChangeDetectionStrategy,
@@ -509,6 +510,7 @@ export class PluginManagementComponent {
     try {
       // Downloaded before confirming, so the confirmation can show what the plugin
       // declares it sends. Nothing runs until the user confirms.
+      requireInternetAccess();
       const file = await downloadVerifiedCommunityPlugin(id, release);
       if (!(await this._confirmInstall(file))) {
         return;

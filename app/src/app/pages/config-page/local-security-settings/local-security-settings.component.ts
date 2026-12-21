@@ -1,4 +1,9 @@
 import {
+  isNativeNetworkPolicySupported,
+  localNetworkOnly,
+  setLocalNetworkPolicy,
+} from '../../../core/local-security/local-network-policy';
+import {
   ChangeDetectionStrategy,
   Component,
   inject,
@@ -47,6 +52,10 @@ export class LocalSecuritySettingsComponent implements OnInit {
   private readonly flush = inject(OperationWriteFlushService);
   private readonly tasks = inject(TaskService);
   readonly config = localSecurityConfig;
+  readonly localNetworkOnly = localNetworkOnly;
+  readonly networkPolicySupported = isNativeNetworkPolicySupported();
+  readonly networkBusy = signal(false);
+  readonly networkStatus = signal('');
   readonly busy = signal(false);
   readonly status = signal('');
   readonly biometricAvailable = signal(false);
@@ -91,6 +100,32 @@ export class LocalSecuritySettingsComponent implements OnInit {
       );
     } finally {
       this.busy.set(false);
+    }
+  }
+
+  async changeNetworkPolicy(restricted: boolean): Promise<void> {
+    if (this.networkBusy()) return;
+    this.networkBusy.set(true);
+    this.networkStatus.set('');
+    try {
+      await this.persistPendingData();
+      const previous = this.localNetworkOnly();
+      const active = await setLocalNetworkPolicy(restricted);
+      this.networkStatus.set(
+        active ? 'Local network only is enabled.' : 'Internet access is enabled.',
+      );
+      // Restart the renderer to close old plugin contexts and network requests.
+      // Android recreates its activity inside the native policy plugin.
+      if (window.ea && active !== previous) {
+        window.ea.relaunch();
+        window.ea.shutdownNow();
+      }
+    } catch (error) {
+      this.networkStatus.set(
+        error instanceof Error ? error.message : 'Unable to update network access.',
+      );
+    } finally {
+      this.networkBusy.set(false);
     }
   }
 

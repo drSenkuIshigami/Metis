@@ -89,6 +89,11 @@ class FullscreenActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         Log.v("TW", "FullScreenActivity: onCreate")
         super.onCreate(savedInstanceState)
+        if (MetisNetworkPolicy.isRestricted()) {
+            startActivity(Intent(this, CapacitorMainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            finish()
+            return
+        }
 
         // A launcher start into a task that is already running (this activity is
         // not singleTask): some launchers, or a task first opened via the Play

@@ -1,6 +1,7 @@
 package com.superproductivity.superproductivity.service
 
 import android.content.Context
+import com.superproductivity.superproductivity.MetisNetworkPolicy
 import android.util.Log
 import androidx.work.ListenableWorker
 import okhttp3.OkHttpClient
@@ -21,7 +22,7 @@ private val httpClient = OkHttpClient.Builder()
     .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(30, TimeUnit.SECONDS)
     .callTimeout(120, TimeUnit.SECONDS)
-    .build()
+    .build().also { MetisNetworkPolicy.registerInternetClient(it) }
 
 /**
  * What one file read changes: single alarms to cancel (their reminder ids),
@@ -82,6 +83,7 @@ internal fun runFileSyncReminderCheck(
     context: Context,
     credentials: BackgroundSyncCredentialStore.FileSyncCredentials,
 ): ListenableWorker.Result {
+    if (MetisNetworkPolicy.isRestricted()) return ListenableWorker.Result.success()
     val settings = BackgroundReminderSettingsStore.get(context)
     // Re-enabling reminders in the app reschedules all of them, and the
     // baseline stays as it was, so skipping here loses nothing.

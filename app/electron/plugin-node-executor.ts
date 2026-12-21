@@ -1,3 +1,4 @@
+import { requireMetisInternet } from './metis-network-policy';
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import type { WebContents } from 'electron';
 import { error as logError } from 'electron-log/main';
@@ -115,16 +116,21 @@ class PluginNodeExecutor {
    * a native consent dialog. Execution never trusts renderer-provided manifests.
    */
   private readonly grants = new Map<string, NodeExecutionGrant>();
+  private readonly runningChildren = new Set<ReturnType<typeof spawn>>();
   private readonly grantCleanupByWebContents = new Map<number, WebContentsGrantCleanup>();
 
   constructor() {
     this.setupIpcHandler();
+    app.on('before-quit', () => {
+      for (const child of this.runningChildren) child.kill();
+    });
   }
 
   private setupIpcHandler(): void {
     ipcMain.handle(
       IPC.PLUGIN_REQUEST_NODE_EXECUTION_GRANT,
       async (event, pluginId: string, displayInfo?: NodeExecutionGrantDisplayInfo) => {
+        requireMetisInternet();
         const window = BrowserWindow.fromWebContents(event.sender);
         if (!window) {
           throw new Error('No window found for event sender');
@@ -312,6 +318,7 @@ class PluginNodeExecutor {
           throw new Error('Plugin is not authorized for nodeExecution');
         }
 
+        requireMetisInternet();
         return await this.executeScript(safeId, request);
       },
     );
@@ -671,6 +678,9 @@ class PluginNodeExecutor {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
 
+      this.runningChildren.add(child);
+      child.once('close', () => this.runningChildren.delete(child));
+      child.once('error', () => this.runningChildren.delete(child));
       let stdout = '';
       let stderr = '';
       let killed = false;

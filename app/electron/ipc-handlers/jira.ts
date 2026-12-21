@@ -1,3 +1,4 @@
+import { requireMetisInternet } from '../metis-network-policy';
 import { ipcMain } from 'electron';
 import { IPC } from '../shared-with-frontend/ipc-events.const';
 import { executeJiraRequest } from '../jira';
@@ -35,7 +36,8 @@ export const initJiraIpc = (): void => {
     clearRequestHeadersForImages();
   });
 
-  ipcMain.handle(IPC.JIRA_MAKE_REQUEST_EVENT, (event, envelope: unknown) =>
-    executeJiraRequest(capabilityRegistry.unwrap(event.senderFrame, envelope)),
-  );
+  ipcMain.handle(IPC.JIRA_MAKE_REQUEST_EVENT, (event, envelope: unknown) => {
+    requireMetisInternet();
+    return executeJiraRequest(capabilityRegistry.unwrap(event.senderFrame, envelope));
+  });
 };

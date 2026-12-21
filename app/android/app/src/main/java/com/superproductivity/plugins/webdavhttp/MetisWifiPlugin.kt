@@ -1,6 +1,8 @@
 package com.superproductivity.plugins.webdavhttp
 
 import android.content.Context
+import com.superproductivity.superproductivity.MetisNetworkPolicy
+import java.net.Proxy
 import android.util.Base64
 import androidx.activity.result.ActivityResult
 import com.getcapacitor.JSObject
@@ -41,7 +43,12 @@ internal object MetisWifiTrust {
         require(url.isHttps && url.port == 2347 && url.encodedPath == "/" &&
             url.username.isEmpty() && url.password.isEmpty() && url.query == null &&
             url.fragment == null && url.host.matches(Regex("[0-9.]+")))
-        require(InetAddress.getByName(url.host).isSiteLocalAddress)
+        // Accept only literal RFC1918 IPv4 addresses; never resolve a QR host through DNS.
+        val octets = url.host.split('.')
+        require(octets.size == 4 && octets.all { it.isNotEmpty() && it.toIntOrNull()?.let { part -> part in 0..255 } == true })
+        val first = octets[0].toInt()
+        val second = octets[1].toInt()
+        require(first == 10 || (first == 192 && second == 168) || (first == 172 && second in 16..31))
         return url.toString()
     }
 
@@ -58,7 +65,7 @@ internal object MetisWifiTrust {
         factory.init(store)
         val trust = factory.trustManagers.filterIsInstance<X509TrustManager>().single()
         val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
-        return base.newBuilder().sslSocketFactory(tls.socketFactory, trust)
+        return base.newBuilder().proxy(Proxy.NO_PROXY).sslSocketFactory(tls.socketFactory, trust)
             .followRedirects(false).followSslRedirects(false).build()
     }
 
@@ -83,7 +90,7 @@ internal object MetisWifiTrust {
             }
         }
         val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
-        val client = OkHttpClient.Builder().sslSocketFactory(tls.socketFactory, trust)
+        val client = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).sslSocketFactory(tls.socketFactory, trust)
             .followRedirects(false).followSslRedirects(false)
             .connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build()
         val request = Request.Builder().url(url + "metis-pair")
@@ -97,10 +104,13 @@ internal object MetisWifiTrust {
     }
 
     fun forRequest(context: Context, base: OkHttpClient, request: Request): OkHttpClient {
-        val savedUrl = saved(context, "url")?.toHttpUrl() ?: return base
-        val ca = saved(context, "ca") ?: return base
-        return if (request.url.scheme == savedUrl.scheme && request.url.host == savedUrl.host &&
-            request.url.port == savedUrl.port) client(base, ca) else base
+        val savedUrl = saved(context, "url")?.toHttpUrl()
+        val ca = saved(context, "ca")
+        val paired = savedUrl != null && ca != null && request.url.scheme == savedUrl.scheme &&
+            request.url.host == savedUrl.host && request.url.port == savedUrl.port &&
+            request.url.username.isEmpty() && request.url.password.isEmpty()
+        if (MetisNetworkPolicy.isRestricted() && !paired) throw java.io.IOException(MetisNetworkPolicy.BLOCKED)
+        return if (paired) client(base, requireNotNull(ca)) else base
     }
 
     fun verifyAndSave(context: Context, url: String, ca: String, id: String) {

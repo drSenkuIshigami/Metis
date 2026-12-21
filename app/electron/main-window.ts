@@ -1,3 +1,7 @@
+import {
+  installMetisNetworkPolicy,
+  isMetisLocalNetworkOnly,
+} from './metis-network-policy';
 import windowStateKeeper from 'electron-window-state';
 import {
   App,
@@ -269,6 +273,10 @@ export const createWindow = async ({
     // frame: true,
   });
 
+  await installMetisNetworkPolicy(
+    mainWin.webContents,
+    IS_DEV ? 'http://localhost:4200' : undefined,
+  );
   const apiUserAgent = getApiUserAgent(app.getVersion());
   // see: https://pratikpc.medium.com/bypassing-cors-with-electron-ab7eaf331605
   mainWin.webContents.session.webRequest.onBeforeSendHeaders((details, callback) => {
@@ -672,6 +680,7 @@ function initWinEventListeners(app: Electron.App): void {
       openLocalPath(url);
       return;
     }
+    if (isMetisLocalNetworkOnly()) return;
     // needed for mac; especially for jira urls we might have a host like this www.host.de//
     const urlObj = new URL(url);
     urlObj.pathname = urlObj.pathname.replace('//', '/');

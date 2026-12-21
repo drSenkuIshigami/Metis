@@ -1,3 +1,4 @@
+import { isMetisLocalNetworkOnly } from '../metis-network-policy';
 import { app, dialog, ipcMain, shell } from 'electron';
 import { IPC } from '../shared-with-frontend/ipc-events.const';
 import { isExternalUrlSchemeAllowed } from '../shared-with-frontend/is-external-url-allowed';
@@ -26,7 +27,7 @@ export const initSystemIpc = (): void => {
       openLocalPath(url);
       return;
     }
-    shell.openExternal(url);
+    if (!isMetisLocalNetworkOnly()) shell.openExternal(url);
   });
 
   ipcMain.on(
