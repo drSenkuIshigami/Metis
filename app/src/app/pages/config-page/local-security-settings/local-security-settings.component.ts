@@ -1,4 +1,9 @@
 import {
+  CaptureProtectionStatus,
+  getCaptureProtection,
+  setCaptureProtection,
+} from '../../../core/local-security/local-capture-protection';
+import {
   isNativeNetworkPolicySupported,
   localNetworkOnly,
   setLocalNetworkPolicy,
@@ -14,7 +19,7 @@ import { FormsModule } from '@angular/forms';
 import { MatButton } from '@angular/material/button';
 import { MatFormField, MatLabel } from '@angular/material/form-field';
 import { MatInput } from '@angular/material/input';
-import { MatCheckbox } from '@angular/material/checkbox';
+import { MatCheckbox, MatCheckboxChange } from '@angular/material/checkbox';
 import { MatSelect } from '@angular/material/select';
 import { MatOption } from '@angular/material/core';
 import { OperationWriteFlushService } from '../../../op-log/sync/operation-write-flush.service';
@@ -56,6 +61,9 @@ export class LocalSecuritySettingsComponent implements OnInit {
   readonly networkPolicySupported = isNativeNetworkPolicySupported();
   readonly networkBusy = signal(false);
   readonly networkStatus = signal('');
+  readonly captureProtection = signal<CaptureProtectionStatus | null>(null);
+  readonly captureBusy = signal(false);
+  readonly captureStatus = signal('');
   readonly busy = signal(false);
   readonly status = signal('');
   readonly biometricAvailable = signal(false);
@@ -70,6 +78,9 @@ export class LocalSecuritySettingsComponent implements OnInit {
   showChange = false;
 
   ngOnInit(): void {
+    void getCaptureProtection()
+      .then((state) => this.captureProtection.set(state))
+      .catch(() => this.captureStatus.set('Unable to read screen capture protection.'));
     const config = this.config();
     if (config) {
       this.kind = config.kind;
@@ -126,6 +137,28 @@ export class LocalSecuritySettingsComponent implements OnInit {
       );
     } finally {
       this.networkBusy.set(false);
+    }
+  }
+
+  async changeCaptureProtection(event: MatCheckboxChange): Promise<void> {
+    const previous = this.captureProtection();
+    if (!previous?.supported || this.captureBusy()) return;
+    const requested = event.checked;
+    event.source.checked = previous.enabled;
+    this.captureBusy.set(true);
+    this.captureStatus.set('');
+    try {
+      const state = await setCaptureProtection(requested);
+      this.captureProtection.set(state);
+      event.source.checked = state.enabled;
+    } catch (error) {
+      this.captureStatus.set(
+        error instanceof Error
+          ? error.message
+          : 'Unable to change screen capture protection.',
+      );
+    } finally {
+      this.captureBusy.set(false);
     }
   }
 

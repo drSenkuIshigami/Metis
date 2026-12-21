@@ -23,6 +23,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         MetisNetworkPolicy.initialize(this)
+        MetisCaptureProtection.initialize(this)
 
         // Initialize AppLifecycleObserver at app startup
         AppLifecycleObserver.getInstance()

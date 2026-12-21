@@ -168,6 +168,7 @@ class CapacitorMainActivity : BridgeActivity() {
         registerPlugin(NavigationBarPlugin::class.java)
         registerPlugin(MetisLocalBiometricPlugin::class.java)
         registerPlugin(MetisNetworkPolicyPlugin::class.java)
+        registerPlugin(MetisCaptureProtectionPlugin::class.java)
         registerPlugin(MetisRestrictedHttpPlugin::class.java)
         registerPlugin(MetisRestrictedBrowserPlugin::class.java)
 

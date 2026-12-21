@@ -13,6 +13,16 @@
   <p>Allow paired local Wi-Fi synchronization while blocking internet access, online integrations, plugin downloads and native plugin scripts. This setting is local to this device. Metis restarts when you change it.</p>
   @if (networkStatus()) { <p role="status">{{ networkStatus() }}</p> }
 }
+@if (captureProtection()?.supported) {
+  <h3>Screen capture protection</h3>
+  <mat-checkbox
+    [checked]="captureProtection()?.enabled === true"
+    [disabled]="captureBusy()"
+    (change)="changeCaptureProtection($event)"
+  >Block screenshots and screen recording</mat-checkbox>
+  <p>Exclude or blank Metis windows in supported screen capture and screen sharing tools.</p>
+}
+@if (captureStatus()) { <p role="status">{{ captureStatus() }}</p> }
 @if (!config()) {
   <mat-form-field appearance="outline">
     <mat-label>Credential type</mat-label>

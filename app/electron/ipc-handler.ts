@@ -1,3 +1,4 @@
+import { initMetisCaptureProtection } from './metis-capture-protection';
 import { initMetisNetworkPolicyIpc } from './metis-network-policy';
 import { ipcMain } from 'electron';
 import { getWin } from './main-window';
@@ -33,6 +34,7 @@ export const initIpcInterfaces = (): void => {
   initLocalRestApi();
   initMetisWifiHost();
   initMetisNetworkPolicyIpc();
+  initMetisCaptureProtection();
   ipcMain.handle('METIS_LOCAL_SECURITY_LOCKED', (event, locked: unknown) => {
     if (
       event.sender !== getWin().webContents ||

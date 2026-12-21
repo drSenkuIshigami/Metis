@@ -33,6 +33,10 @@ import { MetisWifiHost } from './shared-with-frontend/metis-wifi-sync.model';
 export interface ElectronAPI {
   startMetisWifiHost(): Promise<MetisWifiHost>;
   getMetisNetworkPolicy(): Promise<boolean>;
+  getMetisCaptureProtection(): Promise<{ supported: boolean; enabled: boolean }>;
+  setMetisCaptureProtection(
+    enabled: boolean,
+  ): Promise<{ supported: boolean; enabled: boolean }>;
   setMetisNetworkPolicy(restricted: boolean): Promise<boolean>;
   setMetisLocalSecurityLocked(locked: boolean): Promise<void>;
   on(channel: string, listener: (...args: unknown[]) => void): void;

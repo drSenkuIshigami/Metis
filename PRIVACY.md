@@ -13,3 +13,7 @@ Android may back up eligible application data according to your device and Googl
 ## Local Network Only mode
 
 Metis provides an optional device-local network restriction in Settings → Local security. Paired Wi-Fi sync uses the verified local HTTPS host. While the restriction is enabled, the application blocks internet requests through its normal WebView, native HTTP and plugin APIs; online integrations, community plugin downloads and desktop native plugin scripts are unavailable. Changes to the restriction require confirmation in the native application. Installed offline plugins remain available. The mode is an application-level control; operating-system firewalls and already-running external processes have their own network policies.
+
+## Screen capture protection
+
+Settings → Local security includes an optional device-local screen capture protection setting. On Windows it uses Electron window content protection; on Android it uses the native secure-window flag. Supported screenshot, recording and screen-sharing tools exclude or blank protected Metis windows. Other applications, Android launcher widgets and capture methods outside the operating system’s protection are outside this control. Changing the setting requires native confirmation.
