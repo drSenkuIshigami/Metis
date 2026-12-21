@@ -176,7 +176,11 @@ class JavaScriptInterface(
     @Suppress("unused")
     @JavascriptInterface
     fun saveToDb(requestId: String, key: String, value: String) {
-        (activity.application as App).keyValStore.set(key, value)
+        if (key == com.superproductivity.superproductivity.widget.WidgetData.KEYVAL_KEY) {
+            com.superproductivity.superproductivity.widget.WidgetPrivacy.saveSnapshot(activity, value)
+        } else {
+            (activity.application as App).keyValStore.set(key, value)
+        }
         callJavaScriptFunction(FN_PREFIX + "saveToDbCallback(" + JSONObject.quote(requestId) + ")")
     }
 
@@ -624,6 +628,26 @@ class JavaScriptInterface(
     @JavascriptInterface
     fun updateWidget() {
         TaskListWidgetProvider.refreshAll(activity)
+    }
+
+    @JavascriptInterface
+    fun setWidgetPrivacyProtected(enabled: Boolean): Boolean {
+        return try {
+            com.superproductivity.superproductivity.widget.WidgetPrivacy.setProtected(activity, enabled)
+            com.superproductivity.superproductivity.widget.WidgetPrivacy.refresh(activity)
+            true
+        } catch (e: Exception) {
+            Log.e("WidgetPrivacy", "Could not update widget privacy", e)
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun getPendingWidgetNotes(): String? = try {
+        CaptureInbox.forContext(activity).pendingNotesJson()
+    } catch (e: Exception) {
+        Log.e("WidgetCapture", "Could not read pending notes", e)
+        null
     }
 
     @Suppress("unused")

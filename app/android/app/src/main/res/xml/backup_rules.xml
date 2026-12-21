@@ -46,4 +46,5 @@
   <exclude
     domain="sharedpref"
     path="task_list_widget.xml" />
+  <exclude domain="sharedpref" path="metis_widget_privacy.xml" />
 </full-backup-content>

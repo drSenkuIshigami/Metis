@@ -1,5 +1,6 @@
 import { inject, Injectable, Injector } from '@angular/core';
 import { toObservable } from '@angular/core/rxjs-interop';
+import { localSecurityConfig } from '../../../core/local-security/local-security';
 import { createEffect } from '@ngrx/effects';
 import { Store } from '@ngrx/store';
 import { defer, firstValueFrom, merge, of } from 'rxjs';
@@ -234,6 +235,16 @@ export class WidgetEffects {
         this._store.select(selectWidgetData).pipe(
           filter(() => !this._hydrationState.isApplyingRemoteOps()),
           debounceTime(500),
+          tap(() => this._widgetDataService.pushCurrent()),
+        ),
+      { dispatch: false },
+    );
+
+  pushOnPrivacyChange$ =
+    IS_ANDROID_WEB_VIEW &&
+    createEffect(
+      () =>
+        toObservable(localSecurityConfig, { injector: this._injector }).pipe(
           tap(() => this._widgetDataService.pushCurrent()),
         ),
       { dispatch: false },

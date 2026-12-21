@@ -94,7 +94,10 @@ class CaptureInbox(private val dir: File) {
      * An unreadable file is skipped (and kept) so it cannot block later captures.
      */
     fun pendingJson(): String =
-        JSONArray(entries().filter { it.optString("source") != SOURCE_SHARE }).toString()
+        JSONArray(entries().filter { it.optString("source") != SOURCE_SHARE && it.optString("source") != SOURCE_WIDGET_NOTE }).toString()
+
+    fun pendingNotesJson(): String =
+        JSONArray(entries().filter { it.optString("source") == SOURCE_WIDGET_NOTE }).toString()
 
     /**
      * Non-destructive read of the share entries the app may import: every
@@ -218,6 +221,7 @@ class CaptureInbox(private val dir: File) {
         const val VERSION = 1
         const val SOURCE_SHARE = "share"
         const val SOURCE_WIDGET = "widget"
+        const val SOURCE_WIDGET_NOTE = "widget-note"
         private const val KEY_UPLOAD = "upload"
         private const val UPLOAD_PENDING = "pending"
         private const val KEY_SENDING_AT = "sendingAt"

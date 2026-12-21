@@ -17,10 +17,12 @@ export interface NativeCaptureSource<T extends { id: string }> {
   /** Invalid entries are skipped and kept on disk so they cannot block later ones. */
   isValid(capture: T): boolean;
   /**
-   * Dispatches exactly one addTask whose task id is `capture.id`, plus at most
-   * the addTaskRepeatCfgToTask that makes that task recurring.
+   * Dispatches a capture entity whose id is `capture.id`. Task sources may
+   * also dispatch the repeat configuration for the captured task.
    */
   createTask(capture: T): void;
+  /** Optional entity lookup for captures that create something other than a task. */
+  exists?(id: string): boolean;
   /** Deletes one entry; rejects if it could not be deleted. */
   acknowledge(id: string): Promise<void>;
 }
@@ -96,7 +98,7 @@ export class NativeCaptureImporter {
     return result;
   }
 
-  /** @returns true if a task was created, false if it already existed */
+  /** @returns true if an entity was created, false if it already existed */
   private async _createAndPersist<T extends { id: string }>(
     source: NativeCaptureSource<T>,
     capture: T,
@@ -108,7 +110,7 @@ export class NativeCaptureImporter {
         this._hydration.isInSyncWindow$.pipe(filter((active) => !active)),
       );
     } while (this._hydration.isInSyncWindow());
-    const isNew = !this._tasks()[capture.id];
+    const isNew = !(source.exists ? source.exists(capture.id) : this._tasks()[capture.id]);
     if (isNew) {
       source.createTask(capture);
     }

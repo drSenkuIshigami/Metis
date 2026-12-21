@@ -20,6 +20,8 @@ import { TaskSharedActions } from '../../root-store/meta/task-shared.actions';
 import { TODAY_TAG } from '../tag/tag.const';
 import { WorkContextType } from '../work-context/work-context.model';
 import { selectProjectFeatureState } from '../project/store/project.selectors';
+import { addNote } from '../note/store/note.actions';
+import { selectNoteFeatureState } from '../note/store/note.reducer';
 
 /** One entry of the native `CaptureInbox` (see CaptureInbox.kt). */
 export interface AndroidCapture {
@@ -39,6 +41,7 @@ export interface AndroidCaptureInbox {
    * after taking over those still waiting to upload. Absent on older APKs.
    */
   getPendingShares?(): string | null;
+  getPendingWidgetNotes?(): string | null;
   acknowledgeCapture(id: string): boolean;
 }
 
@@ -56,6 +59,7 @@ export const ANDROID_CAPTURE_INBOX = new InjectionToken<AndroidCaptureInbox | nu
 export const ANDROID_CAPTURE_RECEIPTS_KEY = 'sp-android-capture-receipts';
 /** Never rename: installs keep their receipts under it. */
 export const ANDROID_SHARE_RECEIPTS_KEY = 'sp-android-share-receipts';
+const ANDROID_WIDGET_NOTE_RECEIPTS_KEY = 'metis-android-widget-note-receipts';
 /** As for iOS shares; the share never left this device, so the server's 8 KiB does not apply. */
 const SHARE_NOTES_MAX_CHARS = 100_000;
 
@@ -96,6 +100,7 @@ export class AndroidCaptureImportService {
   private _store = inject(Store);
   private _globalConfig = inject(GlobalConfigService);
   private _projectState = this._store.selectSignal(selectProjectFeatureState);
+  private _noteState = this._store.selectSignal(selectNoteFeatureState);
 
   /**
    * Must be called serially (startup and resume).
@@ -150,7 +155,39 @@ export class AndroidCaptureImportService {
       },
     };
     const created = (await this._importer.importPending(source)).created;
-    return created + (await this._importShares(inbox));
+    return created + (await this._importShares(inbox)) + (await this._importNotes(inbox));
+  }
+
+  private async _importNotes(inbox: AndroidCaptureInbox): Promise<number> {
+    const getPendingNotes = inbox.getPendingWidgetNotes?.bind(inbox);
+    if (!getPendingNotes) return 0;
+    const source: NativeCaptureSource<AndroidCapture> = {
+      receiptsKey: ANDROID_WIDGET_NOTE_RECEIPTS_KEY,
+      getPending: async () => {
+        const json = getPendingNotes();
+        if (json === null) throw new Error(CAPTURE_IMPORT_ERR.READ);
+        return parseCaptures(json);
+      },
+      isValid: () => true,
+      exists: (id) => !!this._noteState().entities[id],
+      createTask: (capture) => {
+        this._store.dispatch(addNote({
+          note: {
+            id: capture.id,
+            projectId: null,
+            isPinnedToToday: true,
+            content: capture.title,
+            created: capture.createdAt,
+            modified: capture.createdAt,
+          },
+          isPreventFocus: true,
+        }));
+      },
+      acknowledge: async (id) => {
+        if (!inbox.acknowledgeCapture(id)) throw new Error(CAPTURE_IMPORT_ERR.ACK);
+      },
+    };
+    return (await this._importer.importPending(source)).created;
   }
 
   /**

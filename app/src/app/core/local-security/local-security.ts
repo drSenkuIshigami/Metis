@@ -8,6 +8,7 @@ import {
   migrateLocalDatabase,
 } from './local-database-migration';
 import { setLocalDatabaseKey } from './local-record-encryption';
+import { androidInterface } from '../../features/android/android-interface';
 
 export type LocalCredentialKind = 'password' | 'pin';
 export type LocalEncryptionMode = 'off' | 'on' | 'encrypting' | 'decrypting' | 'remove';
@@ -60,7 +61,14 @@ const readConfig = async (): Promise<LocalSecurityConfig | null> => {
   }
 };
 
+const setWidgetPrivacy = (enabled: boolean): void => {
+  if (android && androidInterface?.setWidgetPrivacyProtected?.(enabled) === false) {
+    throw new Error('Unable to update Android widget privacy.');
+  }
+};
+
 const writeConfig = async (config: LocalSecurityConfig | null): Promise<void> => {
+  if (config) setWidgetPrivacy(true);
   const db = await getSettingsDb();
   try {
     if (config) await db.put(STORE, config, KEY);
@@ -69,6 +77,7 @@ const writeConfig = async (config: LocalSecurityConfig | null): Promise<void> =>
     db.close();
   }
   configState.set(config);
+  if (!config) setWidgetPrivacy(false);
 };
 
 const seal = (
@@ -409,6 +418,7 @@ export const lockLocalApp = (): Promise<void> => {
 
 export const prepareLocalSecurity = async (): Promise<void> => {
   try {
+    setWidgetPrivacy(true);
     const config = await readConfig();
     configState.set(config);
     if (!config) {
@@ -416,6 +426,7 @@ export const prepareLocalSecurity = async (): Promise<void> => {
         throw new Error(
           'Metis local security settings are missing. The encrypted database has been retained.',
         );
+      setWidgetPrivacy(false);
       return;
     }
     if (config.version !== 1)

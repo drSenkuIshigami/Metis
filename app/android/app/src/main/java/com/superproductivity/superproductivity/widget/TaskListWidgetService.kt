@@ -38,6 +38,10 @@ private class TaskListRemoteViewsFactory(
 
     override fun onDataSetChanged() {
         projectIdToOpen = null
+        if (WidgetPrivacy.isHidden(context)) {
+            tasks = emptyList()
+            return
+        }
         val snapshot = try {
             val json = (context.applicationContext as App).keyValStore
                 .get(WidgetData.KEYVAL_KEY, "{}")
@@ -73,12 +77,12 @@ private class TaskListRemoteViewsFactory(
         tasks = emptyList()
     }
 
-    override fun getCount(): Int = tasks.size
+    override fun getCount(): Int = if (WidgetPrivacy.isHidden(context)) 0 else tasks.size
 
     override fun getViewAt(position: Int): RemoteViews {
         val rv = RemoteViews(context.packageName, R.layout.widget_task_row)
 
-        if (position >= tasks.size) {
+        if (WidgetPrivacy.isHidden(context) || position >= tasks.size) {
             return rv
         }
 

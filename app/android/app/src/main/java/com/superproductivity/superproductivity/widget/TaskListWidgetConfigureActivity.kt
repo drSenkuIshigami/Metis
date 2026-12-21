@@ -32,7 +32,7 @@ class TaskListWidgetConfigureActivity : AppCompatActivity() {
         }
 
         val projects = try {
-            WidgetData.parseProjects(
+            if (WidgetPrivacy.isHidden(this)) emptyList() else WidgetData.parseProjects(
                 (applicationContext as App).keyValStore.get(WidgetData.KEYVAL_KEY, "{}")
             )
         } catch (_: Exception) {

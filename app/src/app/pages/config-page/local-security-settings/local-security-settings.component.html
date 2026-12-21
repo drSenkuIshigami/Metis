@@ -3,6 +3,12 @@
   Protect access to Metis on this device. These settings are independent of Wi-Fi sync and
   never sync to another device.
 </p>
+@if (isAndroid) {
+  <p class="security-note">
+    Android widgets hide task details and open Metis for capture when local protection or
+    screen capture protection is enabled.
+  </p>
+}
 @if (networkPolicySupported) {
   <h3>Network access</h3>
   <mat-checkbox

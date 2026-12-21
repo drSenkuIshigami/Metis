@@ -24,6 +24,7 @@ import { MatSelect } from '@angular/material/select';
 import { MatOption } from '@angular/material/core';
 import { OperationWriteFlushService } from '../../../op-log/sync/operation-write-flush.service';
 import { TaskService } from '../../../features/tasks/task.service';
+import { IS_ANDROID_WEB_VIEW } from '../../../util/is-android-web-view';
 import {
   changeLocalCredential,
   configureLocalSecurity,
@@ -57,6 +58,7 @@ export class LocalSecuritySettingsComponent implements OnInit {
   private readonly flush = inject(OperationWriteFlushService);
   private readonly tasks = inject(TaskService);
   readonly config = localSecurityConfig;
+  readonly isAndroid = IS_ANDROID_WEB_VIEW;
   readonly localNetworkOnly = localNetworkOnly;
   readonly networkPolicySupported = isNativeNetworkPolicySupported();
   readonly networkBusy = signal(false);

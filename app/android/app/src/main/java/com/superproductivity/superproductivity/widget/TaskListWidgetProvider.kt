@@ -56,6 +56,7 @@ class TaskListWidgetProvider : AppWidgetProvider() {
         if (intent.action != ACTION_CLICK) {
             return
         }
+        if (WidgetPrivacy.isHidden(context)) return
         // A collection view has a single PendingIntent template, so both row
         // outcomes arrive here; the fill-in extras decide which one was tapped.
         val taskId = intent.getStringExtra(EXTRA_TASK_ID)
@@ -331,6 +332,24 @@ class TaskListWidgetProvider : AppWidgetProvider() {
             appWidgetManager: AppWidgetManager,
             appWidgetIds: IntArray
         ) {
+            if (WidgetPrivacy.isHidden(context)) {
+                for (appWidgetId in appWidgetIds) {
+                    val views = RemoteViews(context.packageName, R.layout.widget_task_list)
+                    val open = PendingIntent.getActivity(context, 0, openTodayIntent(context),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                    views.setTextViewText(R.id.widget_header_title, context.getString(R.string.widget_header_title))
+                    views.setTextViewText(R.id.widget_empty, context.getString(R.string.widget_private))
+                    views.setViewVisibility(R.id.widget_task_list, View.GONE)
+                    views.setViewVisibility(R.id.widget_tracking_row, View.GONE)
+                    views.setViewVisibility(R.id.widget_empty, View.VISIBLE)
+                    views.setOnClickPendingIntent(R.id.widget_header, open)
+                    views.setOnClickPendingIntent(R.id.widget_empty, open)
+                    views.setOnClickPendingIntent(R.id.widget_add, open)
+                    appWidgetManager.updateAppWidget(appWidgetId, views)
+                }
+                appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.widget_task_list)
+                return
+            }
             val snapshot = readSnapshot(context)
             for (appWidgetId in appWidgetIds) {
                 // A selection can outlive its project (deleted, archived or hidden,
@@ -373,6 +392,9 @@ class TaskListWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_task_list)
 
             views.setTextViewText(R.id.widget_header_title, header)
+            views.setTextViewText(R.id.widget_empty, context.getString(R.string.widget_empty))
+            views.setViewVisibility(R.id.widget_task_list, View.VISIBLE)
+            views.setViewVisibility(R.id.widget_empty, View.GONE)
 
             if (currentTask != null) {
                 views.setViewVisibility(R.id.widget_tracking_row, View.VISIBLE)

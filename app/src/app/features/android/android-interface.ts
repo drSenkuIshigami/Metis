@@ -164,6 +164,7 @@ export interface AndroidInterface {
   getPendingCaptures?(): string | null;
   // Shares from ShareReceiverActivity, as v1 capture payloads with an `id`:
   getPendingShares?(): string | null;
+  getPendingWidgetNotes?(): string | null;
   // Delete one capture after its task is persisted. Returns false on failure.
   acknowledgeCapture?(id: string): boolean;
 
@@ -181,6 +182,7 @@ export interface AndroidInterface {
 
   // Re-render the home screen widget from the current widget_data snapshot
   updateWidget?(): void;
+  setWidgetPrivacyProtected?(enabled: boolean): boolean;
 
   // added here only
   // ReplaySubject so cold-start onResume emissions arriving before the JS

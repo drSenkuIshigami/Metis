@@ -13,6 +13,7 @@ import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import java.util.Collections
 import java.util.WeakHashMap
+import com.superproductivity.superproductivity.widget.WidgetPrivacy
 
 /** Device-local protection for every Metis activity, including activities created later. */
 internal object MetisCaptureProtection : Application.ActivityLifecycleCallbacks {
@@ -20,7 +21,7 @@ internal object MetisCaptureProtection : Application.ActivityLifecycleCallbacks 
     private const val FLAG = WindowManager.LayoutParams.FLAG_SECURE
     private val activities = Collections.newSetFromMap(WeakHashMap<Activity, Boolean>())
     private val ownedFlags = Collections.newSetFromMap(WeakHashMap<Activity, Boolean>())
-    private var enabled = false
+    @Volatile private var enabled = false
 
     fun initialize(application: Application) {
         enabled = application.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("enabled", false)
@@ -33,6 +34,7 @@ internal object MetisCaptureProtection : Application.ActivityLifecycleCallbacks 
         require(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("enabled", value).commit())
         enabled = value
         activities.toList().forEach(::apply)
+        WidgetPrivacy.refresh(context)
     }
 
     private fun apply(activity: Activity) {

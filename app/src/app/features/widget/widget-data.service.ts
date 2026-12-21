@@ -9,6 +9,7 @@ import { resolveRemoteCurrentTask, selectWidgetData } from './store/widget.selec
 import { selectTaskEntities } from '../tasks/store/task.selectors';
 import { TrackingPresenceService } from '../tracking-presence/tracking-presence.service';
 import { Log } from '../../core/log';
+import { localSecurityConfig } from '../../core/local-security/local-security';
 
 export class WidgetPushQueue {
   private _pending: Promise<void> = Promise.resolve();
@@ -49,6 +50,10 @@ export class WidgetDataService {
 
   private async _pushCurrentNow(): Promise<boolean> {
     try {
+      if (IS_ANDROID_WEB_VIEW && localSecurityConfig()) {
+        this._lastPushedJson = null;
+        return true;
+      }
       // Read inside the serialized section so a later trigger always writes a
       // state at least as fresh as the push before it.
       const data = await firstValueFrom(this._store.select(selectWidgetData));
@@ -69,6 +74,10 @@ export class WidgetDataService {
         return true;
       }
       if (IS_ANDROID_WEB_VIEW) {
+        if (localSecurityConfig()) {
+          this._lastPushedJson = null;
+          return true;
+        }
         await androidInterface.saveToDbWrapped(WIDGET_DATA_KEY, json);
         androidInterface.updateWidget?.();
       } else {
