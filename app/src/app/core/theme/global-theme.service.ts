@@ -657,7 +657,11 @@ export class GlobalThemeService {
 
     const commit = (): void => {
       const obscured = window.innerHeight - vv.height;
-      const keyboardHeight = obscured > KEYBOARD_THRESHOLD_PX ? obscured : 0;
+      const keyboardHidden =
+        IS_ANDROID_WEB_VIEW &&
+        this.document.body.classList.contains(BodyClass.isAndroidKeyboardHidden);
+      const keyboardHeight =
+        !keyboardHidden && obscured > KEYBOARD_THRESHOLD_PX ? obscured : 0;
       root.style.setProperty(CSS_VAR_KEYBOARD_HEIGHT, `${keyboardHeight}px`);
     };
 
@@ -682,8 +686,25 @@ export class GlobalThemeService {
 
     commit();
     vv.addEventListener('resize', onViewportResize, { passive: true });
+    window.addEventListener('resize', onViewportResize, { passive: true });
+    window.addEventListener('focus', onViewportResize);
+    this.document.addEventListener('visibilitychange', onViewportResize);
+    if (IS_ANDROID_WEB_VIEW) {
+      androidInterface.isKeyboardShown$
+        .pipe(distinctUntilChanged(), takeUntilDestroyed(this._destroyRef))
+        .subscribe((isShown) => {
+          if (isShown) {
+            onViewportResize();
+          } else {
+            commit();
+          }
+        });
+    }
     this._destroyRef.onDestroy(() => {
       vv.removeEventListener('resize', onViewportResize);
+      window.removeEventListener('resize', onViewportResize);
+      window.removeEventListener('focus', onViewportResize);
+      this.document.removeEventListener('visibilitychange', onViewportResize);
       if (resizeTimer !== null) {
         window.clearTimeout(resizeTimer);
       }

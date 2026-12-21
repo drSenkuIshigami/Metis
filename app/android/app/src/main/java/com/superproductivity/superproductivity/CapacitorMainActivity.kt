@@ -16,6 +16,8 @@ import android.view.ViewGroup
 import android.webkit.WebView
 import android.window.SplashScreenView
 import android.widget.Toast
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import com.anggrayudi.storage.SimpleStorageHelper
 import com.getcapacitor.BridgeActivity
@@ -275,7 +277,12 @@ class CapacitorMainActivity : BridgeActivity() {
             val screenHeight = rootView.rootView.height
 
             val keypadHeight = screenHeight - rect.bottom
-            val isKeyboardOpen = keypadHeight > screenHeight * 0.15
+            // On Android 11+ the IME visibility is authoritative. A temporarily
+            // shortened visible frame (e.g. after a native dialog) is not an IME.
+            val imeVisible = if (Build.VERSION.SDK_INT >= 30) {
+                ViewCompat.getRootWindowInsets(rootView)?.isVisible(WindowInsetsCompat.Type.ime())
+            } else null
+            val isKeyboardOpen = imeVisible ?: (keypadHeight > screenHeight * 0.15)
             callJSInterfaceFunctionIfExists(
                 "next",
                 "isKeyboardShown$",
@@ -432,6 +439,7 @@ class CapacitorMainActivity : BridgeActivity() {
         // header overlaps the status bar again on the WebView < 140 / API < 35
         // tail. See pushStatusBarOverlap.
         lastStatusBarOverlapCssPx = -1
+        refreshWindowInsets()
     }
 
     private fun handleIntent(intent: Intent) {
@@ -562,8 +570,28 @@ class CapacitorMainActivity : BridgeActivity() {
 
     override fun onResume() {
         super.onResume()
+        refreshWindowInsets()
         Log.v("TW", "CapacitorFullscreenActivity: onResume")
         callJSInterfaceFunctionIfExists("next", "onResume$")
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) refreshWindowInsets()
+    }
+
+    private fun refreshWindowInsets() {
+        if (webViewBlocked) return
+        val decor = window.decorView
+        // SystemBars owns DecorView padding. Ask it to recalculate after a
+        // resume, focus change or frontend reload, including the next frame.
+        ViewCompat.requestApplyInsets(decor)
+        decor.post {
+            if (!isFinishing && !isDestroyed) {
+                ViewCompat.requestApplyInsets(decor)
+                bridge?.webView?.requestLayout()
+            }
+        }
     }
 
     /**

@@ -178,7 +178,8 @@ $tabs-wrap-below: 640px;
   }
 
   // Uncollapsed, so it has no form wrapper: match config-section's padding.
-  .time-tracking-switch {
+  .time-tracking-switch,
+  .local-security-section {
     padding: var(--s2) var(--s2) var(--s);
   }
 
