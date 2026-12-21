@@ -4,6 +4,14 @@ Metis is an independent open-source development of [Super Productivity](https://
 
 The source is based on Super Productivity v20.3.2, upstream commit [6b023e1](https://github.com/super-productivity/super-productivity/commit/6b023e11b87c2e5087950ac203eea941e4d79ade). The original project's MIT license and attribution are retained. Metis is maintained independently from Super Productivity and its hosted services.
 
+## Website and preview
+
+[Visit the Metis website](https://drsenkuishigami.github.io/Metis/) for a feature overview and installation information.
+
+![Metis desktop preview using sample tasks](https://drsenkuishigami.github.io/Metis/desktop.png)
+
+Related project: [Personal Ledger](https://github.com/drSenkuIshigami/personal-ledger), an independent offline customer ledger plugin.
+
 ## Download Metis
 
 [Download the latest release](https://github.com/drsenkuishigami/Metis/releases/latest) for Windows and Android.
