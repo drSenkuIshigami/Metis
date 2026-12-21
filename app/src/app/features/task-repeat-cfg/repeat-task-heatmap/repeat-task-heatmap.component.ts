@@ -243,8 +243,12 @@ export class RepeatTaskHeatmapComponent {
         if (currentDate >= startDate && currentDate <= endDate) {
           week.days.push(dayData || null);
 
-          const month = currentDate.getMonth();
-          if (month !== currentMonth && currentDate.getDate() <= 7 && weekCount > 0) {
+          const month = this._dateAdapter.getMonth(currentDate);
+          if (
+            month !== currentMonth &&
+            this._dateAdapter.getDate(currentDate) <= 7 &&
+            weekCount > 0
+          ) {
             monthLabels.push(monthNames[month]);
             currentMonth = month;
           } else if (monthLabels.length === 0 && weekCount === 0) {

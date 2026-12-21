@@ -1,3 +1,9 @@
+import {
+  calendarFromLocale,
+  calendarMonthLength,
+  sameCalendarMonth,
+  startCalendarMonth,
+} from '../../core/date-time-format/calendar-system';
 import { computed, inject, Injectable, Signal } from '@angular/core';
 import { DateService } from '../../core/date/date.service';
 import { interval } from 'rxjs';
@@ -244,10 +250,16 @@ export class ScheduleService {
   ): number {
     // Same logical-day anchoring as getMonthDaysToShow below.
     const today = referenceDate || this._dateService.getLogicalTodayDate();
-    const firstDayOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
+    const firstDayOfMonth = startCalendarMonth(
+      today,
+      calendarFromLocale(this._dateTimeFormatService.currentLocale()),
+    );
     const daysToGoBack = (firstDayOfMonth.getDay() - firstDayOfWeek + 7) % 7;
     // Day 0 of the next month is the last day of this one.
-    const daysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+    const daysInMonth = calendarMonthLength(
+      today,
+      calendarFromLocale(this._dateTimeFormatService.currentLocale()),
+    );
     return Math.ceil((daysToGoBack + daysInMonth) / 7);
   }
 
@@ -258,7 +270,10 @@ export class ScheduleService {
   ): string[] {
     // Same logical-day anchoring as getDaysToShow above.
     const today = referenceDate || this._dateService.getLogicalTodayDate();
-    const firstDayOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
+    const firstDayOfMonth = startCalendarMonth(
+      today,
+      calendarFromLocale(this._dateTimeFormatService.currentLocale()),
+    );
 
     // Calculate the first day to show based on firstDayOfWeek setting
     // firstDayOfWeek: 0=Sunday, 1=Monday, 2=Tuesday, etc.
@@ -338,9 +353,11 @@ export class ScheduleService {
     // If referenceMonth is provided, use it to determine "current month"
     // Otherwise, use the actual current month
     const monthToCompare = referenceMonth || today;
-    const isCurrentMonth =
-      dayDate.getMonth() === monthToCompare.getMonth() &&
-      dayDate.getFullYear() === monthToCompare.getFullYear();
+    const isCurrentMonth = sameCalendarMonth(
+      dayDate,
+      monthToCompare,
+      calendarFromLocale(this._dateTimeFormatService.currentLocale()),
+    );
     const isToday = dayDate.toDateString() === today.toDateString();
 
     let classes = '';

@@ -1,5 +1,6 @@
 import { formatDate } from '@angular/common';
 import { DEFAULT_LOCALE } from '../core/locale.constants';
+import { formatCalendarDisplay } from '../core/date-time-format/calendar-system';
 
 /**
  * Wrapper around Angular's `formatDate` that falls back to the default locale
@@ -19,7 +20,11 @@ export const safeFormatDate = (
   locale: string,
 ): string => {
   try {
-    return formatDate(value, format, locale) ?? '';
+    return (
+      formatCalendarDisplay(value, format, locale) ??
+      formatDate(value, format, new Intl.Locale(locale).baseName) ??
+      ''
+    );
   } catch {
     return formatDate(value, format, DEFAULT_LOCALE) ?? '';
   }

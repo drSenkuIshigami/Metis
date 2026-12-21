@@ -38,6 +38,7 @@ export const DEFAULT_GLOBAL_CONFIG: GlobalConfigState = {
   localization: {
     lng: undefined,
     dateTimeLocale: undefined,
+    calendarSystem: 'gregory',
     firstDayOfWeek: undefined,
   },
   tasks: {

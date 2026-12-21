@@ -1,3 +1,4 @@
+import { LocaleDatePipe } from 'src/app/ui/pipes/locale-date.pipe';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -14,7 +15,7 @@ import {
 } from '@angular/material/dialog';
 import { MatButton } from '@angular/material/button';
 import { TranslateModule } from '@ngx-translate/core';
-import { DatePipe } from '@angular/common';
+
 import { MatIcon } from '@angular/material/icon';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { firstValueFrom } from 'rxjs';
@@ -45,7 +46,7 @@ const KIND_ICON: Record<BackupListEntry['kind'], string> = {
     MatDialogActions,
     MatButton,
     TranslateModule,
-    DatePipe,
+    LocaleDatePipe,
     MatIcon,
     MatProgressSpinner,
   ],

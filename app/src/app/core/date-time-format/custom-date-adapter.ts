@@ -1,6 +1,15 @@
 import { Injectable, inject, Injector } from '@angular/core';
 import { NativeDateAdapter } from '@angular/material/core';
 import { DateTimeFormatService } from './date-time-format.service';
+import {
+  addCalendarMonths,
+  CalendarSystem,
+  calendarMonthLength,
+  calendarParts,
+  fromCalendarDate,
+  normalizeCalendar,
+  withCalendar,
+} from './calendar-system';
 import { DEFAULT_FIRST_DAY_OF_WEEK } from 'src/app/core/locale.constants';
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- grandfathered layer-boundary debt
 import { GlobalConfigService } from '../../features/config/global-config.service';
@@ -17,6 +26,59 @@ export class CustomDateAdapter extends NativeDateAdapter {
   private readonly _injector = inject(Injector);
   private get _dateTimeFormatService(): DateTimeFormatService {
     return this._injector.get(DateTimeFormatService);
+  }
+
+  private get _calendar(): CalendarSystem {
+    return normalizeCalendar(this._globalConfigService.localization()?.calendarSystem);
+  }
+
+  override getYear(date: Date): number {
+    return calendarParts(date, this._calendar).year;
+  }
+  override getMonth(date: Date): number {
+    return calendarParts(date, this._calendar).month;
+  }
+  override getDate(date: Date): number {
+    return calendarParts(date, this._calendar).day;
+  }
+
+  override createDate(year: number, month: number, day: number): Date {
+    if (this._calendar === 'gregory') return super.createDate(year, month, day);
+    const date = fromCalendarDate(year, month, day, this._calendar);
+    if (!date) throw new Error('Invalid calendar date.');
+    return date;
+  }
+
+  override getNumDaysInMonth(date: Date): number {
+    return this._calendar === 'gregory'
+      ? super.getNumDaysInMonth(date)
+      : calendarMonthLength(date, this._calendar);
+  }
+
+  override addCalendarMonths(date: Date, months: number): Date {
+    return this._calendar === 'gregory'
+      ? super.addCalendarMonths(date, months)
+      : addCalendarMonths(date, months, this._calendar);
+  }
+
+  override addCalendarDays(date: Date, days: number): Date {
+    if (this._calendar === 'gregory') return super.addCalendarDays(date, days);
+    const result = new Date(date);
+    result.setDate(result.getDate() + days);
+    result.setHours(0, 0, 0, 0);
+    return result;
+  }
+
+  override getYearName(date: Date): string {
+    return this._calendar === 'gregory'
+      ? super.getYearName(date)
+      : String(this.getYear(date));
+  }
+
+  override getDateNames(): string[] {
+    return this._calendar === 'gregory'
+      ? super.getDateNames()
+      : Array.from({ length: 31 }, (_, index) => String(index + 1));
   }
 
   override getFirstDayOfWeek(): number {
@@ -41,7 +103,11 @@ export class CustomDateAdapter extends NativeDateAdapter {
       this._dateTimeFormatService.dateFormat().raw,
     );
 
-    return parsed !== null ? parsed : super.parse(value, format);
+    return parsed !== null
+      ? parsed
+      : this._calendar === 'gregory'
+        ? super.parse(value, format)
+        : this.invalid();
   }
 
   /**
@@ -121,7 +187,14 @@ export class CustomDateAdapter extends NativeDateAdapter {
 
   // Month names shown in the calendar's year view.
   override getMonthNames(style: 'long' | 'short' | 'narrow'): string[] {
-    return this._withTextLocale(() => super.getMonthNames(style));
+    if (this._calendar === 'gregory')
+      return this._withTextLocale(() => super.getMonthNames(style));
+    const year = this.getYear(this.today());
+    return Array.from({ length: 12 }, (_, month) =>
+      this._withTextLocale(() =>
+        super.format(this.createDate(year, month, 1), { month: style }),
+      ),
+    );
   }
 
   /**
@@ -136,7 +209,7 @@ export class CustomDateAdapter extends NativeDateAdapter {
     if (!textLocale) return fn();
 
     const prevLocale = this.locale;
-    this.locale = textLocale;
+    this.locale = withCalendar(textLocale, this._calendar);
     try {
       return fn();
     } finally {

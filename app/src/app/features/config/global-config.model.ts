@@ -1,3 +1,4 @@
+import { CalendarSystem } from '../../core/date-time-format/calendar-system';
 import { FormlyFieldConfig } from '@ngx-formly/core';
 
 import { LanguageCode, DateTimeLocale } from '../../core/locale.constants';
@@ -227,6 +228,7 @@ export type LocalizationConfig = Readonly<{
   lng?: LanguageCode | null;
   firstDayOfWeek?: number | null;
   dateTimeLocale?: DateTimeLocale | null;
+  calendarSystem?: CalendarSystem | null;
 }>;
 
 export type SoundConfig = Readonly<{

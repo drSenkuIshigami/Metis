@@ -3,6 +3,11 @@ import { DatePipe } from '@angular/common';
 import { DateTimeFormatService } from '../../core/date-time-format/date-time-format.service';
 import { Log } from '../../core/log';
 import { DEFAULT_LOCALE } from '../../core/locale.constants';
+import {
+  calendarFromLocale,
+  formatCalendarDisplay,
+  withCalendar,
+} from '../../core/date-time-format/calendar-system';
 
 // Module-scoped: Angular creates one pure-pipe instance per binding per
 // embedded view, so per-instance state would warn once per row, not once.
@@ -31,11 +36,14 @@ export class LocaleDatePipe implements PipeTransform {
     locale?: string,
   ): string | null {
     // Use explicitly provided locale or configured locale
-    const effectiveLocale = locale || this._dateTimeFormatService.currentLocale();
+    const effectiveLocale = withCalendar(
+      locale || this._dateTimeFormatService.currentLocale(),
+      calendarFromLocale(this._dateTimeFormatService.currentLocale()),
+    );
 
     // Create or recreate DatePipe if locale changed
     if (!this._datePipe || this._lastLocale !== effectiveLocale) {
-      this._datePipe = new DatePipe(effectiveLocale);
+      this._datePipe = new DatePipe(new Intl.Locale(effectiveLocale).baseName);
       this._lastLocale = effectiveLocale;
     }
 
@@ -44,7 +52,17 @@ export class LocaleDatePipe implements PipeTransform {
     }
 
     try {
-      return this._datePipe.transform(value, format, timezone, effectiveLocale);
+      return (
+        (!timezone
+          ? formatCalendarDisplay(value, format || 'mediumDate', effectiveLocale)
+          : null) ??
+        this._datePipe.transform(
+          value,
+          format,
+          timezone,
+          new Intl.Locale(effectiveLocale).baseName,
+        )
+      );
     } catch {
       // Angular throws NG0701 when locale data for `effectiveLocale` isn't
       // registered — reachable since "System default" follows the browser's

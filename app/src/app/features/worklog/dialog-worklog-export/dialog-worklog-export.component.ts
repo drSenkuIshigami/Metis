@@ -1,3 +1,4 @@
+import { DateTimeFormatService } from '../../../core/date-time-format/date-time-format.service';
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { MAT_DIALOG_DATA, MatDialogRef, MatDialogTitle } from '@angular/material/dialog';
 import { WorklogExportSettingsCopy } from '../worklog.model';
@@ -29,8 +30,9 @@ export class DialogWorklogExportComponent {
 
     // this.strStart = getWorklogStr(data.rangeStart);
     // this.strEnd = getWorklogStr(data.rangeEnd);
-    this.strStart = new Date(data.rangeStart).toLocaleDateString();
-    this.strEnd = new Date(data.rangeEnd).toLocaleDateString();
+    const dateFormatter = inject(DateTimeFormatService);
+    this.strStart = dateFormatter.formatDate(new Date(data.rangeStart));
+    this.strEnd = dateFormatter.formatDate(new Date(data.rangeEnd));
 
     this.isSingleDay = this.strStart === this.strEnd;
   }

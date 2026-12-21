@@ -248,8 +248,12 @@ export class ActivityHeatmapComponent {
           week.days.push(dayData || null);
 
           // Track month changes for labels
-          const month = currentDate.getMonth();
-          if (month !== currentMonth && currentDate.getDate() <= 7 && weekCount > 0) {
+          const month = this._dateAdapter.getMonth(currentDate);
+          if (
+            month !== currentMonth &&
+            this._dateAdapter.getDate(currentDate) <= 7 &&
+            weekCount > 0
+          ) {
             // Add month label at the start of the month
             monthLabels.push(monthNames[month]);
             currentMonth = month;

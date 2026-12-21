@@ -1,3 +1,4 @@
+import { LocaleDatePipe } from 'src/app/ui/pipes/locale-date.pipe';
 import {
   AfterViewInit,
   ChangeDetectionStrategy,
@@ -11,7 +12,7 @@ import {
   signal,
 } from '@angular/core';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
-import { DatePipe } from '@angular/common';
+
 import { MatButton, MatIconButton } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
 import { TranslatePipe } from '@ngx-translate/core';
@@ -42,7 +43,7 @@ export interface DialogProjectCompleteData {
     MatIconButton,
     MatIcon,
     MatTooltip,
-    DatePipe,
+    LocaleDatePipe,
     TranslatePipe,
     MsToStringPipe,
   ],

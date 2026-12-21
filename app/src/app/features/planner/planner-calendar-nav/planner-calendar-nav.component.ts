@@ -1,4 +1,9 @@
 import {
+  calendarFromLocale,
+  calendarParts,
+  startCalendarMonth,
+} from '../../../core/date-time-format/calendar-system';
+import {
   afterNextRender,
   ChangeDetectionStrategy,
   ChangeDetectorRef,
@@ -108,7 +113,10 @@ export class PlannerCalendarNavComponent {
         const dateStr = getDbDateStr(cursor);
         week.push({
           dateStr,
-          dayOfMonth: cursor.getDate(),
+          dayOfMonth: calendarParts(
+            cursor,
+            calendarFromLocale(this._dateTimeFormatService.textLocale()),
+          ).day,
           isToday: dateStr === todayStr,
           isPast: dateStr < todayStr,
           hasTasks: taskDays.has(dateStr),
@@ -412,7 +420,11 @@ export class PlannerCalendarNavComponent {
     const midWeek = allWeeks[Math.floor(allWeeks.length / 2)];
     const midDate = parseDbDateStr(midWeek[Math.floor(midWeek.length / 2)].dateStr);
     // Use day=1 to avoid overflow (e.g. Jan 31 + 1 month → Mar 3)
-    const firstOfMonth = new Date(midDate.getFullYear(), midDate.getMonth() + dir, 1);
+    const firstOfMonth = startCalendarMonth(
+      midDate,
+      calendarFromLocale(this._dateTimeFormatService.textLocale()),
+      dir,
+    );
     const weekStart = getWeekRange(firstOfMonth, this._firstDayOfWeek()).start;
     this._setAnchorClamped(weekStart, this._getTodayWeekStart());
   }

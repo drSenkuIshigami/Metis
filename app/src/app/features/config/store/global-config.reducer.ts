@@ -25,6 +25,7 @@ import { getHoursFromClockString } from '../../../util/get-hours-from-clock-stri
 import { isValidSplitTime } from '../../../util/is-valid-split-time';
 import { normalizeStartOfNextDayConfig } from '../normalize-start-of-next-day-config';
 import { withLocalOnlySyncSettings } from '../local-only-sync-settings.util';
+import { normalizeCalendar } from '../../../core/date-time-format/calendar-system';
 
 const stripRemovedUserProfilesSetting = <T extends object>(config: T): T => {
   const result = { ...config };
@@ -199,6 +200,13 @@ export const globalConfigReducer = createReducer<GlobalConfigState>(
     const incomingGlobalConfig = {
       ...DEFAULT_GLOBAL_CONFIG,
       ...appDataComplete.globalConfig,
+      localization: {
+        ...DEFAULT_GLOBAL_CONFIG.localization,
+        ...appDataComplete.globalConfig.localization,
+        calendarSystem: normalizeCalendar(
+          appDataComplete.globalConfig.localization?.calendarSystem,
+        ),
+      },
       misc: {
         ...DEFAULT_GLOBAL_CONFIG.misc,
         ...incomingMiscConfig,

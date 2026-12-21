@@ -1,3 +1,8 @@
+import {
+  calendarFromLocale,
+  sameCalendarMonth,
+  startCalendarMonth,
+} from '../../../core/date-time-format/calendar-system';
 /* eslint-disable */
 import {
   ChangeDetectionStrategy,
@@ -195,9 +200,10 @@ export class ScheduleComponent {
       // Compare the month, not the grid: the grid's padding days can include
       // today while showing the next month, which locked navigation (#10451)
       const today = parseDbDateStr(todayStr);
-      return (
-        selectedDate.getFullYear() === today.getFullYear() &&
-        selectedDate.getMonth() === today.getMonth()
+      return sameCalendarMonth(
+        selectedDate,
+        today,
+        calendarFromLocale(this._dateTimeFormatService.currentLocale()),
       );
     }
     return this.daysToShow().includes(todayStr);
@@ -287,7 +293,9 @@ export class ScheduleComponent {
         ? { month: 'short', day: 'numeric' }
         : { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' };
       if (isIsoLocale) {
-        dayOpts.calendar = 'gregory';
+        dayOpts.calendar = calendarFromLocale(
+          this._dateTimeFormatService.currentLocale(),
+        );
         dayOpts.numberingSystem = 'latn';
       }
       return new Intl.DateTimeFormat(locale, dayOpts).format(parseDbDateStr(days[0]));
@@ -301,8 +309,11 @@ export class ScheduleComponent {
     const start = parseDbDateStr(days[0]);
     const end = parseDbDateStr(days[days.length - 1]);
     const weekNr = getWeekNumber(start); // ISO — default firstDayOfWeek=1
-    const sameMonth =
-      start.getMonth() === end.getMonth() && start.getFullYear() === end.getFullYear();
+    const sameMonth = sameCalendarMonth(
+      start,
+      end,
+      calendarFromLocale(this._dateTimeFormatService.currentLocale()),
+    );
     const startStr = safeFormatDate(start, 'MMM d', locale);
     const endStr = sameMonth
       ? safeFormatDate(end, 'd', locale)
@@ -490,10 +501,10 @@ export class ScheduleComponent {
     const selectedView = this._currentTimeViewMode();
 
     if (selectedView === 'month') {
-      const previousMonth = new Date(
-        currentDate.getFullYear(),
-        currentDate.getMonth() - 1,
-        1,
+      const previousMonth = startCalendarMonth(
+        currentDate,
+        calendarFromLocale(this._dateTimeFormatService.currentLocale()),
+        -1,
       );
       this._selectedDate.set(previousMonth);
     } else {
@@ -520,9 +531,9 @@ export class ScheduleComponent {
 
     if (selectedView === 'month') {
       // Jump to first day of next month
-      const nextMonth = new Date(
-        currentDate.getFullYear(),
-        currentDate.getMonth() + 1,
+      const nextMonth = startCalendarMonth(
+        currentDate,
+        calendarFromLocale(this._dateTimeFormatService.currentLocale()),
         1,
       );
       this._selectedDate.set(nextMonth);

@@ -1,3 +1,4 @@
+import { LocaleDatePipe } from 'src/app/ui/pipes/locale-date.pipe';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -17,7 +18,7 @@ import {
 } from '../../../../core/clipboard-image/clipboard-image.service';
 import { SnackService } from '../../../../core/snack/snack.service';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
-import { DatePipe } from '@angular/common';
+
 import { MatTooltip } from '@angular/material/tooltip';
 import { MatFormField, MatLabel } from '@angular/material/form-field';
 import { MatSelect } from '@angular/material/select';
@@ -37,7 +38,7 @@ type SortOrder = 'newest' | 'oldest' | 'largest' | 'smallest';
     MatIcon,
     TranslatePipe,
     MatProgressSpinner,
-    DatePipe,
+    LocaleDatePipe,
     MatTooltip,
     MatFormField,
     MatLabel,

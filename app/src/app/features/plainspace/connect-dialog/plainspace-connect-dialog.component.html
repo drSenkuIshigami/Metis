@@ -91,11 +91,11 @@
       </p>
       @if (activeKey().createdAt; as createdAt) {
         <p class="hint">
-          {{ T.PLAINSPACE.CONNECT.KEY_CREATED | translate: { date: createdAt | date } }}
+          {{ T.PLAINSPACE.CONNECT.KEY_CREATED | translate: { date: createdAt | localeDate } }}
           @if (activeKey().lastUsedAt; as lastUsedAt) {
             ·
             {{
-              T.PLAINSPACE.CONNECT.KEY_LAST_USED | translate: { date: lastUsedAt | date }
+              T.PLAINSPACE.CONNECT.KEY_LAST_USED | translate: { date: lastUsedAt | localeDate }
             }}
           }
         </p>

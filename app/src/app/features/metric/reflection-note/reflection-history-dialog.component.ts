@@ -1,7 +1,8 @@
+import { LocaleDatePipe } from 'src/app/ui/pipes/locale-date.pipe';
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
-import { CommonModule, DatePipe } from '@angular/common';
+import { CommonModule } from '@angular/common';
 import { TranslatePipe } from '@ngx-translate/core';
 import { T } from '../../../t.const';
 
@@ -17,7 +18,13 @@ export interface ReflectionHistoryItem {
   styleUrls: ['./reflection-history-dialog.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
   standalone: true,
-  imports: [MatDialogModule, MatButtonModule, CommonModule, DatePipe, TranslatePipe],
+  imports: [
+    MatDialogModule,
+    MatButtonModule,
+    CommonModule,
+    LocaleDatePipe,
+    TranslatePipe,
+  ],
 })
 export class ReflectionHistoryDialogComponent {
   readonly data = inject<{ entries: ReflectionHistoryItem[] }>(MAT_DIALOG_DATA);

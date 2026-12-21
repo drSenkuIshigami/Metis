@@ -17,6 +17,12 @@ import {
 } from 'src/app/core/locale.constants';
 import { TranslateService } from '@ngx-translate/core';
 import { DateInputLocale, isDayFirstDateFormat } from './date-input-locale';
+import {
+  formatCalendarInput,
+  normalizeCalendar,
+  parseCalendarInput,
+  withCalendar,
+} from './calendar-system';
 
 /** Whether `locale` (`undefined` = the browser default) renders 13:00 as "13". */
 const uses24HourClock = (locale: string | undefined): boolean =>
@@ -80,10 +86,16 @@ export class DateTimeFormatService {
   // Kept as a signal so locale-dependent computed values update reactively.
   private readonly _uiLangSig = signal<string | null>(null);
 
-  // Signal for the locale to use
-  readonly currentLocale = computed<DateTimeLocale>(() => {
-    return this._globalConfigService.localization()?.dateTimeLocale || this._localeSig();
-  });
+  readonly calendarSystem = computed(() =>
+    normalizeCalendar(this._globalConfigService.localization()?.calendarSystem),
+  );
+  private readonly _baseLocale = computed<DateTimeLocale>(
+    () => this._globalConfigService.localization()?.dateTimeLocale || this._localeSig(),
+  );
+  // The configured calendar travels with Intl formatting calls, while locale and clock preferences remain independent.
+  readonly currentLocale = computed<DateTimeLocale>(
+    () => withCalendar(this._baseLocale(), this.calendarSystem()) as DateTimeLocale,
+  );
 
   /**
    * UI locale for ISO weekday labels. `null` preserves the existing formatter
@@ -112,13 +124,13 @@ export class DateTimeFormatService {
    * Numeric dates and clock times must keep `currentLocale()` instead, so ISO
    * stays YYYY-MM-DD and the 24h clock is preserved (#8987 follow-up).
    */
-  readonly textLocale = computed<string>(
-    () => this.isoTextLocale() ?? this.currentLocale(),
+  readonly textLocale = computed<string>(() =>
+    withCalendar(this.isoTextLocale() ?? this._baseLocale(), this.calendarSystem()),
   );
 
   /** Test formats to detect locale-specific date formats (e.g., DD/MM vs MM/DD) */
   private readonly _testFormats = computed(() => {
-    const locale = this.currentLocale();
+    const locale = withCalendar(this._baseLocale(), 'gregory');
     const testDate = new Date(2000, 11, 31, 13, 0, 0);
 
     return {
@@ -150,6 +162,8 @@ export class DateTimeFormatService {
 
   /** Detects the actual date format based on locale ('dd/MM/yyyy', 'MM/dd/yyyy', 'dd.MM.yyyy', etc) */
   readonly dateFormat = computed(() => {
+    if (this.calendarSystem() !== 'gregory')
+      return { raw: 'yyyy/MM/dd', humanReadable: 'YYYY/MM/DD' };
     const localizedDate = this._testFormats().date;
 
     return {
@@ -161,13 +175,14 @@ export class DateTimeFormatService {
   /**
    * How typed dates (`@`/`!` short syntax) are read: the UI language's date
    * words on top of English, and `3/1` in the order the app displays dates, so
-   * typing matches what the user sees. The order follows the date format, not
+   * typing matches the Gregorian numeric convention. Calendar-specific dates
+   * can be entered in the date picker. The order follows the date locale, not
    * the UI language: an English UI cannot tell en-US (3/1 = March 1) from
    * en-GB (3/1 = 3 January); the date format can (#9340).
    */
   readonly dateInputLocale = computed<DateInputLocale>(() => ({
     language: this._uiLangSig() || DEFAULT_LANGUAGE,
-    isDayFirst: isDayFirstDateFormat(this.dateFormat().raw),
+    isDayFirst: isDayFirstDateFormat(this._testFormats().date.format),
   }));
 
   constructor() {
@@ -178,6 +193,7 @@ export class DateTimeFormatService {
     // dateTimeLocale override gets clobbered (e.g. #8565: 24h ja-jp shown 12h).
     effect(() => {
       const cfgValue = this._globalConfigService.localization()?.dateTimeLocale;
+      this.calendarSystem();
       // Track the UI language so a language change re-applies the fallback.
       const uiLang = this._uiLangSig();
       if (cfgValue) {
@@ -211,7 +227,7 @@ export class DateTimeFormatService {
    */
   private _setDateAdapterLocale(locale: DateTimeLocale): void {
     if (this._dateAdapter && typeof this._dateAdapter.setLocale === 'function') {
-      this._dateAdapter.setLocale(locale);
+      this._dateAdapter.setLocale(withCalendar(locale, this.calendarSystem()));
     }
     this._localeSig.set(locale);
   }
@@ -244,6 +260,8 @@ export class DateTimeFormatService {
    * formatDate(new Date(2000, 11, 31), 'en-GB'); // 31/12/2000
    */
   formatDate(date: Date, locale: DateTimeLocale = this.currentLocale()): string {
+    if (this.calendarSystem() !== 'gregory')
+      return formatCalendarInput(date, this.calendarSystem());
     const formatter = new Intl.DateTimeFormat(locale, {
       year: 'numeric',
       month: '2-digit',
@@ -278,6 +296,8 @@ export class DateTimeFormatService {
    * parseStringToDate('2000. 12. 31.', 'yyyy. MM. dd.'); // Date object for Dec 31, 2000
    */
   parseStringToDate(dateString: string, format: string): Date | null {
+    if (this.calendarSystem() !== 'gregory')
+      return parseCalendarInput(dateString, this.calendarSystem());
     const separator = this.extractSeparator(format);
     const formatParts = format.split(separator);
     const dateParts = dateString

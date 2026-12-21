@@ -65,6 +65,20 @@ export const LANGUAGE_SELECTION_FORM_FORM: ConfigFormSection<LocalizationConfig>
       },
     },
     {
+      key: 'calendarSystem',
+      type: 'select',
+      defaultValue: 'gregory',
+      templateOptions: {
+        label: T.GCF.LANG.CALENDAR_SYSTEM,
+        description: T.GCF.LANG.CALENDAR_SYSTEM_DESCRIPTION,
+        options: [
+          { label: T.GCF.LANG.CALENDAR_GREGORIAN, value: 'gregory' },
+          { label: T.GCF.LANG.CALENDAR_SOLAR_HIJRI, value: 'persian' },
+          { label: T.GCF.LANG.CALENDAR_LUNAR_HIJRI, value: 'islamic-civil' },
+        ],
+      },
+    },
+    {
       key: 'dateTimeLocale',
       type: 'select',
       templateOptions: {

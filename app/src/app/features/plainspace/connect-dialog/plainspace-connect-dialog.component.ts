@@ -1,3 +1,4 @@
+import { LocaleDatePipe } from 'src/app/ui/pipes/locale-date.pipe';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -18,7 +19,7 @@ import { MatFormField, MatHint, MatLabel } from '@angular/material/form-field';
 import { MatInput } from '@angular/material/input';
 import { MatAnchor, MatButton } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
-import { DatePipe } from '@angular/common';
+
 import { TranslatePipe } from '@ngx-translate/core';
 import { firstValueFrom } from 'rxjs';
 import { T } from '../../../t.const';
@@ -105,7 +106,7 @@ const MAX_DISPLAY_NAME_LENGTH = 40;
     MatButton,
     MatAnchor,
     MatIcon,
-    DatePipe,
+    LocaleDatePipe,
     TranslatePipe,
   ],
 })

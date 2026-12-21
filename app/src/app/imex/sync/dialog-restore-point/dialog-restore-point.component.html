@@ -32,7 +32,7 @@
         >
           <mat-icon class="type-icon">{{ getTypeIcon(point.type) }}</mat-icon>
           <div class="point-info">
-            <div class="point-date">{{ point.timestamp | date: 'medium' }}</div>
+            <div class="point-date">{{ point.timestamp | localeDate: 'medium' }}</div>
             <div class="point-type">{{ getTypeLabel(point.type) | translate }}</div>
             @if (point.description) {
               <div class="point-desc">{{ point.description }}</div>

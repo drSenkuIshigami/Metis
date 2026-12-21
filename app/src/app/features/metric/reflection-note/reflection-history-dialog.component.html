@@ -13,7 +13,7 @@
         <article class="history-entry">
           <header>
             <span class="history-entry__date">
-              {{ entry.created | date: 'fullDate' }}
+              {{ entry.created | localeDate: 'fullDate' }}
             </span>
             <span class="history-entry__day">{{ entry.day }}</span>
           </header>

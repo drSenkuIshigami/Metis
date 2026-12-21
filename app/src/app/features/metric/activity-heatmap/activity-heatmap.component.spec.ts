@@ -146,6 +146,8 @@ describe('ActivityHeatmapComponent', () => {
           useValue: {
             getFirstDayOfWeek: () => 0,
             getMonthNames: () => LOCALIZED_MONTH_NAMES,
+            getMonth: (date: Date) => date.getMonth(),
+            getDate: (date: Date) => date.getDate(),
             getDayOfWeekNames: () => LOCALIZED_DAY_NAMES,
             localeChanges: new Subject<void>(),
           },

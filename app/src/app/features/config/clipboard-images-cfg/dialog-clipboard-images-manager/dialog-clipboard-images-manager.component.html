@@ -65,7 +65,7 @@
             <div class="image-info">
               <div class="image-id">{{ image.id }}</div>
               <div class="image-details">
-                <span>{{ image.createdAt | date: 'medium' }}</span>
+                <span>{{ image.createdAt | localeDate: 'medium' }}</span>
                 <span>•</span>
                 <span>{{ formatSize(image.size) }}</span>
                 <span>•</span>

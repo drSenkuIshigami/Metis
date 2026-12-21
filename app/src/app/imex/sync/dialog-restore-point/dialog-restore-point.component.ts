@@ -1,3 +1,4 @@
+import { LocaleDatePipe } from 'src/app/ui/pipes/locale-date.pipe';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -14,7 +15,7 @@ import {
 } from '@angular/material/dialog';
 import { MatButton } from '@angular/material/button';
 import { TranslateModule } from '@ngx-translate/core';
-import { DatePipe } from '@angular/common';
+
 import { MatIcon } from '@angular/material/icon';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { SuperSyncRestoreService } from '../super-sync-restore.service';
@@ -34,7 +35,7 @@ import { firstValueFrom } from 'rxjs';
     MatDialogActions,
     MatButton,
     TranslateModule,
-    DatePipe,
+    LocaleDatePipe,
     MatIcon,
     MatProgressSpinner,
   ],
