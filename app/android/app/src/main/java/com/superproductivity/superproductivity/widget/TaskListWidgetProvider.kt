@@ -41,6 +41,7 @@ class TaskListWidgetProvider : AppWidgetProvider() {
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         super.onDeleted(context, appWidgetIds)
+        appWidgetIds.forEach { WidgetProfileSelection.set(context, it, null) }
         prefs(context).edit().apply {
             appWidgetIds.forEach { remove(selectionKey(it)) }
             apply()
@@ -334,13 +335,16 @@ class TaskListWidgetProvider : AppWidgetProvider() {
             appWidgetManager: AppWidgetManager,
             appWidgetIds: IntArray
         ) {
-            if (WidgetPrivacy.isHidden(context)) {
-                for (appWidgetId in appWidgetIds) {
+            val hidden = WidgetPrivacy.isHidden(context)
+            val snapshot = if (hidden) null else readSnapshot(context)
+            for (appWidgetId in appWidgetIds) {
+                val inactive = !WidgetProfileSelection.matchesActive(context, appWidgetId)
+                if (snapshot == null || inactive) {
                     val views = RemoteViews(context.packageName, R.layout.widget_task_list)
                     val open = PendingIntent.getActivity(context, 0, openTodayIntent(context),
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                     views.setTextViewText(R.id.widget_header_title, context.getString(R.string.widget_header_title))
-                    views.setTextViewText(R.id.widget_empty, context.getString(R.string.widget_private))
+                    views.setTextViewText(R.id.widget_empty, context.getString(if (inactive) R.string.widget_inactive_profile else R.string.widget_private))
                     views.setViewVisibility(R.id.widget_task_list, View.GONE)
                     views.setViewVisibility(R.id.widget_tracking_row, View.GONE)
                     views.setViewVisibility(R.id.widget_empty, View.VISIBLE)
@@ -348,12 +352,8 @@ class TaskListWidgetProvider : AppWidgetProvider() {
                     views.setOnClickPendingIntent(R.id.widget_empty, open)
                     views.setOnClickPendingIntent(R.id.widget_add, open)
                     appWidgetManager.updateAppWidget(appWidgetId, views)
+                    continue
                 }
-                appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.widget_task_list)
-                return
-            }
-            val snapshot = readSnapshot(context)
-            for (appWidgetId in appWidgetIds) {
                 // A selection can outlive its project (deleted, archived or hidden,
                 // possibly on another device): header and list then both fall back
                 // to Today, and the selection is kept so un-hiding restores it.
@@ -466,6 +466,7 @@ class TaskListWidgetProvider : AppWidgetProvider() {
             // (request code), so each keeps its own project extra.
             val quickAddIntent = Intent(context, QuickAddActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                putExtra(QuickAddActivity.EXTRA_WIDGET_ID, appWidgetId)
                 putExtra("METIS_PROFILE", MetisProfileStorage.active)
                 projectIdToOpen?.let { putExtra(QuickAddActivity.EXTRA_PROJECT_ID, it) }
             }

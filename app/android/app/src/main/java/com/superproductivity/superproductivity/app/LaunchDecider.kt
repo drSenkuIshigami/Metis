@@ -51,6 +51,9 @@ class LaunchDecider(private val context: Context) {
      * The result is saved in SharedPreferences for future launches.
      */
     fun getLaunchMode(): Int {
+        if (com.superproductivity.superproductivity.MetisProfileStorage.active != "Default") {
+            return MODE_OFFLINE
+        }
         val launchMode = BuildConfig.LAUNCH_MODE.toIntOrNull() ?: 0
         return when (launchMode) {
             1 -> MODE_ONLINE

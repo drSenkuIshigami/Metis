@@ -33,6 +33,9 @@
   <!-- Home screen widget -->
   <string name="widget_title">Today’s Tasks</string>
   <string name="widget_private">Open Metis to view or capture private data</string>
+  <string name="widget_inactive_profile">Open Metis and switch to this profile</string>
+  <string name="widget_choose_profile">Choose widget profile</string>
+  <string name="widget_follow_profile">Follow active profile</string>
   <string name="quick_capture_title">Quick Capture</string>
   <string name="quick_capture_hint">Add to Today, even offline</string>
   <string name="quick_capture_description">Capture a task or note from the home screen</string>

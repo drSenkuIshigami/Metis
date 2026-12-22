@@ -38,7 +38,7 @@ private class TaskListRemoteViewsFactory(
 
     override fun onDataSetChanged() {
         projectIdToOpen = null
-        if (WidgetPrivacy.isHidden(context)) {
+        if (WidgetPrivacy.isHidden(context) || !WidgetProfileSelection.matchesActive(context, appWidgetId)) {
             tasks = emptyList()
             return
         }
@@ -77,12 +77,12 @@ private class TaskListRemoteViewsFactory(
         tasks = emptyList()
     }
 
-    override fun getCount(): Int = if (WidgetPrivacy.isHidden(context)) 0 else tasks.size
+    override fun getCount(): Int = if (WidgetPrivacy.isHidden(context) || !WidgetProfileSelection.matchesActive(context, appWidgetId)) 0 else tasks.size
 
     override fun getViewAt(position: Int): RemoteViews {
         val rv = RemoteViews(context.packageName, R.layout.widget_task_row)
 
-        if (WidgetPrivacy.isHidden(context) || position >= tasks.size) {
+        if (WidgetPrivacy.isHidden(context) || !WidgetProfileSelection.matchesActive(context, appWidgetId) || position >= tasks.size) {
             return rv
         }
 

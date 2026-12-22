@@ -31,6 +31,11 @@ class QuickAddActivity : AppCompatActivity() {
             openProtectedApp()
             return
         }
+        val widgetId = intent.getIntExtra(EXTRA_WIDGET_ID, -1)
+        if (widgetId >= 0 && !WidgetProfileSelection.matchesActive(this, widgetId)) {
+            openProtectedApp()
+            return
+        }
         if (WidgetPrivacy.isHidden(this)) {
             openProtectedApp()
             return
@@ -104,6 +109,7 @@ class QuickAddActivity : AppCompatActivity() {
         /** The project of the widget whose "+" started this; absent for Today. */
         const val EXTRA_PROJECT_ID = "QUICK_ADD_PROJECT_ID"
         const val EXTRA_NOTE = "QUICK_ADD_NOTE"
+        const val EXTRA_WIDGET_ID = "QUICK_ADD_WIDGET_ID"
         private const val TAG = "SP_QUICK_ADD"
     }
 }

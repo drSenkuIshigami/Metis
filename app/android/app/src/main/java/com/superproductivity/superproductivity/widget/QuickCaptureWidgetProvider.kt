@@ -15,6 +15,11 @@ class QuickCaptureWidgetProvider : AppWidgetProvider() {
         for (id in ids) render(context, manager, id)
     }
 
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        for (id in appWidgetIds) WidgetProfileSelection.set(context, id, null)
+        super.onDeleted(context, appWidgetIds)
+    }
+
     companion object {
         fun refreshAll(context: Context) {
             val manager = AppWidgetManager.getInstance(context)
@@ -24,9 +29,10 @@ class QuickCaptureWidgetProvider : AppWidgetProvider() {
 
         private fun render(context: Context, manager: AppWidgetManager, id: Int) {
             val views = RemoteViews(context.packageName, R.layout.widget_quick_capture)
-            val hidden = WidgetPrivacy.isHidden(context)
+            val inactive = !WidgetProfileSelection.matchesActive(context, id)
+            val hidden = WidgetPrivacy.isHidden(context) || inactive
             views.setTextViewText(R.id.quick_capture_status, context.getString(
-                if (hidden) R.string.widget_private else R.string.quick_capture_hint
+                if (inactive) R.string.widget_inactive_profile else if (hidden) R.string.widget_private else R.string.quick_capture_hint
             ))
             for ((viewId, note) in listOf(R.id.quick_capture_task to false, R.id.quick_capture_note to true)) {
                 val intent = if (hidden) {
@@ -34,6 +40,7 @@ class QuickCaptureWidgetProvider : AppWidgetProvider() {
                 } else {
                     Intent(context, QuickAddActivity::class.java).apply {
                         putExtra(QuickAddActivity.EXTRA_NOTE, note)
+                        putExtra(QuickAddActivity.EXTRA_WIDGET_ID, id)
                         putExtra("METIS_PROFILE", com.superproductivity.superproductivity.MetisProfileStorage.active)
                     }
                 }

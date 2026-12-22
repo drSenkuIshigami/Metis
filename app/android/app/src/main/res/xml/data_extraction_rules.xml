@@ -26,6 +26,7 @@
       domain="sharedpref"
       path="task_list_widget.xml" />
     <exclude domain="sharedpref" path="metis_widget_privacy.xml" />
+    <exclude domain="sharedpref" path="metis_widget_profiles.xml" />
   </cloud-backup>
   <device-transfer>
     <!-- A transferred fresh install should select launch mode from current state. -->
@@ -53,5 +54,6 @@
       domain="sharedpref"
       path="task_list_widget.xml" />
     <exclude domain="sharedpref" path="metis_widget_privacy.xml" />
+    <exclude domain="sharedpref" path="metis_widget_profiles.xml" />
   </device-transfer>
 </data-extraction-rules>

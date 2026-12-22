@@ -651,10 +651,13 @@ class JavaScriptInterface(
             activity.getSystemService(android.app.NotificationManager::class.java)?.cancelAll()
             profiles.selectForNextLaunch(activity, selected)
             if (profiles.switching) {
-                com.superproductivity.superproductivity.widget.WidgetPrivacy.refresh(activity)
-                activity.runOnUiThread {
-                    activity.finishAffinity()
-                    android.os.Process.killProcess(android.os.Process.myPid())
+                try {
+                    com.superproductivity.superproductivity.widget.WidgetPrivacy.refresh(activity)
+                } finally {
+                    activity.runOnUiThread {
+                        activity.finishAffinity()
+                        android.os.Process.killProcess(android.os.Process.myPid())
+                    }
                 }
             }
             null
