@@ -26,6 +26,7 @@ internal object MetisPhoneWorkspace {
     private val jsonType = "application/json".toMediaType()
     private var preferences: SharedPreferences? = null
     private var workspaceFiles: PhoneWorkspaceFiles? = null
+    @Volatile private var foreground = false
     private data class RelaySession(val job: Job, val client: OkHttpClient)
     private val relayJobs = mutableMapOf<String, RelaySession>()
 
@@ -156,8 +157,19 @@ internal object MetisPhoneWorkspace {
     }
 
     @Synchronized
+    fun stopAllRelays() {
+        foreground = false
+        relayJobs.keys.toList().forEach(::stopRelay)
+    }
+
+    fun onForeground() {
+        foreground = true
+    }
+
+    @Synchronized
     private fun startRelay(id: String, client: OkHttpClient, url: String, secret: String, files: PhoneWorkspaceFiles) {
         stopRelay(id)
+        check(foreground) { "Keep Metis open while connecting the phone workspace." }
         val job = scope.launch {
             val auth = "Bearer $secret"
             var failures = 0

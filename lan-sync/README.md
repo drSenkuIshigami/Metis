@@ -12,7 +12,7 @@ Each Metis profile can have its own phone workspace. The phone holds the canonic
 
 For personal and work separation, pair the Personal profile only with the home PC and the Work profile with both PCs. For shared family PCs, create a separate profile per person and pair only that person's phone. Local passwords and database encryption are configured independently for every profile. Switching profiles closes the Android app so its WebView and native stores can reopen in the selected profile.
 
-Existing legacy Wi-Fi pairings remain available. Scan the updated Windows QR code again to opt into the phone workspace. During multi-PC synchronization, keep the phone open in the active profile and connected to the local network. A disconnected phone causes the Windows sync request to fail safely until the connection returns. No sync data is sent to a cloud service.
+Existing legacy Wi-Fi pairings remain available. Complete any pending legacy sync and export a backup before scanning the updated Windows QR code to opt into the phone workspace. During multi-PC synchronization, keep the phone open in the active profile and connected to the local network. Leaving the app stops the relay; reopen Wi-Fi Sync to reconnect. A disconnected phone causes the Windows sync request to fail safely until the connection returns. No sync data is sent to a cloud service.
 
 ## Integrated pairing
 
