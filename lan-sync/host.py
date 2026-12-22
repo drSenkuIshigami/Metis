@@ -107,7 +107,7 @@ def main():
         server.stop()
 
 
-def create_server(state, address, port, password, wrap_app=None):
+def create_server(state, address, port, password, wrap_app=None, numthreads=1):
     data = state / "data"
     data.mkdir(parents=True, exist_ok=True)
     ca, cert, key = certificate_files(state, address)
@@ -129,7 +129,7 @@ def create_server(state, address, port, password, wrap_app=None):
         "verbose": 1,
     })
     # Keep conditional writes and reads serialized on the local filesystem.
-    server = Server((str(address), port), wrap_app(app) if wrap_app else app, numthreads=1)
+    server = Server((str(address), port), wrap_app(app) if wrap_app else app, numthreads=numthreads)
     server.ssl_adapter = BuiltinSSLAdapter(str(cert), str(key))
     return server, ca
 

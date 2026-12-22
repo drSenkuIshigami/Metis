@@ -18,24 +18,38 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 
 from host import create_server
+from phone_relay import PhoneRelay
 
 
 class PairingEndpoint:
-    def __init__(self):
+    def __init__(self, relay):
         self.token = secrets.token_urlsafe(16)
         self.pairing = None
+        self.relay = relay
+        self.local_lock = threading.Lock()
 
     def wrap(self, dav):
         def application(environ, start_response):
+            relay_result = self.relay.dispatch(environ, start_response)
+            if relay_result is not None:
+                return relay_result
             if environ.get("PATH_INFO") != "/metis-pair":
-                return dav(environ, start_response)
+                def local_response():
+                    with self.local_lock:
+                        result = dav(environ, start_response)
+                        try:
+                            yield from result
+                        finally:
+                            if hasattr(result, "close"):
+                                result.close()
+                return local_response()
             supplied = environ.get("HTTP_AUTHORIZATION", "")
             if (environ.get("REQUEST_METHOD") != "GET" or
                     not secrets.compare_digest(supplied.encode("utf-8"),
                                                ("Bearer " + self.token).encode())):
                 start_response("403 Forbidden", [("Content-Length", "0")])
                 return [b""]
-            body = json.dumps(self.pairing, separators=(",", ":")).encode()
+            body = json.dumps({**self.pairing, **self.relay.info()}, separators=(",", ":")).encode()
             start_response("200 OK", [("Content-Type", "application/json"),
                                       ("Cache-Control", "no-store"),
                                       ("Content-Length", str(len(body)))])
@@ -70,9 +84,10 @@ def main():
         with credentials_file.open("x", encoding="utf-8") as handle:
             json.dump(credentials, handle)
 
-    endpoint = PairingEndpoint()
+    relay = PhoneRelay(args.state, credentials["password"], args.profile)
+    endpoint = PairingEndpoint(relay)
     server, ca = create_server(args.state, args.address, 2347, credentials["password"],
-                               endpoint.wrap)
+                               endpoint.wrap, numthreads=12)
     public_ca = ca.read_bytes()
     device_id = hashlib.sha256(public_ca).hexdigest()
     url = f"https://{args.address}:2347/"
@@ -91,7 +106,7 @@ def main():
     threading.Thread(target=discovery, args=(device_id, url),
                      daemon=True).start()
     print("METIS_WIFI_READY " + json.dumps(dict(
-        pairing, leafFingerprint=fingerprint.hex(),
+        {**pairing, **relay.info()}, leafFingerprint=fingerprint.hex(),
         qr="data:image/svg+xml;base64," +
         base64.b64encode(buffer.getvalue()).decode())), flush=True)
     try:
