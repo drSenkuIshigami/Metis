@@ -25,7 +25,7 @@ internal object MetisPhoneWorkspace {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jsonType = "application/json".toMediaType()
     private var preferences: SharedPreferences? = null
-    private var workspaceFiles: PhoneWorkspaceFiles? = null
+    private val workspaceFiles = mutableMapOf<File, PhoneWorkspaceFiles>()
     @Volatile private var foreground = false
     private data class RelaySession(val job: Job, val client: OkHttpClient)
     private val relayJobs = mutableMapOf<String, RelaySession>()
@@ -55,9 +55,11 @@ internal object MetisPhoneWorkspace {
     }
 
     @Synchronized
-    private fun files(context: Context, workspaceId: String): PhoneWorkspaceFiles = workspaceFiles ?: PhoneWorkspaceFiles(
-        File(File(context.noBackupFilesDir, MetisProfileStorage.name("wifi-hub-files")), workspaceId), workspaceId,
-    ).also { workspaceFiles = it }
+    private fun files(context: Context, workspaceId: String): PhoneWorkspaceFiles {
+        require(workspaceId.matches(Regex("[a-f0-9]{32}")))
+        val root = File(File(context.noBackupFilesDir, MetisProfileStorage.name("wifi-hub-files")), workspaceId)
+        return workspaceFiles.getOrPut(root) { PhoneWorkspaceFiles(root, workspaceId) }
+    }
 
     private fun hostKey(id: String): String {
         require(id.matches(Regex("[a-f0-9]{64}")))

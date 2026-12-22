@@ -205,12 +205,13 @@ const refreshWorkspace = async (pairing: MetisWifiHost): Promise<MetisWifiHost> 
               throw new Error('Unable to check phone workspace.');
             const status = JSON.parse(body) as Pick<
               MetisWifiHost,
-              'workspaceId' | 'encryptKey' | 'scope' | 'scopeReady'
+              'workspaceId' | 'encryptKey' | 'password' | 'scope' | 'scopeReady'
             >;
             if (
               status.workspaceId &&
               (!/^[a-f0-9]{32}$/.test(status.workspaceId) ||
-                !/^[A-Za-z0-9_-]{40,128}$/.test(status.encryptKey))
+                !/^[A-Za-z0-9_-]{40,128}$/.test(status.encryptKey) ||
+                (status.scope && !/^[A-Za-z0-9_-]{40,128}$/.test(status.password)))
             )
               throw new Error('Invalid workspace response.');
             const updated = { ...pairing, ...(status.workspaceId ? status : {}) };

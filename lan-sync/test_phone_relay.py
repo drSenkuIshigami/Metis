@@ -55,14 +55,73 @@ class PhoneRelayTest(unittest.TestCase):
         registration = {**self.registration, "scope": scope}
         status, _, body = self.call(relay, "/metis-relay/register", body=json.dumps(registration).encode())
         self.assertEqual(status, "200 OK")
-        self.assertFalse(json.loads(body)["scopeReady"])
-        self.assertEqual(self.call(relay, f"/metis-hub/{self.workspace}/sync-data.json", "GET")[0], "503 Service Unavailable")
+        info = json.loads(body)
+        self.assertFalse(info["scopeReady"])
+        self.assertNotEqual(info["password"], self.password)
+        self.assertNotEqual(info["encryptKey"], registration["encryptKey"])
+        self.assertNotEqual(info["relaySecret"], registration["relaySecret"])
+        target_auth = "Basic " + base64.b64encode(("metis:" + info["password"]).encode()).decode()
+        self.assertEqual(self.call(relay, f"/metis-hub/{self.workspace}/sync-data.json", "GET")[0], "401 Unauthorized")
+        self.assertEqual(self.call(relay, f"/metis-hub/{self.workspace}/sync-data.json", "GET", auth=target_auth)[0], "503 Service Unavailable")
         self.assertEqual(self.call(relay, "/super-productivity/sync-data.json", "GET")[0], "403 Forbidden")
         self.assertEqual(self.call(relay, "/metis-relay/register", body=json.dumps(self.registration).encode())[0], "409 Conflict")
         self.assertEqual(self.call(relay, "/metis-relay/register", body=json.dumps({**registration, "scope": {**scope, "revision": 2}}).encode())[0], "409 Conflict")
         reopened = PhoneRelay(folder, self.password, "Work")
         self.assertEqual(reopened.info()["scope"], scope)
+        self.assertEqual(reopened.info()["password"], info["password"])
         self.assertEqual(self.call(reopened, "/super-productivity/sync-data.json", "GET")[0], "403 Forbidden")
+
+    def test_target_credentials_are_isolated_and_cannot_register_or_access_legacy_data(self):
+        targets = []
+        for index, target_id in enumerate(("a" * 32, "b" * 32)):
+            folder = self.root / str(index)
+            folder.mkdir()
+            relay = PhoneRelay(folder, self.password, "Work")
+            registration = {"profile": "Work", "workspaceId": target_id,
+                            "encryptKey": "k" * 43, "relaySecret": "s" * 43,
+                            "scope": {"targetId": target_id, "revision": 1, "name": str(index),
+                                      "projectIds": [str(index)], "pluginIds": []}}
+            status, _, body = self.call(relay, "/metis-relay/register", body=json.dumps(registration).encode())
+            self.assertEqual(status, "200 OK")
+            info = json.loads(body)
+            self.assertNotEqual(info["encryptKey"], registration["encryptKey"])
+            self.assertNotEqual(info["relaySecret"], registration["relaySecret"])
+            self.assertEqual(json.loads(self.call(relay, "/metis-relay/register", body=json.dumps(registration).encode())[2]), info)
+            auth = "Basic " + base64.b64encode(("metis:" + info["password"]).encode()).decode()
+            targets.append((relay, registration, info, auth))
+
+        first, second = targets
+        self.assertNotEqual(first[2]["password"], second[2]["password"])
+        self.assertNotEqual(first[2]["encryptKey"], second[2]["encryptKey"])
+        self.assertNotEqual(first[2]["relaySecret"], second[2]["relaySecret"])
+        for own, other in (targets, reversed(targets)):
+            relay, registration, info, auth = own
+            other_relay, other_registration, _, _ = other
+            path = f"/metis-hub/{registration['workspaceId']}/sync-state.json"
+            self.assertEqual(self.call(relay, path, "GET", auth=auth)[0], "503 Service Unavailable")
+            self.assertEqual(self.call(other_relay, "/metis-relay/status", "GET", auth=auth)[0], "403 Forbidden")
+            other_path = f"/metis-hub/{other_registration['workspaceId']}/sync-state.json"
+            self.assertEqual(self.call(other_relay, other_path, "GET", auth=auth)[0], "401 Unauthorized")
+            self.assertEqual(self.call(other_relay, "/metis-relay/poll", auth="Bearer " + info["relaySecret"])[0], "403 Forbidden")
+            self.assertEqual(self.call(relay, "/metis-relay/register", body=json.dumps(registration).encode(), auth=auth)[0], "403 Forbidden")
+            self.assertEqual(self.call(relay, "/super-productivity/sync-data.json", "GET", auth=auth)[0], "403 Forbidden")
+            public_info = json.loads(self.call(relay, "/metis-relay/status", "GET", auth=auth)[2])
+            self.assertNotIn("relaySecret", public_info)
+            self.assertEqual(public_info, {key: value for key, value in info.items() if key != "relaySecret"})
+
+    def test_older_scoped_registration_gets_new_credentials_once(self):
+        folder = self.root / "older"
+        folder.mkdir()
+        registration = {**self.registration, "scope": {
+            "targetId": self.workspace, "revision": 1, "name": "Work PC",
+            "projectIds": ["work"], "pluginIds": []}}
+        (folder / "phone-workspace.json").write_text(json.dumps({
+            key: value for key, value in registration.items() if key != "profile"}))
+        relay = PhoneRelay(folder, self.password, "Work")
+        self.assertNotEqual(relay.info()["encryptKey"], self.registration["encryptKey"])
+        self.assertEqual(self.call(relay, "/metis-relay/poll", auth="Bearer " + self.secret)[0], "403 Forbidden")
+        self.assertEqual(PhoneRelay(folder, self.password, "Work").info(), relay.info())
+        self.assertEqual(self.call(relay, "/metis-relay/register", body=json.dumps(registration).encode())[0], "200 OK")
 
     def test_two_hosts_forward_to_one_workspace_with_conditional_writes(self):
         home, office = self.register("home"), self.register("office")

@@ -32,6 +32,19 @@ class PhoneRelay:
         self.pending = {}
         self.lock = threading.Lock()
         self.last_poll = 0.0
+        # Existing restricted registrations predate independent DAV credentials.
+        if self.registration and "scope" in self.registration and "targetPassword" not in self.registration:
+            self.registration = {**self.registration, "targetPassword": secrets.token_urlsafe(32),
+                                 "encryptKey": secrets.token_urlsafe(32), "relaySecret": secrets.token_urlsafe(32)}
+            self.save_registration(self.registration)
+
+    def save_registration(self, registration):
+        temporary = self.path.with_suffix(".tmp")
+        with temporary.open("w", encoding="utf-8") as output:
+            json.dump(registration, output)
+            output.flush()
+            os.fsync(output.fileno())
+        temporary.replace(self.path)
 
     def info(self):
         if not self.registration:
@@ -41,11 +54,18 @@ class PhoneRelay:
         if "scope" in self.registration:
             info["scope"] = self.registration["scope"]
             info["scopeReady"] = False
+            info["password"] = self.registration["targetPassword"]
         return info
 
     def basic_auth(self, environ):
         expected = "Basic " + base64.b64encode(("metis:" + self.password).encode()).decode()
         return secrets.compare_digest(environ.get("HTTP_AUTHORIZATION", ""), expected)
+
+    def target_auth(self, environ):
+        if self.registration and "scope" in self.registration:
+            expected = "Basic " + base64.b64encode(("metis:" + self.registration["targetPassword"]).encode()).decode()
+            return secrets.compare_digest(environ.get("HTTP_AUTHORIZATION", ""), expected)
+        return self.basic_auth(environ)
 
     def relay_auth(self, environ):
         return self.registration and secrets.compare_digest(
@@ -92,17 +112,28 @@ class PhoneRelay:
                 return self.response(start_response, "400 Bad Request")
             registration["scope"] = scope
         with self.lock:
-            if self.registration is not None and self.registration != registration:
+            existing = None if self.registration is None else {
+                key: value for key, value in self.registration.items() if key != "targetPassword"
+            }
+            if existing and "scope" in existing and "scope" in registration:
+                # The host provisions the restricted target key; a caller-supplied
+                # full-profile key must never become the target's key.
+                registration["encryptKey"] = existing["encryptKey"]
+                registration["relaySecret"] = existing["relaySecret"]
+            if existing is not None and existing != registration:
                 return self.response(start_response, "409 Conflict")
             if self.registration is None:
-                temporary = self.path.with_suffix(".tmp")
-                with temporary.open("w", encoding="utf-8") as output:
-                    json.dump(registration, output)
-                    output.flush()
-                    os.fsync(output.fileno())
-                temporary.replace(self.path)
+                if "scope" in registration:
+                    registration["targetPassword"] = secrets.token_urlsafe(32)
+                    registration["encryptKey"] = secrets.token_urlsafe(32)
+                    registration["relaySecret"] = secrets.token_urlsafe(32)
+                self.save_registration(registration)
                 self.registration = registration
-        return self.response(start_response, "200 OK", self.info())
+        info = self.info()
+        if "scope" in self.registration:
+            # Only the authenticated provisioning client receives the relay secret.
+            info["relaySecret"] = self.registration["relaySecret"]
+        return self.response(start_response, "200 OK", info)
 
     def poll(self, environ, start_response):
         if not self.relay_auth(environ):
@@ -133,7 +164,7 @@ class PhoneRelay:
     def forward(self, environ, start_response):
         if environ.get("REQUEST_METHOD") == "OPTIONS":
             return self.response(start_response, "200 OK")
-        if not self.basic_auth(environ):
+        if not self.target_auth(environ):
             return self.response(start_response, "401 Unauthorized", headers=[("WWW-Authenticate", 'Basic realm="Metis"')])
         if environ.get("REQUEST_METHOD") not in METHODS:
             return self.response(start_response, "405 Method Not Allowed")
@@ -173,8 +204,10 @@ class PhoneRelay:
         path = environ.get("PATH_INFO", "")
         try:
             if path.startswith("/metis-relay/"):
-                if path == "/metis-relay/status" and self.basic_auth(environ):
-                    return self.response(start_response, "200 OK", self.info())
+                if path == "/metis-relay/status":
+                    if self.basic_auth(environ) or self.target_auth(environ):
+                        return self.response(start_response, "200 OK", self.info())
+                    return self.response(start_response, "403 Forbidden")
                 if environ.get("REQUEST_METHOD") != "POST":
                     return self.response(start_response, "405 Method Not Allowed")
                 handler = {"/metis-relay/register": self.register, "/metis-relay/poll": self.poll,
@@ -187,6 +220,10 @@ class PhoneRelay:
                 # A scope is not operational until the projection and reconciliation
                 # engine has an enforceable data boundary. Never fall back to full sync.
                 if "scope" in self.registration:
+                    if environ.get("REQUEST_METHOD") == "OPTIONS":
+                        return self.response(start_response, "200 OK")
+                    if not self.target_auth(environ):
+                        return self.response(start_response, "401 Unauthorized")
                     return self.response(start_response, "503 Service Unavailable")
                 return self.forward(environ, start_response)
             if self.registration and "scope" in self.registration and path != "/metis-pair":

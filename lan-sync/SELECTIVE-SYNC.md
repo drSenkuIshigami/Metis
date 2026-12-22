@@ -8,6 +8,8 @@ Keep user/profile isolation independent of synchronization. Each target has a st
 
 Each target needs its own encrypted sync data and key. A restricted target must never obtain the encryption key or unrestricted workspace files for the complete profile. A different folder on the same unrestricted server is insufficient access control unless every request is authorized against that target.
 
+The relay provisions independent DAV passwords, encryption keys and relay tokens for restricted registrations. Registration retries preserve these credentials. The pairing and status responses expose only the target DAV password and encryption key, while the authenticated registration response also returns the relay token. A restricted credential cannot register a workspace or access legacy DAV paths. The phone stores workspace files in separate profile and workspace directories. Restricted data requests remain unavailable until the scoped operation and reconciliation paths are ready.
+
 ## Data projection
 
 - Include selected projects, their complete nested task trees, project notes, task attachments stored in supported synced records, and the dependent records necessary for scheduling and task integrity.

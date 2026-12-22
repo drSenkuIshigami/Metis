@@ -4,6 +4,7 @@ import base64
 import hashlib
 import http.client
 import ipaddress
+import io
 import json
 import ssl
 import tempfile
@@ -17,6 +18,37 @@ from phone_relay import PhoneRelay
 
 
 class PhoneRelayHttpsTest(unittest.TestCase):
+    def test_scoped_pairing_only_returns_target_credentials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            relay = PhoneRelay(Path(directory), "legacy-password", "Work")
+            endpoint = PairingEndpoint(relay)
+            endpoint.pairing = {"password": "legacy-password", "encryptKey": "legacy-key"}
+            app = endpoint.wrap(lambda *_: self.fail("Scoped request fell through to legacy DAV"))
+
+            def request(path, method, auth, payload=b""):
+                result = []
+                environ = {"PATH_INFO": path, "REQUEST_METHOD": method, "HTTP_AUTHORIZATION": auth,
+                           "CONTENT_LENGTH": str(len(payload)), "wsgi.input": io.BytesIO(payload)}
+                body = b"".join(app(environ, lambda status, _: result.append(status)))
+                return result[0], body
+
+            target_id = "a" * 32
+            registration = {"profile": "Work", "workspaceId": target_id,
+                            "encryptKey": "k" * 43, "relaySecret": "s" * 43,
+                            "scope": {"targetId": target_id, "revision": 1, "name": "Work PC",
+                                      "projectIds": ["work"], "pluginIds": []}}
+            owner = "Basic " + base64.b64encode(b"metis:legacy-password").decode()
+            self.assertEqual(request("/metis-relay/register", "POST", owner, json.dumps(registration).encode())[0], "200 OK")
+            status, body = request("/metis-pair", "GET", "Bearer " + endpoint.token)
+            self.assertEqual(status, "200 OK")
+            info = json.loads(body)
+            self.assertNotEqual(info["password"], endpoint.pairing["password"])
+            self.assertNotEqual(info["encryptKey"], endpoint.pairing["encryptKey"])
+            self.assertNotIn("relaySecret", info)
+            self.assertEqual(info["encryptKey"], relay.info()["encryptKey"])
+            target = "Basic " + base64.b64encode(("metis:" + info["password"]).encode()).decode()
+            self.assertEqual(request("/super-productivity/sync-data.json", "GET", target)[0], "403 Forbidden")
+
     def test_shared_workspace_and_legacy_store(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

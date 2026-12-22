@@ -47,4 +47,18 @@ class PhoneWorkspaceFilesTest {
             assertEquals(403, store.request("PUT", candidate, emptyMap(), ByteArray(0)).status)
         }
     }
+
+    @Test fun `target workspaces isolate data with identical file names`() {
+        val root = temporary.newFolder()
+        val secondId = "b".repeat(32)
+        val first = PhoneWorkspaceFiles(java.io.File(root, workspace), workspace)
+        val second = PhoneWorkspaceFiles(java.io.File(root, secondId), secondId)
+        val secondPath = "/metis-hub/$secondId/sync-data.json"
+        assertEquals(201, first.request("PUT", path, emptyMap(), "work".toByteArray()).status)
+        assertEquals(201, second.request("PUT", secondPath, emptyMap(), "personal".toByteArray()).status)
+        assertEquals(403, first.request("GET", secondPath, emptyMap(), ByteArray(0)).status)
+        assertEquals(403, second.request("GET", path, emptyMap(), ByteArray(0)).status)
+        assertEquals("work", first.request("GET", path, emptyMap(), ByteArray(0)).body.decodeToString())
+        assertEquals("personal", second.request("GET", secondPath, emptyMap(), ByteArray(0)).body.decodeToString())
+    }
 }
