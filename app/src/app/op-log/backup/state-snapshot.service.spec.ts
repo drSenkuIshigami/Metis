@@ -25,6 +25,9 @@ import { DEFAULT_TASK, Task, TaskState } from '../../features/tasks/task.model';
 import { initialTaskState } from '../../features/tasks/store/task.reducer';
 import { DEFAULT_PROJECT } from '../../features/project/project.const';
 import { ProjectState } from '../../features/project/project.model';
+import { DEFAULT_TAG } from '../../features/tag/tag.const';
+import { TagState } from '../../features/tag/tag.model';
+import { NoteState } from '../../features/note/note.model';
 import { OperationCaptureService } from '../capture/operation-capture.service';
 import { OpType } from '../core/operation.types';
 import { PersistentAction } from '../core/persistent-action.interface';
@@ -332,7 +335,13 @@ describe('StateSnapshotService', () => {
       const projectState: ProjectState = {
         ids: ['work', 'personal'],
         entities: {
-          work: { ...DEFAULT_PROJECT, id: 'work', title: 'Work', taskIds: ['workRoot'] },
+          work: {
+            ...DEFAULT_PROJECT,
+            id: 'work',
+            title: 'Work',
+            taskIds: ['workRoot'],
+            noteIds: ['workNote'],
+          },
           personal: {
             ...DEFAULT_PROJECT,
             id: 'personal',
@@ -351,6 +360,7 @@ describe('StateSnapshotService', () => {
             title: 'Work root',
             projectId: 'work',
             subTaskIds: ['workChild'],
+            tagIds: ['shared'],
           },
           workChild: {
             ...DEFAULT_TASK,
@@ -372,16 +382,71 @@ describe('StateSnapshotService', () => {
             id: 'personalRoot',
             title: 'Personal root',
             projectId: 'personal',
+            tagIds: ['shared'],
           },
         },
       };
       store.overrideSelector(selectProjectFeatureState, projectState);
       store.overrideSelector(selectTaskFeatureState, taskState);
+      store.overrideSelector(selectTagFeatureState, {
+        ids: ['shared'],
+        entities: {
+          shared: {
+            ...DEFAULT_TAG,
+            id: 'shared',
+            title: 'Shared',
+            taskIds: ['workRoot', 'personalRoot'],
+          },
+        },
+      });
+      const noteState: NoteState = {
+        ids: ['workNote', 'personalNote'],
+        todayOrder: ['personalNote', 'workNote'],
+        entities: {
+          workNote: {
+            id: 'workNote',
+            projectId: 'work',
+            isPinnedToToday: true,
+            content: 'Work note',
+            created: 1,
+            modified: 1,
+          },
+          personalNote: {
+            id: 'personalNote',
+            projectId: 'personal',
+            isPinnedToToday: true,
+            content: 'Personal note',
+            created: 1,
+            modified: 1,
+          },
+        },
+      };
+      store.overrideSelector(selectNoteFeatureState, noteState);
+      const archive: ArchiveModel = {
+        ...DEFAULT_ARCHIVE,
+        task: {
+          ids: ['workArchived', 'personalArchived'],
+          entities: {
+            workArchived: {
+              ...DEFAULT_TASK,
+              id: 'workArchived',
+              projectId: 'work',
+              title: 'Archived work',
+            },
+            personalArchived: {
+              ...DEFAULT_TASK,
+              id: 'personalArchived',
+              projectId: 'personal',
+              title: 'Archived personal',
+            },
+          },
+        },
+      };
+      archiveDbAdapterSpy.loadArchiveYoung.and.resolveTo(archive);
+      archiveDbAdapterSpy.loadArchiveOld.and.resolveTo(archive);
       store.refreshState();
 
-      // The current snapshot path has no target scope input. This acceptance
-      // test captures its output for the intended Work-only target boundary.
-      const snapshot = await service.getStateSnapshotForOperationLogAsync();
+      const snapshot = await service.getProjectScopedSnapshot(['work']);
       const projects = snapshot.project as ProjectState;
       const tasks = snapshot.task as TaskState;
 
@@ -393,6 +458,16 @@ describe('StateSnapshotService', () => {
         workChild: taskState.entities['workChild'],
         workLeaf: taskState.entities['workLeaf'],
       });
+      expect((snapshot.tag as TagState).entities['shared']?.taskIds).toEqual([
+        'workRoot',
+      ]);
+      expect((snapshot.note as NoteState).ids).toEqual(['workNote']);
+      expect((snapshot.note as NoteState).todayOrder).toEqual(['workNote']);
+      expect(snapshot.archiveYoung.task.ids).toEqual(['workArchived']);
+      expect(snapshot.archiveOld.task.ids).toEqual(['workArchived']);
+      const fullSnapshot = await service.getStateSnapshotForOperationLogAsync();
+      expect((fullSnapshot.project as ProjectState).ids).toEqual(['work', 'personal']);
+      expect((fullSnapshot.task as TaskState).ids).toEqual(taskState.ids);
     });
 
     it('should capture NgRx state before awaiting archive reads', async () => {

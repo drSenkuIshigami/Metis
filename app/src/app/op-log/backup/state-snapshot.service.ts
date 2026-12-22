@@ -27,6 +27,7 @@ import { TaskTimeSyncService } from '../../features/tasks/task-time-sync.service
 import { OperationCaptureService } from '../capture/operation-capture.service';
 
 import { AppStateSnapshot } from '../core/types/backup.types';
+import { projectSnapshotForScope } from './project-snapshot-projection';
 
 // Re-export for consumers that import from this service
 export type { AppStateSnapshot } from '../core/types/backup.types';
@@ -177,6 +178,16 @@ export class StateSnapshotService {
       this._loadArchive('archiveOld'),
     ]);
     return { ...snapshot, archiveYoung, archiveOld };
+  }
+
+  /** Capture the selected projects and their dependent records for a scoped target. */
+  async getProjectScopedSnapshot(
+    projectIds: readonly string[],
+  ): Promise<AppStateSnapshot> {
+    return projectSnapshotForScope(
+      await this.getStateSnapshotForOperationLogAsync(),
+      projectIds,
+    );
   }
 
   /**
