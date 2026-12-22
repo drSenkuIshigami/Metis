@@ -59,7 +59,7 @@ object FocusModeNotificationHelper {
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_sp)
-            .setContentTitle(buildTitle(title, taskTitle))
+            .setContentTitle(if (com.superproductivity.superproductivity.MetisNotificationPrivacy.mode(context) == "visible") buildTitle(title, taskTitle) else "Metis focus session")
             .setContentIntent(contentPendingIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

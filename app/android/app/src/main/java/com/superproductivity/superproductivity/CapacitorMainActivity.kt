@@ -586,6 +586,13 @@ class CapacitorMainActivity : BridgeActivity() {
         if (hasFocus) refreshWindowInsets()
     }
 
+    private val settleWindowInsets = Runnable {
+        if (!isFinishing && !isDestroyed && !webViewBlocked) {
+            ViewCompat.requestApplyInsets(window.decorView)
+            bridge?.webView?.requestLayout()
+        }
+    }
+
     private fun refreshWindowInsets() {
         if (webViewBlocked) return
         val decor = window.decorView
@@ -598,6 +605,9 @@ class CapacitorMainActivity : BridgeActivity() {
                 bridge?.webView?.requestLayout()
             }
         }
+        // OEM keyboard and scanner transitions may deliver their final insets after focus returns.
+        decor.removeCallbacks(settleWindowInsets)
+        decor.postDelayed(settleWindowInsets, 350)
     }
 
     /**

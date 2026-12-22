@@ -64,7 +64,7 @@ object TrackingNotificationHelper {
         // and showed up as battery drain (#8243).
         return NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_sp)
-            .setContentTitle(taskTitle)
+            .setContentTitle(if (com.superproductivity.superproductivity.MetisNotificationPrivacy.mode(context) == "visible") taskTitle else "Metis is tracking time")
             .setContentIntent(contentPendingIntent)
             .setWhen(System.currentTimeMillis() - elapsedMs)
             .setShowWhen(true)

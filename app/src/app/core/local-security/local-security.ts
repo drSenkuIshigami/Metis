@@ -511,6 +511,7 @@ export const prepareLocalSecurity = async (): Promise<void> => {
       await showLockScreen(config, true);
   } catch (error) {
     // Fail closed without opening or modifying potentially encrypted task data.
+    updateNotificationLock(true);
     const screen = document.createElement('div');
     screen.className = 'metis-lock-screen';
     const card = document.createElement('div');
