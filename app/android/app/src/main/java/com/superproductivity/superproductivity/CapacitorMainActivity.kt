@@ -568,6 +568,7 @@ class CapacitorMainActivity : BridgeActivity() {
 
     override fun onPause() {
         super.onPause()
+        MetisNotificationPrivacy.setForeground(this, false)
         com.superproductivity.plugins.webdavhttp.MetisPhoneWorkspace.stopAllRelays()
         Log.v("TW", "CapacitorFullscreenActivity: onPause")
         callJSInterfaceFunctionIfExists("next", "onPause$")
@@ -575,6 +576,7 @@ class CapacitorMainActivity : BridgeActivity() {
 
     override fun onResume() {
         super.onResume()
+        MetisNotificationPrivacy.setForeground(this, true)
         com.superproductivity.plugins.webdavhttp.MetisPhoneWorkspace.onForeground()
         refreshWindowInsets()
         Log.v("TW", "CapacitorFullscreenActivity: onResume")
