@@ -23,6 +23,8 @@ import { initialTimeTrackingState } from '../../features/time-tracking/store/tim
 import { TaskTimeSyncService } from '../../features/tasks/task-time-sync.service';
 import { DEFAULT_TASK, Task, TaskState } from '../../features/tasks/task.model';
 import { initialTaskState } from '../../features/tasks/store/task.reducer';
+import { DEFAULT_PROJECT } from '../../features/project/project.const';
+import { ProjectState } from '../../features/project/project.model';
 import { OperationCaptureService } from '../capture/operation-capture.service';
 import { OpType } from '../core/operation.types';
 import { PersistentAction } from '../core/persistent-action.interface';
@@ -326,6 +328,73 @@ describe('StateSnapshotService', () => {
   });
 
   describe('getStateSnapshotForOperationLogAsync', () => {
+    it('should preserve the selected work task tree and exclude the personal project in a scoped snapshot', async () => {
+      const projectState: ProjectState = {
+        ids: ['work', 'personal'],
+        entities: {
+          work: { ...DEFAULT_PROJECT, id: 'work', title: 'Work', taskIds: ['workRoot'] },
+          personal: {
+            ...DEFAULT_PROJECT,
+            id: 'personal',
+            title: 'Personal',
+            taskIds: ['personalRoot'],
+          },
+        },
+      };
+      const taskState: TaskState = {
+        ...initialTaskState,
+        ids: ['workRoot', 'workChild', 'workLeaf', 'personalRoot'],
+        entities: {
+          workRoot: {
+            ...DEFAULT_TASK,
+            id: 'workRoot',
+            title: 'Work root',
+            projectId: 'work',
+            subTaskIds: ['workChild'],
+          },
+          workChild: {
+            ...DEFAULT_TASK,
+            id: 'workChild',
+            title: 'Work child',
+            projectId: 'work',
+            parentId: 'workRoot',
+            subTaskIds: ['workLeaf'],
+          },
+          workLeaf: {
+            ...DEFAULT_TASK,
+            id: 'workLeaf',
+            title: 'Work leaf',
+            projectId: 'work',
+            parentId: 'workChild',
+          },
+          personalRoot: {
+            ...DEFAULT_TASK,
+            id: 'personalRoot',
+            title: 'Personal root',
+            projectId: 'personal',
+          },
+        },
+      };
+      store.overrideSelector(selectProjectFeatureState, projectState);
+      store.overrideSelector(selectTaskFeatureState, taskState);
+      store.refreshState();
+
+      // The current snapshot path has no target scope input. This acceptance
+      // test captures its output for the intended Work-only target boundary.
+      const snapshot = await service.getStateSnapshotForOperationLogAsync();
+      const projects = snapshot.project as ProjectState;
+      const tasks = snapshot.task as TaskState;
+
+      expect(projects.ids).toEqual(['work']);
+      expect(projects.entities).toEqual({ work: projectState.entities['work'] });
+      expect(tasks.ids).toEqual(['workRoot', 'workChild', 'workLeaf']);
+      expect(tasks.entities).toEqual({
+        workRoot: taskState.entities['workRoot'],
+        workChild: taskState.entities['workChild'],
+        workLeaf: taskState.entities['workLeaf'],
+      });
+    });
+
     it('should capture NgRx state before awaiting archive reads', async () => {
       let resolveArchiveYoung!: (archive: ArchiveModel) => void;
       archiveDbAdapterSpy.loadArchiveYoung.and.returnValue(
