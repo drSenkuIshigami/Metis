@@ -1,0 +1,50 @@
+package com.superproductivity.plugins.webdavhttp
+
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.util.concurrent.CountDownLatch
+
+class PhoneWorkspaceFilesTest {
+    @get:Rule val temporary = TemporaryFolder()
+    private val workspace = "a".repeat(32)
+    private val prefix = "/metis-hub/$workspace"
+    private val path = "$prefix/sync-data.json"
+
+    @Test fun `two hosts share durable files and stale writers cannot replace them`() {
+        val root = temporary.newFolder()
+        val store = PhoneWorkspaceFiles(root, workspace)
+        assertEquals(201, store.request("PUT", path, mapOf("if-none-match" to "*"), "home".toByteArray()).status)
+        val home = store.request("GET", path, emptyMap(), ByteArray(0))
+        assertEquals("home", home.body.decodeToString())
+        val revision = home.headers.getValue("ETag")
+        assertEquals(204, store.request("PUT", path, mapOf("if-match" to revision), "office".toByteArray()).status)
+        assertEquals(412, store.request("PUT", path, mapOf("if-match" to revision), "stale".toByteArray()).status)
+        assertEquals(412, store.request("DELETE", path, mapOf("if-match" to revision), ByteArray(0)).status)
+        val reopened = PhoneWorkspaceFiles(root, workspace)
+        assertEquals("office", reopened.request("GET", path, emptyMap(), ByteArray(0)).body.decodeToString())
+        assertTrue(reopened.request("PROPFIND", prefix, mapOf("depth" to "1"), ByteArray(0)).body.decodeToString().contains("sync-data.json"))
+    }
+
+    @Test fun `concurrent conditional writes allow one winner`() {
+        val store = PhoneWorkspaceFiles(temporary.newFolder(), workspace)
+        val initial = store.request("PUT", path, emptyMap(), "initial".toByteArray())
+        val ready = CountDownLatch(1)
+        val results = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        val threads = (1..2).map { index -> Thread {
+            ready.await()
+            results.add(store.request("PUT", path, mapOf("if-match" to initial.headers.getValue("ETag")), "update-$index".toByteArray()).status)
+        }.apply { start() } }
+        ready.countDown()
+        threads.forEach { it.join() }
+        assertEquals(listOf(204, 412), results.sorted())
+    }
+
+    @Test fun `other profile paths and traversal are rejected`() {
+        val store = PhoneWorkspaceFiles(temporary.newFolder(), workspace)
+        for (candidate in listOf("/metis-hub/${"b".repeat(32)}/sync-data.json", "$prefix/../secret", "$prefix/dir\\file", "/super-productivity/sync-data.json")) {
+            assertEquals(403, store.request("PUT", candidate, emptyMap(), ByteArray(0)).status)
+        }
+    }
+}

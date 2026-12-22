@@ -127,10 +127,86 @@ internal object MetisWifiTrust {
         require(preferences(context).edit().putString("url", checked).putString("ca", ca)
             .putString("id", id).commit())
     }
+
+    fun discoverAddress(id: String, fallback: String?): String? {
+        require(id.matches(Regex("[a-f0-9]{64}")))
+        return DatagramSocket().use { socket ->
+            socket.broadcast = true
+            socket.soTimeout = 2000
+            val query = "metis-discover:$id".toByteArray()
+            val broadcasts = NetworkInterface.getNetworkInterfaces().toList()
+                .flatMap { it.interfaceAddresses }.mapNotNull { it.broadcast }.toSet() + InetAddress.getByName("255.255.255.255")
+            broadcasts.forEach { destination ->
+                runCatching { socket.send(DatagramPacket(query, query.size, destination, 2346)) }
+            }
+            val buffer = ByteArray(1024)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            var found: String? = null
+            while (found == null && System.nanoTime() < deadline) {
+                val response = DatagramPacket(buffer, buffer.size)
+                try {
+                    socket.receive(response)
+                    runCatching {
+                        val data = JSONObject(String(response.data, 0, response.length))
+                        if (data.optString("id") == id) {
+                            val candidate = checkedUrl(data.getString("url"))
+                            if (candidate.toHttpUrl().host == response.address.hostAddress) found = candidate
+                        }
+                    }
+                } catch (_: SocketTimeoutException) {
+                    break
+                }
+            }
+            found
+        } ?: fallback
+    }
 }
 
 @CapacitorPlugin(name = "MetisWifi")
 class MetisWifiPlugin : Plugin() {
+    @PluginMethod
+    fun listWorkspaceHosts(call: PluginCall) {
+        GlobalScope.launch(Dispatchers.IO) {
+            try { call.resolve(JSObject().put("hosts", MetisPhoneWorkspace.hosts(context))) }
+            catch (_: Exception) { call.reject("Unable to read saved Wi-Fi connections.") }
+        }
+    }
+
+    @PluginMethod
+    fun connectWorkspaceHost(call: PluginCall) {
+        GlobalScope.launch(Dispatchers.IO) {
+            try { call.resolve(MetisPhoneWorkspace.connect(context, call.getObject("host") ?: error("Missing host"))) }
+            catch (e: Exception) { call.reject(e.message ?: "Unable to connect phone workspace.") }
+        }
+    }
+
+    @PluginMethod
+    fun reconnectWorkspaceHost(call: PluginCall) {
+        GlobalScope.launch(Dispatchers.IO) {
+            try { call.resolve(MetisPhoneWorkspace.reconnect(context, call.getString("id") ?: error("Missing host"))) }
+            catch (e: Exception) { call.reject(e.message ?: "Unable to reconnect phone workspace.") }
+        }
+    }
+
+    @PluginMethod
+    fun renameWorkspaceHost(call: PluginCall) {
+        GlobalScope.launch(Dispatchers.IO) {
+            try {
+                MetisPhoneWorkspace.rename(context, call.getString("id") ?: error("Missing host"), call.getString("label") ?: "")
+                call.resolve()
+            } catch (_: Exception) { call.reject("Unable to rename connection.") }
+        }
+    }
+
+    @PluginMethod
+    fun disconnectWorkspaceHost(call: PluginCall) {
+        GlobalScope.launch(Dispatchers.IO) {
+            try {
+                MetisPhoneWorkspace.disconnect(context, call.getString("id") ?: error("Missing host"))
+                call.resolve()
+            } catch (_: Exception) { call.reject("Unable to disconnect the PC.") }
+        }
+    }
     @PluginMethod
     fun scan(call: PluginCall) {
         val intent = IntentIntegrator(activity)
