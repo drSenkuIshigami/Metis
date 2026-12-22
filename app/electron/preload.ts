@@ -44,6 +44,8 @@ const consumeCertTrustApi = createOneShotApiConsumer<CertTrustElectronApi>(() =>
 }));
 
 const ea: ElectronAPI = {
+  getMetisProfiles: () => ipcRenderer.invoke('METIS_PROFILES_GET'),
+  switchMetisProfile: (name) => ipcRenderer.invoke('METIS_PROFILE_SWITCH', name),
   startMetisWifiHost: () => ipcRenderer.invoke('METIS_WIFI_HOST'),
   getMetisNetworkPolicy: () => ipcRenderer.invoke('METIS_NETWORK_POLICY_GET'),
   getMetisCaptureProtection: () => ipcRenderer.invoke('METIS_CAPTURE_PROTECTION_GET'),

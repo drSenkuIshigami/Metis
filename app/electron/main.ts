@@ -1,6 +1,7 @@
 import { app } from 'electron';
 import { PROTOCOL_PREFIX } from './protocol-handler';
 import { startApp } from './start-app';
+import { applyMetisProfile } from './metis-profiles';
 import { applySnapUserDataDir } from './user-data-dir';
 
 const IS_MAC = process.platform === 'darwin';
@@ -21,6 +22,7 @@ if (!IS_MAC) {
     process.exit(0);
   } else {
     console.log('Start app...');
+    applyMetisProfile();
     startApp();
   }
 } else {

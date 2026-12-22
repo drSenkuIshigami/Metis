@@ -3,6 +3,23 @@
   Protect access to Metis on this device. These settings are independent of Wi-Fi sync and
   never sync to another device.
 </p>
+@if (profiles()?.supported) {
+  <h3>Profiles</h3>
+  <p>Active profile: {{ profiles()?.active }}</p>
+  <mat-form-field appearance="outline">
+    <mat-label>Switch profile</mat-label>
+    <mat-select [value]="profiles()?.active" (selectionChange)="switchProfile($event.value)" [disabled]="busy()">
+      @for (name of profiles()?.profiles; track name) {
+        <mat-option [value]="name">{{ name }}</mat-option>
+      }
+    </mat-select>
+  </mat-form-field>
+  <mat-form-field appearance="outline">
+    <mat-label>New profile name</mat-label>
+    <input matInput [(ngModel)]="profileName" maxlength="40" />
+  </mat-form-field>
+  <button mat-stroked-button [disabled]="busy() || !profileName.trim()" (click)="switchProfile(profileName)">Create and switch</button>
+}
 @if (isAndroid) {
   <p class="security-note">
     Android widgets hide task details and open Metis for capture when local protection or

@@ -58,6 +58,12 @@ export class LocalSecuritySettingsComponent implements OnInit {
   private readonly flush = inject(OperationWriteFlushService);
   private readonly tasks = inject(TaskService);
   readonly config = localSecurityConfig;
+  readonly profiles = signal<{
+    supported: boolean;
+    active: string;
+    profiles: string[];
+  } | null>(null);
+  profileName = '';
   readonly isAndroid = IS_ANDROID_WEB_VIEW;
   readonly localNetworkOnly = localNetworkOnly;
   readonly networkPolicySupported = isNativeNetworkPolicySupported();
@@ -79,7 +85,20 @@ export class LocalSecuritySettingsComponent implements OnInit {
   encrypt = false;
   showChange = false;
 
+  async switchProfile(name: string): Promise<void> {
+    if (!name.trim() || !window.ea || this.busy()) return;
+    await this.run(async () => {
+      await this.persistPendingData();
+      await window.ea.switchMetisProfile(name.trim());
+    }, 'Switching profile…');
+  }
+
   ngOnInit(): void {
+    void window.ea
+      ?.getMetisProfiles?.()
+      .then((profiles) => this.profiles.set(profiles))
+      .catch(() => this.status.set('Unable to read local profiles.'));
+
     void getCaptureProtection()
       .then((state) => this.captureProtection.set(state))
       .catch(() => this.captureStatus.set('Unable to read screen capture protection.'));

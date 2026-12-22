@@ -1,3 +1,4 @@
+import { initMetisProfiles } from './metis-profiles';
 import { initMetisCaptureProtection } from './metis-capture-protection';
 import { initMetisNetworkPolicyIpc } from './metis-network-policy';
 import { ipcMain } from 'electron';
@@ -27,6 +28,7 @@ export const initIpcInterfaces = (): void => {
 
   initAppDataIpc();
   initAppControlIpc();
+  initMetisProfiles();
   initSystemIpc();
   initJiraIpc();
   initGlobalShortcutsIpc();
