@@ -4,11 +4,22 @@ export interface MetisWifiPairing {
   profile?: string;
   hubSupported?: boolean;
   workspaceId?: string;
+  scope?: MetisSyncTargetScope;
+  scopeReady?: boolean;
   url: string;
   userName: string;
   password: string;
   encryptKey: string;
   ca: string;
+}
+
+/** A revisioned selection belongs to one independently authorized target. */
+export interface MetisSyncTargetScope {
+  targetId: string;
+  revision: number;
+  name: string;
+  projectIds: string[];
+  pluginIds: string[];
 }
 
 export interface MetisWifiHost extends MetisWifiPairing {

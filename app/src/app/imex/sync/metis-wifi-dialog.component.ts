@@ -263,6 +263,10 @@ export class MetisWifiDialogComponent implements OnInit {
         return;
       }
       if (!(await this.confirmPairing(pairing.id))) return;
+      if (pairing.scope && pairing.scopeReady !== true) {
+        this.status.set('This selective sync target is not ready.');
+        return;
+      }
       if (pairing.hubSupported && this.workspaceSupported()) {
         if (
           !pairing.workspaceId &&
@@ -372,10 +376,14 @@ export class MetisWifiDialogComponent implements OnInit {
   private async configureAndSync(
     pairing: Pick<
       MetisWifiPairing,
-      'id' | 'url' | 'userName' | 'password' | 'encryptKey' | 'workspaceId'
+      'id' | 'url' | 'userName' | 'password' | 'encryptKey' | 'workspaceId' | 'scope' | 'scopeReady'
     >,
     confirmed = false,
   ): Promise<void> {
+    if (pairing.scope && pairing.scopeReady !== true) {
+      this.status.set('This selective sync target is not ready.');
+      return;
+    }
     const current = this.config.sync();
     if (
       !confirmed &&

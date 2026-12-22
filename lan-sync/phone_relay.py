@@ -14,6 +14,7 @@ import secrets
 import threading
 import time
 from pathlib import Path
+from target_scope import normalize_scope
 
 
 MAX_BODY = 110 * 1024 * 1024
@@ -35,8 +36,12 @@ class PhoneRelay:
     def info(self):
         if not self.registration:
             return {"hubSupported": True}
-        return {"hubSupported": True, "workspaceId": self.registration["workspaceId"],
+        info = {"hubSupported": True, "workspaceId": self.registration["workspaceId"],
                 "encryptKey": self.registration["encryptKey"]}
+        if "scope" in self.registration:
+            info["scope"] = self.registration["scope"]
+            info["scopeReady"] = False
+        return info
 
     def basic_auth(self, environ):
         expected = "Basic " + base64.b64encode(("metis:" + self.password).encode()).decode()
@@ -81,6 +86,11 @@ class PhoneRelay:
                         for key in ("encryptKey", "relaySecret"))):
             return self.response(start_response, "400 Bad Request")
         registration = {key: body[key] for key in ("workspaceId", "encryptKey", "relaySecret")}
+        if "scope" in body:
+            scope = normalize_scope(body["scope"])
+            if registration["workspaceId"] != scope["targetId"]:
+                return self.response(start_response, "400 Bad Request")
+            registration["scope"] = scope
         with self.lock:
             if self.registration is not None and self.registration != registration:
                 return self.response(start_response, "409 Conflict")
@@ -174,7 +184,13 @@ class PhoneRelay:
                 workspace = path.split("/")[2]
                 if not self.registration or workspace != self.registration["workspaceId"]:
                     return self.response(start_response, "404 Not Found")
+                # A scope is not operational until the projection and reconciliation
+                # engine has an enforceable data boundary. Never fall back to full sync.
+                if "scope" in self.registration:
+                    return self.response(start_response, "503 Service Unavailable")
                 return self.forward(environ, start_response)
+            if self.registration and "scope" in self.registration and path != "/metis-pair":
+                return self.response(start_response, "403 Forbidden")
         except (ValueError, TypeError, KeyError):
             return self.response(start_response, "400 Bad Request")
         return None

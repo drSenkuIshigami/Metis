@@ -88,6 +88,7 @@ internal object MetisPhoneWorkspace {
 
     /** Register an explicitly QR-paired PC. Its DAV path is distinct from its legacy store. */
     fun connect(context: Context, host: JSONObject): JSObject {
+        require(!host.has("scope")) { "This selective sync target is not ready." }
         val id = host.getString("id")
         val store = prefs(context)
         val previous = store.getString(hostKey(id), null)?.let(::JSONObject)

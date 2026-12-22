@@ -46,6 +46,24 @@ class PhoneRelayTest(unittest.TestCase):
         self.assertEqual(self.call(relay, "/metis-relay/poll", auth="Bearer wrong")[0], "403 Forbidden")
         self.assertIsNone(self.call(relay, "/super-productivity/sync-data.json", "GET"))
 
+    def test_restricted_target_fails_closed_until_projection_is_ready(self):
+        folder = self.root / "restricted"
+        folder.mkdir()
+        relay = PhoneRelay(folder, self.password, "Work")
+        scope = {"targetId": self.workspace, "revision": 1, "name": "Office",
+                 "projectIds": ["project-work"], "pluginIds": ["personal-ledger"]}
+        registration = {**self.registration, "scope": scope}
+        status, _, body = self.call(relay, "/metis-relay/register", body=json.dumps(registration).encode())
+        self.assertEqual(status, "200 OK")
+        self.assertFalse(json.loads(body)["scopeReady"])
+        self.assertEqual(self.call(relay, f"/metis-hub/{self.workspace}/sync-data.json", "GET")[0], "503 Service Unavailable")
+        self.assertEqual(self.call(relay, "/super-productivity/sync-data.json", "GET")[0], "403 Forbidden")
+        self.assertEqual(self.call(relay, "/metis-relay/register", body=json.dumps(self.registration).encode())[0], "409 Conflict")
+        self.assertEqual(self.call(relay, "/metis-relay/register", body=json.dumps({**registration, "scope": {**scope, "revision": 2}}).encode())[0], "409 Conflict")
+        reopened = PhoneRelay(folder, self.password, "Work")
+        self.assertEqual(reopened.info()["scope"], scope)
+        self.assertEqual(self.call(reopened, "/super-productivity/sync-data.json", "GET")[0], "403 Forbidden")
+
     def test_two_hosts_forward_to_one_workspace_with_conditional_writes(self):
         home, office = self.register("home"), self.register("office")
         store = {}
