@@ -389,7 +389,7 @@ export class MetisWifiDialogComponent implements OnInit {
       )
         return;
     } else if (!confirmed && !(await this.confirmPairing(pairing.id))) return;
-    await this.manager.setProviderConfig(SyncProviderId.WebDAV, {
+    const next = {
       baseUrl: pairing.url,
       userName: pairing.userName,
       password: pairing.password,
@@ -398,9 +398,14 @@ export class MetisWifiDialogComponent implements OnInit {
         : '/super-productivity',
       encryptKey: pairing.encryptKey,
       isEncryptionEnabled: true,
-    });
-    clearSessionKeyCache();
-    this.config.updateSection('sync', {
+    };
+    const previous = await this.manager.getProviderConfig(SyncProviderId.WebDAV);
+    if (!previous || Object.entries(next).some(([key, value]) => previous[key as keyof typeof next] !== value)) {
+      await this.manager.setProviderConfig(SyncProviderId.WebDAV, next);
+      if (previous?.encryptKey !== next.encryptKey) clearSessionKeyCache();
+    }
+    if (!current?.isEnabled || current.syncProvider !== SyncProviderId.WebDAV ||
+        !current.isEncryptionEnabled || !current.isManualSyncOnly) this.config.updateSection('sync', {
       isEnabled: true,
       syncProvider: SyncProviderId.WebDAV,
       isEncryptionEnabled: true,
