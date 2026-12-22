@@ -114,7 +114,7 @@ internal object MetisWifiTrust {
         return if (paired) client(base, requireNotNull(ca)) else base
     }
 
-    fun verifyAndSave(context: Context, url: String, ca: String, id: String) {
+    fun verify(url: String, ca: String, id: String) {
         val checked = checkedUrl(url)
         val digest = MessageDigest.getInstance("SHA-256").digest(Base64.decode(ca, Base64.DEFAULT))
             .joinToString("") { "%02x".format(it.toInt() and 255) }
@@ -124,7 +124,15 @@ internal object MetisWifiTrust {
         probe.newCall(Request.Builder().url(checked).head().build()).execute().use {
             require(it.code == 401) { "The paired host did not answer as expected." }
         }
-        require(preferences(context).edit().putString("url", checked).putString("ca", ca)
+    }
+
+    fun verifyAndSave(context: Context, url: String, ca: String, id: String) {
+        verify(url, ca, id)
+        saveVerified(context, url, ca, id)
+    }
+
+    fun saveVerified(context: Context, url: String, ca: String, id: String) {
+        require(preferences(context).edit().putString("url", checkedUrl(url)).putString("ca", ca)
             .putString("id", id).commit())
     }
 
@@ -167,7 +175,7 @@ class MetisWifiPlugin : Plugin() {
     @PluginMethod
     fun listWorkspaceHosts(call: PluginCall) {
         GlobalScope.launch(Dispatchers.IO) {
-            try { call.resolve(JSObject().put("hosts", MetisPhoneWorkspace.hosts(context))) }
+            try { call.resolve(JSObject().put("supported", android.os.Build.VERSION.SDK_INT >= 28).put("hosts", MetisPhoneWorkspace.hosts(context))) }
             catch (_: Exception) { call.reject("Unable to read saved Wi-Fi connections.") }
         }
     }
@@ -258,34 +266,7 @@ class MetisWifiPlugin : Plugin() {
                 return@launch
             }
             try {
-                val url = DatagramSocket().use { socket ->
-                    socket.broadcast = true
-                    socket.soTimeout = 2000
-                    val query = "metis-discover:$id".toByteArray()
-                    val broadcasts = NetworkInterface.getNetworkInterfaces().toList()
-                        .flatMap { it.interfaceAddresses }
-                        .mapNotNull { it.broadcast }.toSet() + InetAddress.getByName("255.255.255.255")
-                    broadcasts.forEach { destination ->
-                        runCatching { socket.send(DatagramPacket(query, query.size, destination, 2346)) }
-                    }
-                    val buffer = ByteArray(1024)
-                    var found: String? = null
-                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-                    while (found == null && System.nanoTime() < deadline) {
-                        val response = DatagramPacket(buffer, buffer.size)
-                        try {
-                            socket.receive(response)
-                            val data = JSONObject(String(response.data, 0, response.length))
-                            if (data.optString("id") == id) {
-                                val candidate = MetisWifiTrust.checkedUrl(data.getString("url"))
-                                if (candidate.toHttpUrl().host == response.address.hostAddress) found = candidate
-                            }
-                        } catch (_: SocketTimeoutException) {
-                            break
-                        }
-                    }
-                    found
-                } ?: MetisWifiTrust.saved(context, "url") ?: error("No host")
+                val url = MetisWifiTrust.discoverAddress(id, MetisWifiTrust.saved(context, "url")) ?: error("No host")
                 MetisWifiTrust.verifyAndSave(context, url, ca, id)
                 call.resolve(JSObject().put("url", url))
             } catch (_: Exception) {

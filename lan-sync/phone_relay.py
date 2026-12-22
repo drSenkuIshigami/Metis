@@ -7,6 +7,7 @@ independent copy of the sync files.
 
 import base64
 import json
+import os
 import queue
 import re
 import secrets
@@ -74,7 +75,7 @@ class PhoneRelay:
         if not self.basic_auth(environ):
             return self.response(start_response, "403 Forbidden")
         body = json.loads(self.read_body(environ, 8192))
-        if (body.get("profile", "").casefold() != self.profile.casefold() or
+        if (not isinstance(body, dict) or body.get("profile", "").casefold() != self.profile.casefold() or
                 not re.fullmatch(r"[a-f0-9]{32}", body.get("workspaceId", "")) or
                 not all(re.fullmatch(r"[A-Za-z0-9_-]{40,128}", body.get(key, ""))
                         for key in ("encryptKey", "relaySecret"))):
@@ -83,10 +84,14 @@ class PhoneRelay:
         with self.lock:
             if self.registration is not None and self.registration != registration:
                 return self.response(start_response, "409 Conflict")
-            temporary = self.path.with_suffix(".tmp")
-            temporary.write_text(json.dumps(registration), encoding="utf-8")
-            temporary.replace(self.path)
-            self.registration = registration
+            if self.registration is None:
+                temporary = self.path.with_suffix(".tmp")
+                with temporary.open("w", encoding="utf-8") as output:
+                    json.dump(registration, output)
+                    output.flush()
+                    os.fsync(output.fileno())
+                temporary.replace(self.path)
+                self.registration = registration
         return self.response(start_response, "200 OK", self.info())
 
     def poll(self, environ, start_response):

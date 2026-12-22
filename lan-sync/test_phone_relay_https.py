@@ -1,0 +1,127 @@
+"""Exercise real TLS, WSGI routing and two independently started Windows hosts."""
+
+import base64
+import hashlib
+import http.client
+import ipaddress
+import json
+import ssl
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from desktop_host import PairingEndpoint
+from host import create_server
+from phone_relay import PhoneRelay
+
+
+class PhoneRelayHttpsTest(unittest.TestCase):
+    def test_shared_workspace_and_legacy_store(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workspace = "a" * 32
+            secret = "s" * 43
+            password = "test-password"
+            basic = "Basic " + base64.b64encode(f"metis:{password}".encode()).decode()
+            authorization = "Bearer " + secret
+            store = {}
+            lock = threading.Lock()
+            stop = threading.Event()
+            servers = []
+            threads = []
+
+            def launch(name):
+                state = root / name
+                state.mkdir()
+                relay = PhoneRelay(state, password, "Work")
+                endpoint = PairingEndpoint(relay)
+                server, certificate = create_server(state, ipaddress.IPv4Address("127.0.0.1"), 0, password, endpoint.wrap, numthreads=12)
+                server.prepare()
+                port = server.socket.getsockname()[1]
+                thread = threading.Thread(target=server.serve, daemon=True)
+                thread.start()
+                servers.append(server)
+                threads.append(thread)
+                tls = ssl.create_default_context(cadata=ssl.DER_cert_to_PEM_cert(certificate.read_bytes()))
+
+                def request(method, path, payload=None, auth=basic, **extra):
+                    connection = http.client.HTTPSConnection("127.0.0.1", port, context=tls, timeout=10)
+                    try:
+                        connection.request(method, path, body=payload, headers={"Authorization": auth, **extra})
+                        response = connection.getresponse()
+                        return response.status, dict(response.getheaders()), response.read()
+                    finally:
+                        connection.close()
+
+                registration = {"profile": "Work", "workspaceId": workspace,
+                                "encryptKey": "k" * 43, "relaySecret": secret}
+                self.assertEqual(request("POST", "/metis-relay/register", json.dumps(registration))[0], 200)
+
+                def phone():
+                    while not stop.is_set():
+                        try:
+                            status, _, data = request("POST", "/metis-relay/poll", "{}", auth=authorization)
+                            if status != 200:
+                                return
+                            incoming = json.loads(data)
+                            if "id" not in incoming:
+                                continue
+                            path = incoming["path"]
+                            with lock:
+                                if incoming["method"] == "PUT":
+                                    old = store.get(path)
+                                    expected = incoming["headers"]["if-match"]
+                                    if expected and (not old or old[0] != expected):
+                                        result = {"status": 412}
+                                    else:
+                                        raw = base64.b64decode(incoming["body"])
+                                        tag = '"' + hashlib.sha256(raw).hexdigest() + '"'
+                                        store[path] = (tag, raw)
+                                        result = {"status": 201}
+                                elif path in store:
+                                    tag, raw = store[path]
+                                    result = {"status": 200, "headers": {"ETag": tag}, "body": base64.b64encode(raw).decode()}
+                                else:
+                                    result = {"status": 404}
+                            request("POST", "/metis-relay/complete", json.dumps({"id": incoming["id"], **result}), auth=authorization)
+                        except (OSError, http.client.HTTPException):
+                            return
+
+                worker = threading.Thread(target=phone, daemon=True)
+                worker.start()
+                threads.append(worker)
+                # Wait until the authenticated phone poll has reached the host.
+                for _ in range(100):
+                    if relay.last_poll:
+                        break
+                    stop.wait(0.02)
+                self.assertTrue(relay.last_poll)
+                return request
+
+            try:
+                home = launch("home")
+                office = launch("office")
+                path = f"/metis-hub/{workspace}/super-productivity/sync-data.json"
+                self.assertEqual(home("PUT", path, b"home")[0], 201)
+                status, headers, body = office("GET", path)
+                self.assertEqual((status, body), (200, b"home"))
+                revision = headers["ETag"]
+                self.assertEqual(office("PUT", path, b"office", **{"If-Match": revision})[0], 201)
+                self.assertEqual(home("PUT", path, b"stale", **{"If-Match": revision})[0], 412)
+                self.assertEqual(home("GET", path)[2], b"office")
+                self.assertEqual(home("GET", path, auth="Basic wrong")[0], 401)
+                self.assertEqual(home("MKCOL", "/super-productivity")[0], 201)
+                self.assertEqual(home("PUT", "/super-productivity/sync-data.json", b"legacy")[0], 201)
+                self.assertEqual(home("GET", "/super-productivity/sync-data.json")[2], b"legacy")
+                self.assertEqual(office("GET", path)[2], b"office")
+            finally:
+                stop.set()
+                for server in servers:
+                    server.stop()
+                for thread in threads:
+                    thread.join(5)
+
+
+if __name__ == "__main__":
+    unittest.main()

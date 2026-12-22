@@ -94,12 +94,12 @@ internal class PhoneWorkspaceFiles(private val root: File, private val workspace
             }
             "MKCOL" -> {
                 if (file.exists()) Result(405)
-                else if (!file.parentFile.isDirectory) Result(409)
+                else if (file.parentFile?.isDirectory != true) Result(409)
                 else if (body.isNotEmpty()) Result(400)
                 else if (file.mkdir()) Result(201) else Result(500)
             }
             "PUT" -> {
-                if (file == root || file.isDirectory || !file.parentFile.isDirectory) return Result(409)
+                if (file == root || file.isDirectory || file.parentFile?.isDirectory != true) return Result(409)
                 if (!precondition(file, headers)) return Result(412)
                 val existed = file.exists()
                 val temporary = File.createTempFile(".metis-tmp-", ".part", file.parentFile)

@@ -9,7 +9,6 @@ import androidx.security.crypto.MasterKey
 import com.getcapacitor.JSObject
 import com.superproductivity.superproductivity.MetisProfileStorage
 import kotlinx.coroutines.*
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -27,7 +26,8 @@ internal object MetisPhoneWorkspace {
     private val jsonType = "application/json".toMediaType()
     private var preferences: SharedPreferences? = null
     private var workspaceFiles: PhoneWorkspaceFiles? = null
-    private val relayJobs = mutableMapOf<String, Job>()
+    private data class RelaySession(val job: Job, val client: OkHttpClient)
+    private val relayJobs = mutableMapOf<String, RelaySession>()
 
     @Synchronized
     private fun prefs(context: Context): SharedPreferences {
@@ -104,7 +104,7 @@ internal object MetisPhoneWorkspace {
         val saved = JSONObject().put("id", id).put("url", url).put("ca", ca).put("password", password)
             .put("profile", profile).put("relaySecret", relaySecret)
             .put("label", previous?.optString("label") ?: host.optString("label", "PC ${id.take(8)}"))
-        MetisWifiTrust.verifyAndSave(context, url, ca, id)
+        MetisWifiTrust.verify(url, ca, id)
         // Persist the relay token before registering it remotely so an interrupted setup can be retried.
         check(store.edit().putString(hostKey(id), saved.toString()).commit())
         val client = client(ca)
@@ -112,6 +112,8 @@ internal object MetisPhoneWorkspace {
         val registration = JSONObject(workspace.toString()).put("relaySecret", relaySecret).put("profile", profile)
         val response = post(client, url, "register", authorization, registration)
         check(response.getString("workspaceId") == workspaceId)
+        check(response.getString("encryptKey") == workspace.getString("encryptKey"))
+        MetisWifiTrust.saveVerified(context, url, ca, id)
         val canonical = files(context.applicationContext, workspaceId)
         startRelay(id, client, url, relaySecret, canonical)
         return JSObject().put("v", 1).put("id", id).put("url", url).put("ca", ca)
@@ -142,13 +144,21 @@ internal object MetisPhoneWorkspace {
         // Retain the encrypted registration token for a deliberate future QR re-pair.
         saved.put("disabled", true)
         check(store.edit().putString(hostKey(id), saved.toString()).commit())
-        relayJobs.remove(id)?.cancel()
+        stopRelay(id)
+    }
+
+    private fun stopRelay(id: String) {
+        relayJobs.remove(id)?.let {
+            it.job.cancel()
+            it.client.dispatcher.cancelAll()
+            it.client.connectionPool.evictAll()
+        }
     }
 
     @Synchronized
     private fun startRelay(id: String, client: OkHttpClient, url: String, secret: String, files: PhoneWorkspaceFiles) {
-        relayJobs.remove(id)?.cancel()
-        relayJobs[id] = scope.launch {
+        stopRelay(id)
+        val job = scope.launch {
             val auth = "Bearer $secret"
             var failures = 0
             while (isActive && failures < 5 && !MetisProfileStorage.switching) {
@@ -176,5 +186,6 @@ internal object MetisPhoneWorkspace {
                 }
             }
         }
+        relayJobs[id] = RelaySession(job, client)
     }
 }
