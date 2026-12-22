@@ -131,6 +131,7 @@ object TimeEstimateAlarm {
         // Reuses the regular reminder channel: same importance and sound, and
         // the user already controls it under "Reminders".
         ReminderNotificationHelper.createChannels(context)
+        if (com.superproductivity.superproductivity.MetisNotificationPrivacy.handlePrivate(context, NOTIFICATION_ID, ReminderNotificationHelper.CHANNEL_ID_REGULAR)) return
         val contentIntent = Intent(context, CapacitorMainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }

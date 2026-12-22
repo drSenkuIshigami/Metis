@@ -67,6 +67,7 @@ object RemoteTrackingNotificationHelper {
      */
     fun show(context: Context, title: String, text: String, showStopAction: Boolean) {
         createChannel(context)
+        if (com.superproductivity.superproductivity.MetisNotificationPrivacy.handlePrivate(context, NOTIFICATION_ID, CHANNEL_ID)) return
 
         val contentIntent = Intent(context, CapacitorMainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP

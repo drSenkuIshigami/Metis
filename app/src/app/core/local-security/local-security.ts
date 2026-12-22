@@ -494,7 +494,9 @@ export const prepareLocalSecurity = async (): Promise<void> => {
     setWidgetPrivacy(true);
     const config = await readConfig();
     configState.set(config);
-    updateNotificationLock(!!config && (config.lockOnStartup || config.encryption !== 'off'));
+    updateNotificationLock(
+      !!config && (config.lockOnStartup || config.encryption !== 'off'),
+    );
     if (!config) {
       if (await hasEncryptedLocalDatabase())
         throw new Error(

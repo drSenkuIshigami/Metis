@@ -400,18 +400,28 @@ export class MetisWifiDialogComponent implements OnInit {
       isEncryptionEnabled: true,
     };
     const previous = await this.manager.getProviderConfig(SyncProviderId.WebDAV);
-    if (!previous || Object.entries(next).some(([key, value]) => previous[key as keyof typeof next] !== value)) {
+    if (
+      !previous ||
+      Object.entries(next).some(
+        ([key, value]) => previous[key as keyof typeof next] !== value,
+      )
+    ) {
       await this.manager.setProviderConfig(SyncProviderId.WebDAV, next);
       if (previous?.encryptKey !== next.encryptKey) clearSessionKeyCache();
     }
-    if (!current?.isEnabled || current.syncProvider !== SyncProviderId.WebDAV ||
-        !current.isEncryptionEnabled || !current.isManualSyncOnly) this.config.updateSection('sync', {
-      isEnabled: true,
-      syncProvider: SyncProviderId.WebDAV,
-      isEncryptionEnabled: true,
-      isManualSyncOnly: true,
-      syncInterval: current?.syncInterval ?? 300000,
-    });
+    if (
+      !current?.isEnabled ||
+      current.syncProvider !== SyncProviderId.WebDAV ||
+      !current.isEncryptionEnabled ||
+      !current.isManualSyncOnly
+    )
+      this.config.updateSection('sync', {
+        isEnabled: true,
+        syncProvider: SyncProviderId.WebDAV,
+        isEncryptionEnabled: true,
+        isManualSyncOnly: true,
+        syncInterval: current?.syncInterval ?? 300000,
+      });
     localStorage.setItem(PAIR_ID, pairing.id);
     localStorage.setItem(PAIR_URL, pairing.url);
     if (pairing.workspaceId) localStorage.setItem(PAIR_WORKSPACE, pairing.workspaceId);

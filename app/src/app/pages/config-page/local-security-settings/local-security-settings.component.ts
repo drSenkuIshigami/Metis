@@ -25,7 +25,10 @@ import { MatOption } from '@angular/material/core';
 import { OperationWriteFlushService } from '../../../op-log/sync/operation-write-flush.service';
 import { TaskService } from '../../../features/tasks/task.service';
 import { IS_ANDROID_WEB_VIEW } from '../../../util/is-android-web-view';
-import { notificationPrivacy, setNotificationPrivacy } from '../../../core/local-security/notification-privacy';
+import {
+  notificationPrivacy,
+  setNotificationPrivacy,
+} from '../../../core/local-security/notification-privacy';
 import { androidInterface } from '../../../features/android/android-interface';
 import { HydrationStateService } from '../../../op-log/apply/hydration-state.service';
 import {

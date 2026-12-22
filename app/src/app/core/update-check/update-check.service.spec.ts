@@ -80,10 +80,7 @@ describe('UpdateCheckService', () => {
     });
 
     it('should show an up-to-date snack for a user-triggered check', async () => {
-      await checkAndRespond(
-        { tag_name: `v${METIS_VERSION}` },
-        { isUserTriggered: true },
-      );
+      await checkAndRespond({ tag_name: `v${METIS_VERSION}` }, { isUserTriggered: true });
       expect(snackService.open).toHaveBeenCalledWith(
         jasmine.objectContaining({ type: 'SUCCESS' }),
       );

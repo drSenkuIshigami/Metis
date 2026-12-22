@@ -172,6 +172,7 @@ object FocusModeNotificationHelper {
     ) {
         Log.d(TAG, "Showing completion notification: isBreak=$isBreak")
         createCompletionChannel(context)
+        if (com.superproductivity.superproductivity.MetisNotificationPrivacy.handlePrivate(context, COMPLETION_NOTIFICATION_ID, COMPLETION_CHANNEL_ID)) return
 
         val contentIntent = Intent(context, CapacitorMainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
