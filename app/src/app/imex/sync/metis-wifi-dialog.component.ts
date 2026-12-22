@@ -20,10 +20,19 @@ const wifi = registerPlugin<{
   redeem(options: { code: string }): Promise<MetisWifiPairing>;
   pair(options: { url: string; ca: string; id: string }): Promise<void>;
   discover(): Promise<{ url?: string }>;
+  listWorkspaceHosts(): Promise<{
+    supported: boolean;
+    hosts: { id: string; label: string }[];
+  }>;
+  connectWorkspaceHost(options: { host: MetisWifiPairing }): Promise<MetisWifiPairing>;
+  reconnectWorkspaceHost(options: { id: string }): Promise<MetisWifiPairing>;
+  renameWorkspaceHost(options: { id: string; label: string }): Promise<void>;
+  disconnectWorkspaceHost(options: { id: string }): Promise<void>;
 }>('MetisWifi');
 
 const PAIR_ID = 'metis-wifi-paired-id';
 const PAIR_URL = 'metis-wifi-paired-url';
+const PAIR_WORKSPACE = 'metis-wifi-workspace-id';
 
 @Component({
   selector: 'metis-wifi-dialog',
@@ -33,6 +42,9 @@ const PAIR_URL = 'metis-wifi-paired-url';
     <mat-dialog-content>
       @if (host(); as pairing) {
         <p>Active profile: {{ pairing.profile || 'Default' }}</p>
+        @if (pairing.workspaceId) {
+          <p>Keep the phone connected to access this profile's shared workspace.</p>
+        }
         <p>Open Wi-Fi Sync on Android and scan this code.</p>
         <p>
           On Windows, allow Metis Wi-Fi Host through Windows Firewall for your current
@@ -43,6 +55,34 @@ const PAIR_URL = 'metis-wifi-paired-url';
           alt="Metis pairing QR code"
           style="display:block; width:min(420px, 100%); margin:auto; background:white"
         />
+      }
+      @if (!desktop && workspaceHosts().length) {
+        <h3>Paired PCs</h3>
+        @for (connection of workspaceHosts(); track connection.id) {
+          <div>
+            <button
+              mat-button
+              [disabled]="busy()"
+              (click)="connectSaved(connection.id)"
+            >
+              {{ connection.label }}
+            </button>
+            <button
+              mat-button
+              [disabled]="busy()"
+              (click)="renameConnection(connection)"
+            >
+              Rename
+            </button>
+            <button
+              mat-button
+              [disabled]="busy()"
+              (click)="disconnectConnection(connection.id)"
+            >
+              Remove
+            </button>
+          </div>
+        }
       }
       @if (status()) {
         <p role="status">{{ status() }}</p>
@@ -100,14 +140,63 @@ export class MetisWifiDialogComponent implements OnInit {
   readonly host = signal<MetisWifiHost | null>(null);
   readonly busy = signal(false);
   readonly status = signal('');
+  readonly workspaceHosts = signal<{ id: string; label: string }[]>([]);
+  readonly workspaceSupported = signal(false);
 
   ngOnInit(): void {
     if (this.desktop) {
       void this.openHost();
-    } else if (localStorage.getItem(PAIR_ID)) {
-      void this.reconnect();
     } else {
-      this.status.set('Scan the QR code displayed on Windows.');
+      void this.initializePhone();
+    }
+  }
+
+  private async initializePhone(): Promise<void> {
+    await this.refreshConnections();
+    if (localStorage.getItem(PAIR_ID) || this.workspaceHosts().length)
+      await this.reconnect();
+    else this.status.set('Scan the QR code displayed on Windows.');
+  }
+
+  private async refreshConnections(): Promise<void> {
+    try {
+      const result = await wifi.listWorkspaceHosts();
+      this.workspaceSupported.set(result.supported);
+      this.workspaceHosts.set(result.hosts);
+    } catch {
+      this.workspaceHosts.set([]);
+    }
+  }
+
+  async renameConnection(connection: { id: string; label: string }): Promise<void> {
+    const label = window.prompt('Name this PC', connection.label)?.trim();
+    if (!label) return;
+    try {
+      await wifi.renameWorkspaceHost({ id: connection.id, label });
+      await this.refreshConnections();
+    } catch {
+      this.status.set('Unable to rename the connection.');
+    }
+  }
+
+  async disconnectConnection(id: string): Promise<void> {
+    if (
+      !window.confirm(
+        'Disconnect this PC from the phone workspace? Scan its QR code again to reconnect.',
+      )
+    )
+      return;
+    try {
+      await wifi.disconnectWorkspaceHost({ id });
+      await this.refreshConnections();
+      if (localStorage.getItem(PAIR_ID) === id) {
+        this.config.updateSection('sync', { isEnabled: false });
+        localStorage.removeItem(PAIR_ID);
+        localStorage.removeItem(PAIR_URL);
+      }
+      this.status.set('PC disconnected.');
+    } catch {
+      this.status.set('Unable to disconnect the PC.');
     }
   }
 
@@ -131,10 +220,11 @@ export class MetisWifiDialogComponent implements OnInit {
   }
 
   async syncDesktop(): Promise<void> {
-    const host = this.host();
-    if (!host) return;
+    if (!this.host()) return;
     this.busy.set(true);
     try {
+      const host = await window.ea.startMetisWifiHost();
+      this.host.set(host);
       await this.configureAndSync(host);
     } catch {
       this.status.set('Sync could not start. Check the existing sync status and retry.');
@@ -173,8 +263,32 @@ export class MetisWifiDialogComponent implements OnInit {
         return;
       }
       if (!(await this.confirmPairing(pairing.id))) return;
-      await wifi.pair({ url: pairing.url, ca: pairing.ca, id: pairing.id });
-      await this.configureAndSync(pairing, true);
+      if (pairing.hubSupported && this.workspaceSupported()) {
+        if (
+          !pairing.workspaceId &&
+          !localStorage.getItem(PAIR_WORKSPACE) &&
+          !window.confirm(
+            'Use your phone as the shared sync workspace for this profile? Your existing Windows sync files will be retained.',
+          )
+        )
+          return;
+        const shared = await wifi.connectWorkspaceHost({ host: pairing });
+        await this.refreshConnections();
+        await this.configureAndSync(shared, true);
+      } else {
+        if (pairing.workspaceId) {
+          this.status.set('Phone workspace sync requires Android 9 or newer.');
+          return;
+        }
+        if (localStorage.getItem(PAIR_WORKSPACE)) {
+          this.status.set(
+            'Update Metis on this PC before connecting it to the phone workspace.',
+          );
+          return;
+        }
+        await wifi.pair({ url: pairing.url, ca: pairing.ca, id: pairing.id });
+        await this.configureAndSync(pairing, true);
+      }
     } catch {
       this.status.set(
         'Pairing failed. Open Wi-Fi Sync on Windows, allow the host through Windows Firewall on your trusted network, and scan its current code.',
@@ -188,6 +302,27 @@ export class MetisWifiDialogComponent implements OnInit {
     this.busy.set(true);
     this.status.set('Finding your Windows device…');
     try {
+      const saved = this.workspaceHosts();
+      if (saved.length) {
+        const previous = localStorage.getItem(PAIR_ID);
+        const ordered = [...saved].sort(
+          (a, b) => Number(b.id === previous) - Number(a.id === previous),
+        );
+        for (const connection of ordered) {
+          let pairing: MetisWifiPairing;
+          try {
+            pairing = await wifi.reconnectWorkspaceHost({ id: connection.id });
+          } catch {
+            continue;
+          }
+          await this.configureAndSync(pairing, true);
+          return;
+        }
+        this.status.set(
+          'No paired PC was found. Open Wi-Fi Sync on a PC connected to this network.',
+        );
+        return;
+      }
       const pairingId = localStorage.getItem(PAIR_ID);
       const current = await this.manager.getProviderConfig(SyncProviderId.WebDAV);
       if (
@@ -221,20 +356,46 @@ export class MetisWifiDialogComponent implements OnInit {
     }
   }
 
+  async connectSaved(id: string): Promise<void> {
+    this.busy.set(true);
+    this.status.set('Connecting to the selected PC…');
+    try {
+      const pairing = await wifi.reconnectWorkspaceHost({ id });
+      await this.configureAndSync(pairing, true);
+    } catch {
+      this.status.set('Unable to connect. Open Wi-Fi Sync on the selected PC and retry.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
   private async configureAndSync(
     pairing: Pick<
       MetisWifiPairing,
-      'id' | 'url' | 'userName' | 'password' | 'encryptKey'
+      'id' | 'url' | 'userName' | 'password' | 'encryptKey' | 'workspaceId'
     >,
     confirmed = false,
   ): Promise<void> {
     const current = this.config.sync();
-    if (!confirmed && !(await this.confirmPairing(pairing.id))) return;
+    if (
+      !confirmed &&
+      pairing.workspaceId &&
+      localStorage.getItem(PAIR_WORKSPACE) !== pairing.workspaceId
+    ) {
+      if (
+        !window.confirm(
+          'Connect this profile to the phone workspace? Keep a backup before merging existing data.',
+        )
+      )
+        return;
+    } else if (!confirmed && !(await this.confirmPairing(pairing.id))) return;
     await this.manager.setProviderConfig(SyncProviderId.WebDAV, {
       baseUrl: pairing.url,
       userName: pairing.userName,
       password: pairing.password,
-      syncFolderPath: '/super-productivity',
+      syncFolderPath: pairing.workspaceId
+        ? `/metis-hub/${pairing.workspaceId}/super-productivity`
+        : '/super-productivity',
       encryptKey: pairing.encryptKey,
       isEncryptionEnabled: true,
     });
@@ -248,6 +409,8 @@ export class MetisWifiDialogComponent implements OnInit {
     });
     localStorage.setItem(PAIR_ID, pairing.id);
     localStorage.setItem(PAIR_URL, pairing.url);
+    if (pairing.workspaceId) localStorage.setItem(PAIR_WORKSPACE, pairing.workspaceId);
+    else localStorage.removeItem(PAIR_WORKSPACE);
     this.status.set('Synchronizing…');
     await firstValueFrom(
       this.manager.isProviderReady$.pipe(

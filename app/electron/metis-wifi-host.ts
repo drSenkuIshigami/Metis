@@ -1,6 +1,7 @@
 import { app, ipcMain } from 'electron';
 import { ChildProcess, spawn } from 'node:child_process';
 import { createHash, X509Certificate } from 'node:crypto';
+import { request } from 'node:https';
 import { access, cp, readFile, rm, writeFile } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
@@ -175,10 +176,62 @@ const startHost = (): Promise<MetisWifiHost> => {
   return pending;
 };
 
+// A phone can register its canonical workspace after the QR code was rendered.
+// Refresh the host metadata immediately before the desktop starts a sync.
+const refreshWorkspace = async (pairing: MetisWifiHost): Promise<MetisWifiHost> => {
+  if (!pairing.hubSupported) return pairing;
+  const url = new URL('metis-relay/status', pairing.url);
+  const ca = new X509Certificate(Buffer.from(pairing.ca, 'base64')).toString();
+  return new Promise((resolve, reject) => {
+    const req = request(
+      url,
+      {
+        ca,
+        timeout: 5000,
+        headers: {
+          Authorization: `Basic ${Buffer.from(`metis:${pairing.password}`).toString('base64')}`,
+        },
+      },
+      (response) => {
+        let body = '';
+        response.setEncoding('utf8');
+        response.on('data', (chunk: string) => {
+          body += chunk;
+          if (body.length > 8192) req.destroy(new Error('Invalid workspace response.'));
+        });
+        response.on('end', () => {
+          try {
+            if (response.statusCode !== 200)
+              throw new Error('Unable to check phone workspace.');
+            const status = JSON.parse(body) as Pick<
+              MetisWifiHost,
+              'workspaceId' | 'encryptKey'
+            >;
+            if (
+              status.workspaceId &&
+              (!/^[a-f0-9]{32}$/.test(status.workspaceId) ||
+                !/^[A-Za-z0-9_-]{40,128}$/.test(status.encryptKey))
+            )
+              throw new Error('Invalid workspace response.');
+            const updated = { ...pairing, ...(status.workspaceId ? status : {}) };
+            if (host?.id === pairing.id) host = updated;
+            resolve(updated);
+          } catch (error) {
+            reject(error);
+          }
+        });
+      },
+    );
+    req.on('error', reject);
+    req.on('timeout', () => req.destroy(new Error('Unable to check phone workspace.')));
+    req.end();
+  });
+};
+
 export const initMetisWifiHost = (): void => {
-  ipcMain.handle('METIS_WIFI_HOST', (event) => {
+  ipcMain.handle('METIS_WIFI_HOST', async (event) => {
     if (event.senderFrame !== event.sender.mainFrame) throw new Error('Invalid sender.');
-    return startHost();
+    return refreshWorkspace(await startHost());
   });
   app.on('before-quit', () => child?.kill());
 };

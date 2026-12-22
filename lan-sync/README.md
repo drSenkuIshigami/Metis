@@ -1,10 +1,24 @@
 # Metis Wi-Fi sync test
 
+## Multi-PC phone workspace (development builds)
+
+Each Metis profile can have its own phone workspace. The phone holds the canonical encrypted sync files and remembers the approved Windows PCs. A Windows host forwards requests to that workspace while the phone is connected. PCs can continue to work offline, then sync when the phone is available on the same local network.
+
+1. Install matching new builds on Windows and Android 9 or newer. Create matching profile names under **Settings → General → Local Security → Profiles**. Keep existing data in the Default profile or export a backup before changing its sync connection.
+2. On the first Windows PC, open Wi-Fi Sync in the desired profile. On Android, select that profile and scan its QR code. Confirm creation of the shared phone workspace.
+3. Sync Android and then select **Sync now** on Windows. Sync Android again after Windows changes. Review any initial conflict prompt before choosing how to combine existing information. The previous Windows sync files remain in their original directory.
+4. Open the same profile on a second Windows PC, scan its QR code once from the phone, and sync each device. Both PCs now use the phone's same workspace and encryption key. Windows hosts retain separate pairing credentials.
+5. On later visits, open Wi-Fi Sync on the Windows PC and select **Find and sync** or its remembered connection on the phone. You can rename connections to Home PC and Office PC, or remove a connection from the phone. To reconnect a removed PC, scan its QR code again.
+
+For personal and work separation, pair the Personal profile only with the home PC and the Work profile with both PCs. For shared family PCs, create a separate profile per person and pair only that person's phone. Local passwords and database encryption are configured independently for every profile. Switching profiles closes the Android app so its WebView and native stores can reopen in the selected profile.
+
+Existing legacy Wi-Fi pairings remain available. Scan the updated Windows QR code again to opt into the phone workspace. During multi-PC synchronization, keep the phone open in the active profile and connected to the local network. A disconnected phone causes the Windows sync request to fail safely until the connection returns. No sync data is sent to a cloud service.
+
 ## Integrated pairing
 
 Build both apps with `Build-Metis.bat` and install the new APK over the previous Metis APK. Connect both devices to the same Wi-Fi or hotspot. Select the Wi-Fi icon in the Windows Metis header to start its local host, then select **Sync now**. In Android Metis, select the Wi-Fi icon and **Scan QR code**. Scan the code shown in Windows. The compact QR contains a host address, a secret pairing token, and a TLS certificate fingerprint. Android verifies the fingerprint before requesting the sync credentials over HTTPS. Keep the QR private and scan it only on your own device.
 
-Transfer only the newly built `Phase-0/Metis.exe` to another 64-bit Windows PC. The package includes the Wi-Fi host and its Python runtime, and Metis automatically copies that host to a stable location under its own Windows user data directory on first use. No system Python or extra files are required. Allow the Windows Firewall prompt for the current trusted network if it appears. If the prompt was previously denied, use Windows Security > Firewall & network protection > Allow an app through firewall, add the `metis-wifi-host.exe` in Metis’s `wifi-host-runtime` user-data folder and allow it on the trusted network profile. Wi-Fi pairing must be performed again when using another PC. For subsequent syncs, open Wi-Fi Sync on Windows and select the Wi-Fi icon on Android. The paired phone searches the local network and verifies the saved CA before connecting. Scanning another QR code is available if discovery is unavailable.
+Transfer only the newly built `Phase-0/Metis.exe` to another 64-bit Windows PC. The package includes the Wi-Fi host and its Python runtime, and Metis automatically copies that host to a stable location under its own Windows user data directory on first use. No system Python or extra files are required. Allow the Windows Firewall prompt for the current trusted network if it appears. If the prompt was previously denied, use Windows Security > Firewall & network protection > Allow an app through firewall, add the `metis-wifi-host.exe` in Metis’s `wifi-host-runtime` user-data folder and allow it on the trusted network profile. Each new PC requires its own QR pairing. For subsequent syncs, open Wi-Fi Sync on Windows and select the Wi-Fi icon on Android. The paired phone searches the local network and verifies the saved CA before connecting. Scanning another QR code is available if discovery is unavailable.
 
 The integrated host uses a separate sync folder in the Windows app's user-data directory. When switching from the manual test host, confirm the change and review any initial sync conflict prompt before selecting which data to retain.
 
