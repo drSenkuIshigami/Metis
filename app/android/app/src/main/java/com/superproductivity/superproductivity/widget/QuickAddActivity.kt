@@ -60,6 +60,11 @@ class QuickAddActivity : AppCompatActivity() {
     private fun save() {
         // A double tap (button + IME action) must not save the title twice.
         if (isFinishing) return
+        val widgetId = intent.getIntExtra(EXTRA_WIDGET_ID, -1)
+        if (widgetId >= 0 && !WidgetProfileSelection.matchesActive(this, widgetId)) {
+            openProtectedApp()
+            return
+        }
         if (WidgetPrivacy.isHidden(this)) {
             openProtectedApp()
             return

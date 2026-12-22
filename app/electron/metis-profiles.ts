@@ -1,6 +1,6 @@
 import { app, ipcMain } from 'electron';
 import { mkdirSync, readFileSync, renameSync, writeFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { quitApp } from './various-shared';
 import { getWin } from './main-window';
 
@@ -8,8 +8,9 @@ const supported =
   process.platform === 'win32' &&
   !process.argv.some((arg) => arg.includes('--user-data-dir='));
 const root = app.getPath('userData');
-const directory = join(root, 'metis-profiles');
-const selectionFile = join(root, 'metis-active-profile');
+// Keep named profiles outside the default profile's renderer-accessible data root.
+const directory = join(dirname(root), `${basename(root)}-profiles`);
+const selectionFile = join(directory, 'active-profile');
 const defaultProfile = 'Default';
 const validName = (name: unknown): name is string =>
   typeof name === 'string' &&
@@ -21,6 +22,7 @@ export const getActiveMetisProfile = (): string => active;
 
 export const applyMetisProfile = (): void => {
   if (!supported) return;
+  mkdirSync(directory, { recursive: true });
   try {
     const selected = readFileSync(selectionFile, 'utf8').trim();
     if (!validName(selected)) throw new Error('Invalid active Metis profile.');

@@ -100,6 +100,9 @@ object BackgroundSyncCredentialStore {
             try {
                 createEncryptedPrefs(context)
             } catch (e2: Exception) {
+                // Dynamically named profile stores are outside the legacy backup exclusion.
+                // Keep their credentials encrypted even when Android's keystore is unavailable.
+                if (MetisProfileStorage.active != "Default") throw e2
                 // Fallback to standard SharedPreferences if KeyStore is broken
                 Log.w(TAG, "EncryptedSharedPreferences unavailable, falling back to standard", e2)
                 context.applicationContext.getSharedPreferences(MetisProfileStorage.name(PREFS_NAME), Context.MODE_PRIVATE)

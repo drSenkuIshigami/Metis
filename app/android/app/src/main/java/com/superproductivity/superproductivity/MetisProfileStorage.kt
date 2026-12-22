@@ -12,7 +12,7 @@ internal object MetisProfileStorage {
     private const val DEFAULT = "Default"
     var active: String = DEFAULT
         private set
-    var switching = false
+    @Volatile var switching = false
         private set
     private val validName = Regex("[A-Za-z0-9][A-Za-z0-9 _-]{0,39}")
     val supported: Boolean get() = Build.VERSION.SDK_INT >= 28

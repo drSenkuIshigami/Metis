@@ -101,6 +101,9 @@ export class LocalSecuritySettingsComponent implements OnInit {
       return;
     await this.run(async () => {
       await this.persistPendingData();
+      if (this.hydration.isInSyncWindow() || this.tasks.currentTaskId()) {
+        throw new Error('Finish sync and pause time tracking before switching profiles.');
+      }
       if (window.ea) {
         await window.ea.switchMetisProfile(name.trim());
       } else if (IS_ANDROID_WEB_VIEW && androidInterface.switchMetisProfile) {
