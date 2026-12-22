@@ -127,6 +127,7 @@ export class UpdateCheckService {
       action: {
         label: T.APP.B_UPDATE_AVAILABLE.DOWNLOAD,
         fn: () => {
+          if (localNetworkOnly() === true) return;
           this._rememberVersion(versionTag);
           if (window.ea) window.ea.openExternalUrl(DOWNLOAD_PAGE_URL);
           else void Browser.open({ url: DOWNLOAD_PAGE_URL });
