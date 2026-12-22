@@ -421,6 +421,18 @@ const showLockScreen = (config: LocalSecurityConfig, startup: boolean): Promise<
     document.body.append(screen);
     bio.hidden = !android || !config.biometric;
     let busy = false;
+    let automaticBiometricAttempted = false;
+    const promptOnResume = (): void => {
+      if (
+        document.visibilityState === 'visible' &&
+        !bio.hidden &&
+        !automaticBiometricAttempted &&
+        !busy
+      ) {
+        automaticBiometricAttempted = true;
+        void unlock(true);
+      }
+    };
     const unlock = async (useBiometric: boolean): Promise<void> => {
       if (busy) return;
       busy = true;
@@ -442,6 +454,7 @@ const showLockScreen = (config: LocalSecurityConfig, startup: boolean): Promise<
           status.textContent = 'Updating local database protection…';
         }
         await finishUnlock(config, key, startup);
+        document.removeEventListener('visibilitychange', promptOnResume);
         screen.remove();
         background.forEach((element, index) => {
           element.inert = previousInert[index];
@@ -469,11 +482,15 @@ const showLockScreen = (config: LocalSecurityConfig, startup: boolean): Promise<
       event.preventDefault();
       void unlock(false);
     });
-    bio.addEventListener('click', () => void unlock(true));
+    bio.addEventListener('click', () => {
+      automaticBiometricAttempted = true;
+      void unlock(true);
+    });
     screen.addEventListener('keydown', (event) => event.stopPropagation());
+    if (!bio.hidden) document.addEventListener('visibilitychange', promptOnResume);
     if (startup && !bio.hidden) {
       // Prompt once on cold launch; cancellation leaves the password and retry button available.
-      void unlock(true);
+      promptOnResume();
     } else {
       input.focus();
     }
