@@ -1,0 +1,31 @@
+# Selective synchronization design
+
+This is the remaining v0.3.0 development item. Current Wi-Fi workspaces still synchronize the full selected profile. A named PC connection currently carries no project or plugin filtering guarantee.
+
+## Target model
+
+Keep user/profile isolation independent of synchronization. Each target has a stable random ID, user-visible name, paired device identity, scope revision and a set of selected project and synced-plugin IDs. Device credentials and filter preferences are local to the owning profile.
+
+Each target needs its own encrypted sync data and key. A restricted target must never obtain the encryption key or unrestricted workspace files for the complete profile. A different folder on the same unrestricted server is insufficient access control unless every request is authorized against that target.
+
+## Data projection
+
+- Include selected projects, their complete nested task trees, project notes, task attachments stored in supported synced records, and the dependent records necessary for scheduling and task integrity.
+- Define explicit handling for cross-project tags, dependencies, Today ordering, repeat configurations, archived tasks and shared references. Do not include unrelated tasks simply because they share a tag.
+- Include synced plugin records only for explicitly selected plugin IDs. Preserve local-only plugin preferences, credentials and plugin installation decisions on the device.
+- Filter before serialization and encryption. Filtering the UI after downloading the complete workspace exposes excluded data to the target device.
+
+## Bidirectional reconciliation
+
+Maintain independent delivery acknowledgment and causal state for each target. Filtered snapshots, incremental operations, archive partitions and recovery snapshots must use the same scope. A target may write only entities within its authorized scope. Changes that cross project boundaries require an explicit mapping policy.
+
+Changing scope requires a new revision and reconciliation: adding a project imports its current state, and removing a project revokes its target access without deleting the source project. Old queued operations from a superseded scope must be rejected. Removing a project from a target cannot revoke copies that the target previously exported or backed up.
+
+## Required focused tests
+
+- Personal and work projects coexist locally, but the Work-only target never receives Personal entities in a snapshot, operation tail, archive or recovery file.
+- A project with deeply nested tasks, tags, recurrence and notes synchronizes within the selected scope.
+- An excluded plugin's records never reach the target, and included plugin changes propagate in both directions.
+- Add and remove a project from an existing target while either device is offline, then reconnect without deleting source data or resurrecting removed target records.
+- Two targets edit an included project concurrently, and their changes converge while excluded projects remain private.
+- A stale target credential or scope revision cannot request another scope or its full profile snapshot.
