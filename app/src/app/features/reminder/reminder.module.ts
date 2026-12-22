@@ -1,4 +1,5 @@
 import { inject, NgModule } from '@angular/core';
+import { isLocalAppLocked } from '../../core/local-security/local-security';
 import { CommonModule } from '@angular/common';
 import { ReminderService } from './reminder.service';
 import { MatDialog } from '@angular/material/dialog';
@@ -140,6 +141,10 @@ export class ReminderModule {
         ),
       )
       .subscribe((reminders: TaskWithReminderData[]) => {
+        if (isLocalAppLocked()) {
+          this._showNotification(reminders);
+          return;
+        }
         const now = Date.now();
         const overdueReminders = reminders.filter(
           (r) => r.reminderData?.remindAt && r.reminderData.remindAt < now,

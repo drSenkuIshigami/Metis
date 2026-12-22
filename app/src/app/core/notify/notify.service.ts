@@ -7,6 +7,8 @@ import { TranslateService } from '@ngx-translate/core';
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- grandfathered layer-boundary debt
 import { UiHelperService } from '../../features/ui-helper/ui-helper.service';
 import { Log } from '../log';
+import { isLocalAppLocked } from '../local-security/local-security';
+import { notificationPrivacy } from '../local-security/notification-privacy';
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports -- grandfathered layer-boundary debt
 import { generateNotificationId } from '../../features/android/android-notification-id.util';
 import { CapacitorNotificationService } from '../platform/capacitor-notification.service';
@@ -31,6 +33,12 @@ export class NotifyService {
   }
 
   async notify(options: NotifyModel): Promise<Notification | undefined> {
+    if (isLocalAppLocked()) {
+      if (notificationPrivacy() === 'silent') return;
+      if (notificationPrivacy() === 'unlock') {
+        options = { title: 'Metis', body: 'Unlock Metis to view your notification.' };
+      }
+    }
     const title =
       options.title &&
       this._translateService.instant(options.title, options.translateParams);

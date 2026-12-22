@@ -8,6 +8,7 @@ import {
   migrateLocalDatabase,
 } from './local-database-migration';
 import { setLocalDatabaseKey } from './local-record-encryption';
+import { updateNotificationLock } from './notification-privacy';
 
 export type LocalCredentialKind = 'password' | 'pin';
 export type LocalEncryptionMode = 'off' | 'on' | 'encrypting' | 'decrypting' | 'remove';
@@ -85,7 +86,10 @@ const writeConfig = async (config: LocalSecurityConfig | null): Promise<void> =>
     db.close();
   }
   configState.set(config);
-  if (!config) setWidgetPrivacy(false);
+  if (!config) {
+    setWidgetPrivacy(false);
+    updateNotificationLock(false);
+  }
 };
 
 const seal = (
@@ -330,6 +334,7 @@ const finishUnlock = async (
 const showLockScreen = (config: LocalSecurityConfig, startup: boolean): Promise<void> =>
   new Promise((resolve) => {
     lockedState.set(true);
+    updateNotificationLock(true);
     void window.ea?.setMetisLocalSecurityLocked?.(true).catch(() => undefined);
     const screen = document.createElement('div');
     screen.className = 'metis-lock-screen';
@@ -442,6 +447,7 @@ const showLockScreen = (config: LocalSecurityConfig, startup: boolean): Promise<
           element.inert = previousInert[index];
         });
         lockedState.set(false);
+        updateNotificationLock(false);
         void window.ea?.setMetisLocalSecurityLocked?.(false).catch(() => undefined);
         lastActivity = Date.now();
         resolve();
@@ -488,6 +494,7 @@ export const prepareLocalSecurity = async (): Promise<void> => {
     setWidgetPrivacy(true);
     const config = await readConfig();
     configState.set(config);
+    updateNotificationLock(!!config && (config.lockOnStartup || config.encryption !== 'off'));
     if (!config) {
       if (await hasEncryptedLocalDatabase())
         throw new Error(

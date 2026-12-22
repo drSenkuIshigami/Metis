@@ -195,6 +195,24 @@ object ReminderNotificationHelper {
         isOngoing: Boolean = false
     ) {
         createChannels(context)
+        val privacy = com.superproductivity.superproductivity.MetisNotificationPrivacy.mode(context)
+        if (privacy == "silent") return
+        if (privacy == "unlock") {
+            val intent = Intent(context, CapacitorMainActivity::class.java)
+            val open = PendingIntent.getActivity(context, notificationId, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val notification = NotificationCompat.Builder(context, CHANNEL_ID_REGULAR)
+                .setSmallIcon(R.drawable.ic_stat_sp)
+                .setContentTitle("Metis")
+                .setContentText("Unlock Metis to view your reminder")
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .build()
+            try { NotificationManagerCompat.from(context).notify(notificationId, notification) }
+            catch (e: SecurityException) { Log.w(TAG, "Notification permission unavailable", e) }
+            return
+        }
 
         val channelId = if (useAlarmStyle) CHANNEL_ID_ALARM else CHANNEL_ID_REGULAR
 

@@ -26,6 +26,14 @@
     screen capture protection is enabled.
   </p>
 }
+<mat-form-field appearance="outline">
+  <mat-label>Notifications while locked</mat-label>
+  <mat-select [value]="notificationPrivacy()" (selectionChange)="setNotificationPrivacy($event.value, false)">
+    <mat-option value="visible">Visible</mat-option>
+    <mat-option value="unlock">Unlock to view</mat-option>
+    <mat-option value="silent">Silent</mat-option>
+  </mat-select>
+</mat-form-field>
 @if (networkPolicySupported) {
   <h3>Network access</h3>
   <mat-checkbox

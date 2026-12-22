@@ -668,6 +668,11 @@ class JavaScriptInterface(
     }
 
     @JavascriptInterface
+    fun setNotificationPrivacy(mode: String, locked: Boolean) {
+        com.superproductivity.superproductivity.MetisNotificationPrivacy.update(activity, mode, locked)
+    }
+
+    @JavascriptInterface
     fun setWidgetPrivacyProtected(enabled: Boolean): Boolean {
         return try {
             com.superproductivity.superproductivity.widget.WidgetPrivacy.setProtected(activity, enabled)
