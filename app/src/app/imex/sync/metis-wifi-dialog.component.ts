@@ -13,6 +13,7 @@ import { SyncProviderManager } from '../../op-log/sync-providers/provider-manage
 import { SyncProviderId } from '../../op-log/sync-exports';
 import { SyncWrapperService } from './sync-wrapper.service';
 import { IS_ELECTRON } from '../../app.constants';
+import { androidInterface } from '../../features/android/android-interface';
 
 const wifi = registerPlugin<{
   scan(): Promise<{ text?: string }>;
@@ -31,6 +32,7 @@ const PAIR_URL = 'metis-wifi-paired-url';
     <h2 mat-dialog-title>Wi-Fi Sync</h2>
     <mat-dialog-content>
       @if (host(); as pairing) {
+        <p>Active profile: {{ pairing.profile || 'Default' }}</p>
         <p>Open Wi-Fi Sync on Android and scan this code.</p>
         <p>
           On Windows, allow Metis Wi-Fi Host through Windows Firewall for your current
@@ -161,6 +163,15 @@ export class MetisWifiDialogComponent implements OnInit {
         typeof pairing.url !== 'string'
       )
         throw new Error('Invalid pairing');
+      const localProfile = androidInterface.getMetisProfiles
+        ? (JSON.parse(androidInterface.getMetisProfiles()).active as string)
+        : 'Default';
+      if ((pairing.profile || 'Default').toLowerCase() !== localProfile.toLowerCase()) {
+        this.status.set(
+          'Select the matching profile on Windows and Android before pairing.',
+        );
+        return;
+      }
       if (!(await this.confirmPairing(pairing.id))) return;
       await wifi.pair({ url: pairing.url, ca: pairing.ca, id: pairing.id });
       await this.configureAndSync(pairing, true);

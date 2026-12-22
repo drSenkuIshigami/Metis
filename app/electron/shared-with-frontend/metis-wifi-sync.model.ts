@@ -1,6 +1,7 @@
 export interface MetisWifiPairing {
   v: 1;
   id: string;
+  profile?: string;
   url: string;
   userName: string;
   password: string;

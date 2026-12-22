@@ -17,6 +17,8 @@ const validName = (name: unknown): name is string =>
   !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(name);
 let active = defaultProfile;
 
+export const getActiveMetisProfile = (): string => active;
+
 export const applyMetisProfile = (): void => {
   if (!supported) return;
   try {

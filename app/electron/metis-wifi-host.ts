@@ -5,6 +5,7 @@ import { access, cp, readFile, rm, writeFile } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { MetisWifiHost } from './shared-with-frontend/metis-wifi-sync.model';
+import { getActiveMetisProfile } from './metis-profiles';
 
 let child: ChildProcess | undefined;
 let pending: Promise<MetisWifiHost> | undefined;
@@ -98,7 +99,14 @@ const spawnHost = async (nextAddress: string): Promise<MetisWifiHost> => {
   const executable = await prepareHostExecutable();
   const processHandle = spawn(
     executable,
-    ['--state', join(app.getPath('userData'), 'wifi-sync'), '--address', nextAddress],
+    [
+      '--state',
+      join(app.getPath('userData'), 'wifi-sync'),
+      '--address',
+      nextAddress,
+      '--profile',
+      getActiveMetisProfile(),
+    ],
     { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
   );
   child = processHandle;

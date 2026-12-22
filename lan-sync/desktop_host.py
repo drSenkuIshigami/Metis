@@ -58,6 +58,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--address", type=ipaddress.IPv4Address, required=True)
+    parser.add_argument("--profile", default="Default")
     args = parser.parse_args()
     args.state.mkdir(parents=True, exist_ok=True)
     credentials_file = args.state / "credentials.json"
@@ -75,7 +76,7 @@ def main():
     public_ca = ca.read_bytes()
     device_id = hashlib.sha256(public_ca).hexdigest()
     url = f"https://{args.address}:2347/"
-    pairing = {"v": 1, "id": device_id, "url": url, "userName": "metis",
+    pairing = {"v": 1, "id": device_id, "url": url, "userName": "metis", "profile": args.profile,
                "ca": base64.b64encode(public_ca).decode(), **credentials}
     endpoint.pairing = pairing
     leaf = x509.load_pem_x509_certificate((args.state / "server.pem").read_bytes())
