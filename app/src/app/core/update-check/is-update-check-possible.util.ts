@@ -1,4 +1,5 @@
 import { IS_ELECTRON } from '../../app.constants';
+import { Capacitor } from '@capacitor/core';
 import { DistChannel } from '../../util/get-app-version-str';
 
 /**
@@ -23,7 +24,7 @@ export const isUpdateCheckPossible = (): boolean => {
   if (!IS_ELECTRON) {
     // Mobile builds update via their stores; the web app updates via the
     // service worker (InitialPwaUpdateCheckService).
-    return false;
+    return Capacitor.getPlatform() === 'android';
   }
   const channel = window.ea?.getDistChannel?.();
   return !channel || !SELF_UPDATING_CHANNELS.includes(channel);

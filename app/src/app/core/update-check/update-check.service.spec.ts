@@ -11,10 +11,10 @@ import { BannerService } from '../banner/banner.service';
 import { BannerId, Banner } from '../banner/banner.model';
 import { SnackService } from '../snack/snack.service';
 import { LS } from '../persistence/storage-keys.const';
-import { environment } from '../../../environments/environment';
+import { METIS_VERSION } from '../../../environments/metis-version';
 
 const RELEASES_API_URL =
-  'https://api.github.com/repos/super-productivity/super-productivity/releases/latest';
+  'https://api.github.com/repos/drSenkuIshigami/Metis/releases/latest';
 
 describe('UpdateCheckService', () => {
   let service: UpdateCheckService;
@@ -69,7 +69,7 @@ describe('UpdateCheckService', () => {
     });
 
     it('should do nothing when already on the latest version', async () => {
-      await checkAndRespond({ tag_name: `v${environment.version}` });
+      await checkAndRespond({ tag_name: `v${METIS_VERSION}` });
       expect(bannerService.open).not.toHaveBeenCalled();
       expect(snackService.open).not.toHaveBeenCalled();
     });
@@ -81,7 +81,7 @@ describe('UpdateCheckService', () => {
 
     it('should show an up-to-date snack for a user-triggered check', async () => {
       await checkAndRespond(
-        { tag_name: `v${environment.version}` },
+        { tag_name: `v${METIS_VERSION}` },
         { isUserTriggered: true },
       );
       expect(snackService.open).toHaveBeenCalledWith(
@@ -183,7 +183,7 @@ describe('UpdateCheckService', () => {
       banner.action?.fn();
       expect(localStorage.getItem(LS.UPDATE_CHECK_DISMISSED_VERSION)).toBe('v99.0.0');
       expect(openExternalUrl).toHaveBeenCalledWith(
-        'https://super-productivity.com/download/',
+        'https://github.com/drSenkuIshigami/Metis/releases/latest',
       );
     });
 
