@@ -34,6 +34,8 @@ class ReminderActionReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        if ((intent.getStringExtra("METIS_PROFILE") ?: "Default") !=
+            com.superproductivity.superproductivity.MetisProfileStorage.active) return
         val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
         val reminderId = intent.getStringExtra(EXTRA_REMINDER_ID) ?: return
         val relatedId = intent.getStringExtra(EXTRA_RELATED_ID) ?: return

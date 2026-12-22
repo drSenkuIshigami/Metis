@@ -26,6 +26,11 @@ class QuickAddActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if ((intent.getStringExtra("METIS_PROFILE") ?: "Default") !=
+            com.superproductivity.superproductivity.MetisProfileStorage.active) {
+            openProtectedApp()
+            return
+        }
         if (WidgetPrivacy.isHidden(this)) {
             openProtectedApp()
             return

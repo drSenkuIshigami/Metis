@@ -103,6 +103,7 @@ object ReminderNotificationHelper {
 
         val intent = Intent(context, ReminderAlarmReceiver::class.java).apply {
             action = ReminderAlarmReceiver.ACTION_SHOW_REMINDER
+            putExtra("METIS_PROFILE", com.superproductivity.superproductivity.MetisProfileStorage.active)
             putExtra(ReminderAlarmReceiver.EXTRA_NOTIFICATION_ID, notificationId)
             putExtra(ReminderAlarmReceiver.EXTRA_REMINDER_ID, reminderId)
             putExtra(ReminderAlarmReceiver.EXTRA_RELATED_ID, relatedId)
@@ -169,7 +170,7 @@ object ReminderNotificationHelper {
         return alarms.size
     }
 
-    fun cancelReminder(context: Context, notificationId: Int) {
+    fun cancelReminder(context: Context, notificationId: Int, preserveRecord: Boolean = false) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(context, ReminderAlarmReceiver::class.java).apply {
             action = ReminderAlarmReceiver.ACTION_SHOW_REMINDER
@@ -180,7 +181,7 @@ object ReminderNotificationHelper {
         )
         alarmManager.cancel(pendingIntent)
         NotificationManagerCompat.from(context).cancel(notificationId)
-        ReminderAlarmStore.remove(context, notificationId)
+        if (!preserveRecord) ReminderAlarmStore.remove(context, notificationId)
     }
 
     fun showNotification(
@@ -200,6 +201,7 @@ object ReminderNotificationHelper {
         // Tapping notification opens app with task ID
         val contentIntent = Intent(context, CapacitorMainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("METIS_PROFILE", com.superproductivity.superproductivity.MetisProfileStorage.active)
             putExtra("REMINDER_TASK_ID", relatedId)
             putExtra("REMINDER_TYPE", reminderType)
         }
@@ -243,6 +245,7 @@ object ReminderNotificationHelper {
         // Done action - handled by BroadcastReceiver, queues task ID
         val doneIntent = Intent(context, ReminderActionReceiver::class.java).apply {
             action = ReminderActionReceiver.ACTION_DONE
+            putExtra("METIS_PROFILE", com.superproductivity.superproductivity.MetisProfileStorage.active)
             putExtra(ReminderActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
             putExtra(ReminderActionReceiver.EXTRA_REMINDER_ID, reminderId)
             putExtra(ReminderActionReceiver.EXTRA_RELATED_ID, relatedId)
@@ -259,6 +262,7 @@ object ReminderNotificationHelper {
         // Snooze 10m - handled by BroadcastReceiver, no app needed
         val snoozeIntent = Intent(context, ReminderActionReceiver::class.java).apply {
             action = ReminderActionReceiver.ACTION_SNOOZE
+            putExtra("METIS_PROFILE", com.superproductivity.superproductivity.MetisProfileStorage.active)
             putExtra(ReminderActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
             putExtra(ReminderActionReceiver.EXTRA_REMINDER_ID, reminderId)
             putExtra(ReminderActionReceiver.EXTRA_RELATED_ID, relatedId)
@@ -275,6 +279,7 @@ object ReminderNotificationHelper {
         // Snooze 1h - handled by BroadcastReceiver, no app needed
         val snooze1hIntent = Intent(context, ReminderActionReceiver::class.java).apply {
             action = ReminderActionReceiver.ACTION_SNOOZE_1H
+            putExtra("METIS_PROFILE", com.superproductivity.superproductivity.MetisProfileStorage.active)
             putExtra(ReminderActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
             putExtra(ReminderActionReceiver.EXTRA_REMINDER_ID, reminderId)
             putExtra(ReminderActionReceiver.EXTRA_RELATED_ID, relatedId)

@@ -39,14 +39,20 @@ internal object MetisProfileStorage {
     fun status(context: Context): String = JSONObject().put("supported", supported)
         .put("active", active).put("profiles", JSONArray(profiles(context))).toString()
 
-    @Synchronized
-    fun selectForNextLaunch(context: Context, requested: String) {
+    fun resolve(context: Context, requested: String): String {
         require(supported && validName.matches(requested))
         val names = profiles(context)
         val selected = names.firstOrNull { it.equals(requested, ignoreCase = true) } ?: requested
-        if (selected == active) return
         val suffix = selected.replace(' ', '_').lowercase(java.util.Locale.ROOT)
         require(names.none { it != selected && it.replace(' ', '_').lowercase(java.util.Locale.ROOT) == suffix })
+        return selected
+    }
+
+    @Synchronized
+    fun selectForNextLaunch(context: Context, requested: String) {
+        val selected = resolve(context, requested)
+        if (selected == active) return
+        val names = profiles(context)
         check(registry(context).edit().putString("active", selected)
             .putString("names", JSONArray((names + selected).distinct().filter { it != DEFAULT }).toString()).commit())
         switching = true

@@ -431,6 +431,8 @@ class CapacitorMainActivity : BridgeActivity() {
 
     /** Called by the web app once its bundle has initialised, including after a reload. */
     fun onFrontendReady() {
+        com.superproductivity.superproductivity.widget.WidgetPrivacy.refresh(this)
+        com.superproductivity.superproductivity.service.ReminderNotificationHelper.rescheduleAllFromStore(this)
         // A web-side reload (e.g. language change, PWA update, sync-conflict
         // recovery — all do window.location.reload()) re-runs the bundle and
         // re-enters here, but it also wipes the inline --android-status-bar-overlap
@@ -443,6 +445,8 @@ class CapacitorMainActivity : BridgeActivity() {
     }
 
     private fun handleIntent(intent: Intent) {
+        val profile = intent.getStringExtra("METIS_PROFILE")
+        if (profile != null && profile != MetisProfileStorage.active) return
         Log.d("SP_INTENT", "handleIntent action: ${intent.action} type: ${intent.type}")
 
         // Handle reminder notification tap

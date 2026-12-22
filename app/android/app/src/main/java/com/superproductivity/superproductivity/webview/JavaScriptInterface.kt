@@ -631,6 +631,40 @@ class JavaScriptInterface(
     }
 
     @JavascriptInterface
+    fun getMetisProfiles(): String = com.superproductivity.superproductivity.MetisProfileStorage.status(activity)
+
+    @JavascriptInterface
+    fun switchMetisProfile(name: String): String? {
+        return try {
+            check(!TrackingForegroundService.isTracking && !FocusModeForegroundService.isRunning) {
+                "Stop tracking and focus sessions before switching profiles."
+            }
+            val profiles = com.superproductivity.superproductivity.MetisProfileStorage
+            val selected = profiles.resolve(activity, name)
+            if (selected == profiles.active) return null
+            androidx.work.WorkManager.getInstance(activity.applicationContext)
+                .cancelAllWork().result.get(10, java.util.concurrent.TimeUnit.SECONDS)
+            for (alarm in com.superproductivity.superproductivity.service.ReminderAlarmStore.getAll(activity)) {
+                ReminderNotificationHelper.cancelReminder(activity, alarm.notificationId, preserveRecord = true)
+            }
+            com.superproductivity.superproductivity.service.TimeEstimateAlarm.cancel(activity)
+            activity.getSystemService(android.app.NotificationManager::class.java)?.cancelAll()
+            profiles.selectForNextLaunch(activity, selected)
+            if (profiles.switching) {
+                com.superproductivity.superproductivity.widget.WidgetPrivacy.refresh(activity)
+                activity.runOnUiThread {
+                    activity.finishAffinity()
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                }
+            }
+            null
+        } catch (e: Exception) {
+            Log.e("MetisProfiles", "Could not switch profile", e)
+            e.message ?: "Unable to switch profile."
+        }
+    }
+
+    @JavascriptInterface
     fun setWidgetPrivacyProtected(enabled: Boolean): Boolean {
         return try {
             com.superproductivity.superproductivity.widget.WidgetPrivacy.setProtected(activity, enabled)

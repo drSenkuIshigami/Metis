@@ -57,6 +57,7 @@ class TaskListWidgetProvider : AppWidgetProvider() {
         if (intent.action != ACTION_CLICK) {
             return
         }
+        if ((intent.getStringExtra("METIS_PROFILE") ?: "Default") != MetisProfileStorage.active) return
         if (WidgetPrivacy.isHidden(context)) return
         // A collection view has a single PendingIntent template, so both row
         // outcomes arrive here; the fill-in extras decide which one was tapped.
@@ -422,6 +423,7 @@ class TaskListWidgetProvider : AppWidgetProvider() {
             // manifest intent-filter entry). MUTABLE is required for fill-ins.
             val clickIntent = Intent(context, TaskListWidgetProvider::class.java).apply {
                 action = ACTION_CLICK
+                putExtra("METIS_PROFILE", MetisProfileStorage.active)
             }
             val clickPendingIntent = PendingIntent.getBroadcast(
                 context, 0, clickIntent,
@@ -464,6 +466,7 @@ class TaskListWidgetProvider : AppWidgetProvider() {
             // (request code), so each keeps its own project extra.
             val quickAddIntent = Intent(context, QuickAddActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                putExtra("METIS_PROFILE", MetisProfileStorage.active)
                 projectIdToOpen?.let { putExtra(QuickAddActivity.EXTRA_PROJECT_ID, it) }
             }
             val quickAddPendingIntent = PendingIntent.getActivity(

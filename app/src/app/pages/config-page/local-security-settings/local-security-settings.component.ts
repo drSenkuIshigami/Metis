@@ -25,6 +25,8 @@ import { MatOption } from '@angular/material/core';
 import { OperationWriteFlushService } from '../../../op-log/sync/operation-write-flush.service';
 import { TaskService } from '../../../features/tasks/task.service';
 import { IS_ANDROID_WEB_VIEW } from '../../../util/is-android-web-view';
+import { androidInterface } from '../../../features/android/android-interface';
+import { HydrationStateService } from '../../../op-log/apply/hydration-state.service';
 import {
   changeLocalCredential,
   configureLocalSecurity,
@@ -57,6 +59,7 @@ import {
 export class LocalSecuritySettingsComponent implements OnInit {
   private readonly flush = inject(OperationWriteFlushService);
   private readonly tasks = inject(TaskService);
+  private readonly hydration = inject(HydrationStateService);
   readonly config = localSecurityConfig;
   readonly profiles = signal<{
     supported: boolean;
@@ -86,14 +89,35 @@ export class LocalSecuritySettingsComponent implements OnInit {
   showChange = false;
 
   async switchProfile(name: string): Promise<void> {
-    if (!name.trim() || !window.ea || this.busy()) return;
+    if (!name.trim() || this.busy() || name === this.profiles()?.active) return;
+    if (this.hydration.isInSyncWindow() || this.tasks.currentTaskId()) {
+      this.status.set('Finish sync and pause time tracking before switching profiles.');
+      return;
+    }
+    if (
+      IS_ANDROID_WEB_VIEW &&
+      !window.confirm('Metis will close. Reopen it to use the selected profile.')
+    )
+      return;
     await this.run(async () => {
       await this.persistPendingData();
-      await window.ea.switchMetisProfile(name.trim());
+      if (window.ea) {
+        await window.ea.switchMetisProfile(name.trim());
+      } else if (IS_ANDROID_WEB_VIEW && androidInterface.switchMetisProfile) {
+        const error = androidInterface.switchMetisProfile(name.trim());
+        if (error) throw new Error(error);
+      }
     }, 'Switching profile…');
   }
 
   ngOnInit(): void {
+    if (IS_ANDROID_WEB_VIEW && androidInterface.getMetisProfiles) {
+      try {
+        this.profiles.set(JSON.parse(androidInterface.getMetisProfiles()));
+      } catch {
+        this.status.set('Unable to read local profiles.');
+      }
+    }
     void window.ea
       ?.getMetisProfiles?.()
       .then((profiles) => this.profiles.set(profiles))

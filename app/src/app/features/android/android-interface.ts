@@ -183,6 +183,8 @@ export interface AndroidInterface {
   // Re-render the home screen widget from the current widget_data snapshot
   updateWidget?(): void;
   setWidgetPrivacyProtected?(enabled: boolean): boolean;
+  getMetisProfiles?(): string;
+  switchMetisProfile?(name: string): string | null;
 
   // added here only
   // ReplaySubject so cold-start onResume emissions arriving before the JS

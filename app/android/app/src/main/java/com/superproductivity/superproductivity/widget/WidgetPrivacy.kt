@@ -14,7 +14,7 @@ internal object WidgetPrivacy {
         context.getSharedPreferences(MetisProfileStorage.name(PREFS), Context.MODE_PRIVATE).getBoolean(PROTECTED, true)
 
     fun isHidden(context: Context): Boolean =
-        isProtected(context) || MetisCaptureProtection.isEnabled()
+        MetisProfileStorage.switching || isProtected(context) || MetisCaptureProtection.isEnabled()
 
     @Synchronized
     fun setProtected(context: Context, enabled: Boolean) {
@@ -27,7 +27,7 @@ internal object WidgetPrivacy {
 
     @Synchronized
     fun saveSnapshot(context: Context, value: String) {
-        if (!isProtected(context)) {
+        if (!MetisProfileStorage.switching && !isProtected(context)) {
             (context.applicationContext as App).keyValStore.set(WidgetData.KEYVAL_KEY, value)
         }
     }

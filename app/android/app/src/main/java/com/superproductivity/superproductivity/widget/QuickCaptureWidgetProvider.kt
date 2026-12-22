@@ -34,6 +34,7 @@ class QuickCaptureWidgetProvider : AppWidgetProvider() {
                 } else {
                     Intent(context, QuickAddActivity::class.java).apply {
                         putExtra(QuickAddActivity.EXTRA_NOTE, note)
+                        putExtra("METIS_PROFILE", com.superproductivity.superproductivity.MetisProfileStorage.active)
                     }
                 }
                 intent.action = if (note) "metis.widget.CAPTURE_NOTE" else "metis.widget.CAPTURE_TASK"

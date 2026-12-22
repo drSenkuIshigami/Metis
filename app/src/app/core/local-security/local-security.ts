@@ -8,7 +8,6 @@ import {
   migrateLocalDatabase,
 } from './local-database-migration';
 import { setLocalDatabaseKey } from './local-record-encryption';
-import { androidInterface } from '../../features/android/android-interface';
 
 export type LocalCredentialKind = 'password' | 'pin';
 export type LocalEncryptionMode = 'off' | 'on' | 'encrypting' | 'decrypting' | 'remove';
@@ -32,6 +31,15 @@ const biometric = registerPlugin<{
   clear(): Promise<void>;
 }>('MetisLocalBiometric');
 const android = Capacitor.getPlatform() === 'android';
+const androidInterface = (
+  window as unknown as {
+    SUPAndroid?: {
+      setWidgetPrivacyProtected?(enabled: boolean): boolean;
+      getMetisProfiles?(): string;
+      switchMetisProfile?(name: string): string | null;
+    };
+  }
+).SUPAndroid;
 const DB = 'METIS_LOCAL_SECURITY';
 const STORE = 'settings';
 const KEY = 'current';
@@ -343,6 +351,60 @@ const showLockScreen = (config: LocalSecurityConfig, startup: boolean): Promise<
     const submit = form.querySelector<HTMLButtonElement>('button[type=submit]')!;
     const bio = screen.querySelector<HTMLButtonElement>('.metis-lock-biometric')!;
     const status = screen.querySelector<HTMLElement>('.metis-lock-status')!;
+    if (startup) {
+      const loadProfiles = async (): Promise<void> => {
+        const profiles = window.ea?.getMetisProfiles
+          ? await window.ea.getMetisProfiles()
+          : android && androidInterface?.getMetisProfiles
+            ? (JSON.parse(androidInterface.getMetisProfiles()) as {
+                supported: boolean;
+                active: string;
+                profiles: string[];
+              })
+            : null;
+        if (!profiles?.supported || profiles.profiles.length < 2 || !screen.isConnected)
+          return;
+        const label = document.createElement('label');
+        label.textContent = 'Profile';
+        const select = document.createElement('select');
+        for (const name of profiles.profiles) {
+          const option = document.createElement('option');
+          option.value = name;
+          option.textContent = name;
+          select.append(option);
+        }
+        select.value = profiles.active;
+        label.append(select);
+        const switchButton = document.createElement('button');
+        switchButton.type = 'button';
+        switchButton.textContent = 'Switch profile';
+        switchButton.onclick = async () => {
+          if (select.value === profiles.active || busy) return;
+          if (
+            android &&
+            !window.confirm('Metis will close. Reopen it to use the selected profile.')
+          )
+            return;
+          busy = true;
+          try {
+            if (window.ea) await window.ea.switchMetisProfile(select.value);
+            else {
+              const error = androidInterface?.switchMetisProfile?.(select.value);
+              if (error) throw new Error(error);
+            }
+          } catch (error) {
+            status.textContent =
+              error instanceof Error ? error.message : 'Unable to switch profiles.';
+            busy = false;
+          }
+        };
+        form.append(label, switchButton);
+      };
+      // The screen is appended below, before the async request resolves.
+      void Promise.resolve()
+        .then(loadProfiles)
+        .catch(() => undefined);
+    }
     if (config.kind === 'pin') input.inputMode = 'numeric';
     const background = Array.from(
       document.querySelectorAll<HTMLElement>('app-root, .cdk-overlay-container'),
