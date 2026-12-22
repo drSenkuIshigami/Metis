@@ -465,7 +465,12 @@ const showLockScreen = (config: LocalSecurityConfig, startup: boolean): Promise<
     });
     bio.addEventListener('click', () => void unlock(true));
     screen.addEventListener('keydown', (event) => event.stopPropagation());
-    input.focus();
+    if (startup && !bio.hidden) {
+      // Prompt once on cold launch; cancellation leaves the password and retry button available.
+      void unlock(true);
+    } else {
+      input.focus();
+    }
   });
 
 export const lockLocalApp = (): Promise<void> => {
