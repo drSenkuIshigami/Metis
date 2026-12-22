@@ -1,5 +1,6 @@
 package com.superproductivity.superproductivity.service
 
+import com.superproductivity.superproductivity.MetisProfileStorage
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
@@ -140,7 +141,7 @@ object TrackingStateStore {
     private const val KEY_PID = "pid"
 
     private fun getPrefs(context: Context): SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences(MetisProfileStorage.name(PREFS_NAME), Context.MODE_PRIVATE)
 
     fun currentBootCount(context: Context): Int =
         try {

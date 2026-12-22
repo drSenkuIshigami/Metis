@@ -1,5 +1,6 @@
 package com.superproductivity.superproductivity.share
 
+import com.superproductivity.superproductivity.MetisProfileStorage
 import android.content.Context
 
 /**
@@ -15,7 +16,7 @@ object CaptureKeyStore {
     private const val KEY_PUBLIC_KEY = "CAPTURE_PUBLIC_KEY"
 
     private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences(MetisProfileStorage.name(PREFS_NAME), Context.MODE_PRIVATE)
 
     /** An empty key clears it. */
     fun set(context: Context, publicKeySpki: String) {

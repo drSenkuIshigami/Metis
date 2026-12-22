@@ -1,5 +1,6 @@
 package com.superproductivity.superproductivity.app
 
+import com.superproductivity.superproductivity.MetisProfileStorage
 import android.content.ContentValues
 import android.content.Context
 import android.database.DatabaseUtils
@@ -14,7 +15,7 @@ import com.superproductivity.superproductivity.App
 // `widget_data` alongside the JS-bridge writes. All access stays serialized via
 // @Synchronized on the App-level singleton.
 class KeyValStore(private val context: Context) :
-    SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
+    SQLiteOpenHelper(context, MetisProfileStorage.name(DATABASE_NAME), null, DATABASE_VERSION) {
 
 //    private static final String CREATE_TABLE = "CREATE TABLE supKeyValStore(TEXT PRIMARY KEY,VALUE TEXT,KEY_CREATED_AT DATETIME)"
 

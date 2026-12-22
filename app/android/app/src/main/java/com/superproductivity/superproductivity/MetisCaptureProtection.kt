@@ -24,14 +24,14 @@ internal object MetisCaptureProtection : Application.ActivityLifecycleCallbacks 
     @Volatile private var enabled = false
 
     fun initialize(application: Application) {
-        enabled = application.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("enabled", false)
+        enabled = application.getSharedPreferences(MetisProfileStorage.name(PREFS), Context.MODE_PRIVATE).getBoolean("enabled", false)
         application.registerActivityLifecycleCallbacks(this)
     }
 
     fun isEnabled(): Boolean = enabled
 
     fun set(context: Context, value: Boolean) {
-        require(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("enabled", value).commit())
+        require(context.getSharedPreferences(MetisProfileStorage.name(PREFS), Context.MODE_PRIVATE).edit().putBoolean("enabled", value).commit())
         enabled = value
         activities.toList().forEach(::apply)
         WidgetPrivacy.refresh(context)

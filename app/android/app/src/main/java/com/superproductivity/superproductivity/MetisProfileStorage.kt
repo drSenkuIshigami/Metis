@@ -1,0 +1,54 @@
+package com.superproductivity.superproductivity
+
+import android.content.Context
+import android.os.Build
+import android.webkit.WebView
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** The active profile is pinned for the lifetime of the native process. */
+internal object MetisProfileStorage {
+    private const val PREFS = "metis_profiles"
+    private const val DEFAULT = "Default"
+    var active: String = DEFAULT
+        private set
+    var switching = false
+        private set
+    private val validName = Regex("[A-Za-z0-9][A-Za-z0-9 _-]{0,39}")
+    val supported: Boolean get() = Build.VERSION.SDK_INT >= 28
+
+    private fun registry(context: Context) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun initialize(context: Context) {
+        if (!supported) return
+        active = registry(context).getString("active", DEFAULT) ?: DEFAULT
+        check(validName.matches(active))
+        if (active != DEFAULT) WebView.setDataDirectorySuffix(name("webview"))
+    }
+
+    fun name(base: String): String = if (active == DEFAULT) base else
+        "metis-profile-" + active.replace(' ', '_').lowercase(java.util.Locale.ROOT) + "-" + base
+
+    fun profiles(context: Context): List<String> {
+        val values = JSONArray(registry(context).getString("names", "[]"))
+        return listOf(DEFAULT) + (0 until values.length()).map { values.getString(it) }
+            .filter { validName.matches(it) && !it.equals(DEFAULT, ignoreCase = true) }
+    }
+
+    fun status(context: Context): String = JSONObject().put("supported", supported)
+        .put("active", active).put("profiles", JSONArray(profiles(context))).toString()
+
+    @Synchronized
+    fun selectForNextLaunch(context: Context, requested: String) {
+        require(supported && validName.matches(requested))
+        val names = profiles(context)
+        val selected = names.firstOrNull { it.equals(requested, ignoreCase = true) } ?: requested
+        if (selected == active) return
+        val suffix = selected.replace(' ', '_').lowercase(java.util.Locale.ROOT)
+        require(names.none { it != selected && it.replace(' ', '_').lowercase(java.util.Locale.ROOT) == suffix })
+        check(registry(context).edit().putString("active", selected)
+            .putString("names", JSONArray((names + selected).distinct().filter { it != DEFAULT }).toString()).commit())
+        switching = true
+    }
+}

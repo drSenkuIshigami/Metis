@@ -31,13 +31,13 @@ internal object MetisNetworkPolicy {
     fun registerInternetClient(client: OkHttpClient) { internetClients.add(client) }
 
     fun initialize(context: Context) {
-        restricted = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("restricted", false)
+        restricted = context.getSharedPreferences(MetisProfileStorage.name(PREFS), Context.MODE_PRIVATE).getBoolean("restricted", false)
     }
 
     fun isRestricted(): Boolean = restricted
 
     fun set(context: Context, value: Boolean) {
-        require(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("restricted", value).commit())
+        require(context.getSharedPreferences(MetisProfileStorage.name(PREFS), Context.MODE_PRIVATE).edit().putBoolean("restricted", value).commit())
         restricted = value
         if (value) internetClients.forEach { client ->
             client.dispatcher.cancelAll()

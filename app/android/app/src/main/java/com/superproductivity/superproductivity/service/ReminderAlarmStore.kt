@@ -1,5 +1,6 @@
 package com.superproductivity.superproductivity.service
 
+import com.superproductivity.superproductivity.MetisProfileStorage
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
@@ -27,7 +28,7 @@ object ReminderAlarmStore {
     )
 
     private fun getPrefs(context: Context): SharedPreferences {
-        return context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return context.applicationContext.getSharedPreferences(MetisProfileStorage.name(PREFS_NAME), Context.MODE_PRIVATE)
     }
 
     @Synchronized

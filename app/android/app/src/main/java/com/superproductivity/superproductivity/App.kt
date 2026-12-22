@@ -22,6 +22,7 @@ class App : Application() {
      */
     override fun onCreate() {
         super.onCreate()
+        MetisProfileStorage.initialize(this)
         MetisNetworkPolicy.initialize(this)
         MetisCaptureProtection.initialize(this)
 

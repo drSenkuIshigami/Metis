@@ -1,5 +1,6 @@
 package com.superproductivity.superproductivity.widget
 
+import com.superproductivity.superproductivity.MetisProfileStorage
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
@@ -234,7 +235,7 @@ class CaptureInbox(private val dir: File) {
             Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
         fun forContext(context: Context): CaptureInbox =
-            CaptureInbox(File(context.applicationContext.noBackupFilesDir, DIR_NAME))
+            CaptureInbox(File(context.applicationContext.noBackupFilesDir, MetisProfileStorage.name(DIR_NAME)))
 
         /** Ids cross the JS bridge and become file names; accept canonical UUIDs only. */
         fun isValidId(id: String): Boolean = ID_REGEX.matches(id)

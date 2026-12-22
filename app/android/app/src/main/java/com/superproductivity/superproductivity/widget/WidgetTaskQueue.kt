@@ -1,5 +1,6 @@
 package com.superproductivity.superproductivity.widget
 
+import com.superproductivity.superproductivity.MetisProfileStorage
 import android.content.Context
 import org.json.JSONObject
 import java.util.UUID
@@ -21,7 +22,7 @@ object WidgetTaskQueue {
      */
     @Synchronized
     fun migrateInto(context: Context, inbox: CaptureInbox) {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = context.applicationContext.getSharedPreferences(MetisProfileStorage.name(PREFS_NAME), Context.MODE_PRIVATE)
         val queueJson = prefs.getString(KEY_TASK_QUEUE, null) ?: return
         for (task in parseLegacy(queueJson)) {
             inbox.add(task.title, "overlay", task.createdAt, task.id)

@@ -1,5 +1,6 @@
 package com.superproductivity.superproductivity.widget
 
+import com.superproductivity.superproductivity.MetisProfileStorage
 import android.content.Context
 import com.superproductivity.superproductivity.share.SharePayload
 import org.json.JSONObject
@@ -21,7 +22,7 @@ object ShareIntentQueue {
      */
     @Synchronized
     fun migrateInto(context: Context, inbox: CaptureInbox) {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = context.applicationContext.getSharedPreferences(MetisProfileStorage.name(PREFS_NAME), Context.MODE_PRIVATE)
         val json = prefs.getString(KEY_PENDING_SHARE, null) ?: return
         val payload = parseLegacy(json)
         if (payload != null) {

@@ -1,5 +1,6 @@
 package com.superproductivity.superproductivity.widget
 
+import com.superproductivity.superproductivity.MetisProfileStorage
 import android.content.Context
 import android.content.SharedPreferences
 
@@ -14,7 +15,7 @@ object ReminderTapQueue {
     private const val KEY_TAP_TASK_ID = "TAP_TASK_ID"
 
     private fun getPrefs(context: Context): SharedPreferences {
-        return context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return context.applicationContext.getSharedPreferences(MetisProfileStorage.name(PREFS_NAME), Context.MODE_PRIVATE)
     }
 
     @Synchronized

@@ -1,5 +1,6 @@
 package com.superproductivity.superproductivity.service
 
+import com.superproductivity.superproductivity.MetisProfileStorage
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
@@ -95,13 +96,13 @@ object BackgroundSyncCredentialStore {
             // the unreadable file and mint a fresh encrypted store first. The
             // WebView re-supplies the credentials on the next foreground sync.
             Log.w(TAG, "Encrypted store unreadable, discarding it", e)
-            context.applicationContext.deleteSharedPreferences(PREFS_NAME)
+            context.applicationContext.deleteSharedPreferences(MetisProfileStorage.name(PREFS_NAME))
             try {
                 createEncryptedPrefs(context)
             } catch (e2: Exception) {
                 // Fallback to standard SharedPreferences if KeyStore is broken
                 Log.w(TAG, "EncryptedSharedPreferences unavailable, falling back to standard", e2)
-                context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                context.applicationContext.getSharedPreferences(MetisProfileStorage.name(PREFS_NAME), Context.MODE_PRIVATE)
             }
         }
     }
@@ -112,7 +113,7 @@ object BackgroundSyncCredentialStore {
             .build()
         return EncryptedSharedPreferences.create(
             context.applicationContext,
-            PREFS_NAME,
+            MetisProfileStorage.name(PREFS_NAME),
             masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM

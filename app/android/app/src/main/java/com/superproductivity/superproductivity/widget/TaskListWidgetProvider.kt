@@ -1,5 +1,6 @@
 package com.superproductivity.superproductivity.widget
 
+import com.superproductivity.superproductivity.MetisProfileStorage
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -160,7 +161,7 @@ class TaskListWidgetProvider : AppWidgetProvider() {
             )
 
         private fun prefs(context: Context) =
-            context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+            context.getSharedPreferences(MetisProfileStorage.name(PREFERENCES_NAME), Context.MODE_PRIVATE)
 
         private fun selectionKey(appWidgetId: Int): String = "project_$appWidgetId"
 

@@ -1,5 +1,6 @@
 package com.superproductivity.superproductivity.service
 
+import com.superproductivity.superproductivity.MetisProfileStorage
 import android.content.Context
 import android.util.Log
 import org.json.JSONArray
@@ -26,7 +27,7 @@ internal object RepeatReminderCache {
     private const val KEY_GENERATION = "GENERATION"
 
     private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences(MetisProfileStorage.name(PREFS_NAME), Context.MODE_PRIVATE)
 
     fun getState(context: Context): RepeatCfgSyncState {
         val raw = prefs(context).getString(KEY_STATE, null) ?: return RepeatCfgSyncState.EMPTY

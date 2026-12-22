@@ -1,5 +1,6 @@
 package com.superproductivity.superproductivity.widget
 
+import com.superproductivity.superproductivity.MetisProfileStorage
 import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONArray
@@ -30,7 +31,7 @@ object NotificationActionQueue {
     const val FOCUS_COMPLETE = "COMPLETE"
 
     private fun getPrefs(context: Context): SharedPreferences {
-        return context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return context.applicationContext.getSharedPreferences(MetisProfileStorage.name(PREFS_NAME), Context.MODE_PRIVATE)
     }
 
     /** [elapsedMs] is the native task total at [at], i.e. the time to credit. */

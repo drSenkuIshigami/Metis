@@ -1,5 +1,6 @@
 package com.superproductivity.plugins.webdavhttp
 
+import com.superproductivity.superproductivity.MetisProfileStorage
 import android.content.Context
 import com.superproductivity.superproductivity.MetisNetworkPolicy
 import java.net.Proxy
@@ -34,7 +35,7 @@ import kotlinx.coroutines.*
 
 internal object MetisWifiTrust {
     private fun preferences(context: Context) =
-        context.getSharedPreferences("metis_wifi", Context.MODE_PRIVATE)
+        context.getSharedPreferences(MetisProfileStorage.name("metis_wifi"), Context.MODE_PRIVATE)
 
     fun saved(context: Context, key: String): String? = preferences(context).getString(key, null)
 

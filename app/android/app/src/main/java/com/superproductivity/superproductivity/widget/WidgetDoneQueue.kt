@@ -1,5 +1,6 @@
 package com.superproductivity.superproductivity.widget
 
+import com.superproductivity.superproductivity.MetisProfileStorage
 import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONObject
@@ -29,7 +30,7 @@ object WidgetDoneQueue {
     private const val KEY_DONE_TAP_TIMES = "WIDGET_DONE_TAP_TIMES"
 
     private fun getPrefs(context: Context): SharedPreferences {
-        return context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return context.applicationContext.getSharedPreferences(MetisProfileStorage.name(PREFS_NAME), Context.MODE_PRIVATE)
     }
 
     private fun readJson(prefs: SharedPreferences, key: String): JSONObject =

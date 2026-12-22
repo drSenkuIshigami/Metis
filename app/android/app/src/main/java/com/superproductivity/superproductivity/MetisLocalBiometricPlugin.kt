@@ -20,8 +20,8 @@ import javax.crypto.spec.GCMParameterSpec
 
 @CapacitorPlugin(name = "MetisLocalBiometric")
 class MetisLocalBiometricPlugin : Plugin() {
-    private val alias = "metis.local.security.biometric.v1"
-    private val preferencesName = "metis_local_biometric"
+    private val alias = MetisProfileStorage.name("metis.local.security.biometric.v1")
+    private val preferencesName = MetisProfileStorage.name("metis_local_biometric")
     private val keyStore: KeyStore
         get() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 

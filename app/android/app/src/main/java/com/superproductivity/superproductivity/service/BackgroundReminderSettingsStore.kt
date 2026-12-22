@@ -1,5 +1,6 @@
 package com.superproductivity.superproductivity.service
 
+import com.superproductivity.superproductivity.MetisProfileStorage
 import android.content.Context
 
 /**
@@ -30,7 +31,7 @@ object BackgroundReminderSettingsStore {
     )
 
     private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences(MetisProfileStorage.name(PREFS_NAME), Context.MODE_PRIVATE)
 
     fun save(context: Context, isDisabled: Boolean, useAlarmStyle: Boolean) {
         prefs(context).edit()
