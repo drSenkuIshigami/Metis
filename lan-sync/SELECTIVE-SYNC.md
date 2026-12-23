@@ -1,6 +1,6 @@
 # Selective synchronization design
 
-This is the remaining v0.3.0 development item. Current Wi-Fi workspaces still synchronize the full selected profile. A named PC connection currently carries no project or plugin filtering guarantee.
+Wi-Fi pairing supports full-profile workspaces and fixed-scope, project-selected workspaces. Plugin selection and revision changes are pending.
 
 ## Target model
 
@@ -31,7 +31,7 @@ Scoped task-tree reconciliation now prepares native create, delete, reparent, pr
 
 Scoped Wi-Fi delivery uses a dedicated HTTPS mailbox route for each target, revision and direction. A PC's target password and the phone's native relay token authorize opposite directions. The relay persists encrypted deliveries until the matching receiver acknowledgement, and cannot route the scoped request into legacy or full-profile DAV. The client coordinates the delivery journal, scoped projection and existing crash-safe operation apply path under target and operation-log locks. Accepted inbound changes rebase the encrypted outbound checkpoints to avoid echoing them, while independent unsent edits remain available for delivery.
 
-The mailbox capability is reported as `scopeTransportSupported`. `scopeReady` remains false because initial baseline establishment and project-selection pairing still need to be connected to the UI, cross-scope and archive reconciliation are incomplete, and selected plugin data is not supported yet. The dedicated client requires an explicitly agreed baseline and never configures the full-profile Wi-Fi provider for a scoped host.
+Windows can offer selected projects during pairing, and Android can select a subset of that offer or select its own projects when initiating a scoped workspace. The selected source publishes an encrypted initial projection through a dedicated bootstrap mailbox. The receiver imports supported records additively, preserves excluded local projects, and acknowledges the agreed baseline after successful application. The relay reports `scopeReady` after that acknowledgement is persisted. Subsequent synchronization uses the dedicated scoped delivery path. Cross-scope moves, incremental archive transitions, plugin data and changing an existing target's scope remain pending.
 
 ## Required focused tests
 

@@ -211,6 +211,8 @@ const refreshWorkspace = async (pairing: MetisWifiHost): Promise<MetisWifiHost> 
               | 'scope'
               | 'scopeReady'
               | 'scopeTransportSupported'
+              | 'scopeOffer'
+              | 'bootstrapSource'
             >;
             if (
               status.workspaceId &&
@@ -219,7 +221,7 @@ const refreshWorkspace = async (pairing: MetisWifiHost): Promise<MetisWifiHost> 
                 (status.scope && !/^[A-Za-z0-9_-]{40,128}$/.test(status.password)))
             )
               throw new Error('Invalid workspace response.');
-            const updated = { ...pairing, ...(status.workspaceId ? status : {}) };
+            const updated = { ...pairing, ...status };
             if (host?.id === pairing.id) host = updated;
             resolve(updated);
           } catch (error) {

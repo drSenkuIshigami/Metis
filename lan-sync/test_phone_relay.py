@@ -166,6 +166,77 @@ class PhoneRelayTest(unittest.TestCase):
         self.assertEqual(request(relay, f"/metis-scoped/{'b' * 32}/1/phone-to-pc/message", "GET", pc)[0], "404 Not Found")
         self.assertEqual(request(relay, prefix + "phone-to-pc/message", "PUT", phone, {**message, "ciphertext": "altered"})[0], "400 Bad Request")
 
+    def test_pc_offer_requires_a_selected_subset_and_binds_bootstrap_to_pc(self):
+        folder = self.root / "pc-offer"
+        folder.mkdir()
+        relay = PhoneRelay(folder, self.password, "Work")
+        scope = {"targetId": self.workspace, "revision": 1, "name": "Office",
+                 "projectIds": ["work", "other"], "pluginIds": []}
+        offer = {"scope": scope, "projects": [{"id": "work", "title": "Work"},
+                                               {"id": "other", "title": "Other"}]}
+
+        def post(path, data, auth=None):
+            return self.call(relay, path, body=json.dumps(data).encode(), auth=auth)[0]
+
+        self.assertEqual(post("/metis-scoped-setup", offer, "Bearer wrong"), "403 Forbidden")
+        self.assertEqual(post("/metis-scoped-setup", offer), "200 OK")
+        self.assertEqual(PhoneRelay(folder, self.password, "Work").info()["scopeOffer"]["scope"]["projectIds"], ["other", "work"])
+        self.assertEqual(post("/metis-relay/register", self.registration), "409 Conflict")
+        selection = {**scope, "projectIds": ["work"]}
+        registration = {**self.registration, "scope": selection, "bootstrapSource": "pc"}
+        self.assertEqual(post("/metis-relay/register", {**registration, "bootstrapSource": "phone"}), "409 Conflict")
+        self.assertEqual(post("/metis-relay/register", {**registration, "scope": {**selection, "projectIds": ["unoffered"]}}), "409 Conflict")
+        self.assertEqual(post("/metis-relay/register", {**registration, "scope": {**selection, "revision": 2}}), "409 Conflict")
+        status, _, body = self.call(relay, "/metis-relay/register", body=json.dumps(registration).encode())
+        self.assertEqual(status, "200 OK")
+        info = json.loads(body)
+        self.assertEqual(info["scope"], selection)
+        self.assertEqual(info["bootstrapSource"], "pc")
+        self.assertEqual(post("/metis-scoped-setup", offer), "409 Conflict")
+        pc = "Basic " + base64.b64encode(("metis:" + info["password"]).encode()).decode()
+        phone = "Bearer " + info["relaySecret"]
+        self.assertEqual(self.call(relay, "/super-productivity/sync-data.json", "GET", auth=pc)[0], "403 Forbidden")
+        self._check_bootstrap(relay, sender=pc, receiver=phone)
+
+    def test_phone_source_bootstrap_retains_existing_registration_compatibility(self):
+        folder = self.root / "phone-bootstrap"
+        folder.mkdir()
+        relay = PhoneRelay(folder, self.password, "Work")
+        scope = {"targetId": self.workspace, "revision": 1, "name": "Phone share",
+                 "projectIds": ["work"], "pluginIds": []}
+        registration = {**self.registration, "scope": scope}
+        self.assertEqual(self.call(relay, "/metis-relay/register", body=json.dumps({**registration, "bootstrapSource": "pc"}).encode())[0], "409 Conflict")
+        status, _, body = self.call(relay, "/metis-relay/register", body=json.dumps(registration).encode())
+        self.assertEqual(status, "200 OK")
+        info = json.loads(body)
+        self.assertEqual(info["bootstrapSource"], "phone")
+        pc = "Basic " + base64.b64encode(("metis:" + info["password"]).encode()).decode()
+        phone = "Bearer " + info["relaySecret"]
+        self._check_bootstrap(relay, sender=phone, receiver=pc)
+
+    def _check_bootstrap(self, relay, sender, receiver):
+        endpoint = f"/metis-scoped/{self.workspace}/1/bootstrap"
+        ciphertext = base64.b64encode(b"encrypted initial projection" * 3).decode()
+        message = {"targetId": self.workspace, "revision": 1, "sequence": 1,
+                   "messageId": hashlib.sha256(ciphertext.encode()).hexdigest(), "ciphertext": ciphertext}
+        ack = {key: value for key, value in message.items() if key != "ciphertext"}
+
+        def request(path, method, auth, payload=None):
+            return self.call(relay, path, method, json.dumps(payload).encode() if payload is not None else b"", auth=auth)
+
+        self.assertEqual(request(endpoint + "/message", "PUT", receiver, message)[0], "403 Forbidden")
+        self.assertEqual(request(endpoint + "/message", "PUT", sender, {**message, "sequence": 2})[0], "400 Bad Request")
+        self.assertEqual(request(endpoint + "/message", "PUT", sender, message)[0], "200 OK")
+        self.assertFalse(relay.info()["scopeReady"])
+        self.assertEqual(request(endpoint + "/message", "GET", sender)[0], "403 Forbidden")
+        self.assertEqual(json.loads(request(endpoint + "/message", "GET", receiver)[2])["value"], message)
+        self.assertEqual(request(endpoint.replace("/1/", "/2/") + "/message", "GET", receiver)[0], "404 Not Found")
+        self.assertEqual(request(endpoint + "/ack", "POST", sender, ack)[0], "403 Forbidden")
+        self.assertEqual(request(endpoint + "/ack", "POST", receiver, ack)[0], "200 OK")
+        self.assertTrue(relay.info()["scopeReady"])
+        self.assertEqual(json.loads(request(endpoint + "/ack", "GET", sender)[2])["value"], ack)
+        self.assertIsNone(json.loads(request(endpoint + "/message", "GET", receiver)[2])["value"])
+
     def test_two_hosts_forward_to_one_workspace_with_conditional_writes(self):
         home, office = self.register("home"), self.register("office")
         store = {}

@@ -198,8 +198,25 @@ class MetisWifiPlugin : Plugin() {
             try {
                 call.resolve(MetisPhoneWorkspace.connectScoped(context,
                     call.getObject("host") ?: error("Missing host"),
-                    call.getObject("scope") ?: error("Missing target scope")))
+                    call.getObject("scope") ?: error("Missing target scope"),
+                    call.getString("bootstrapSource") ?: "phone"))
             } catch (_: Exception) { call.reject("Unable to register the selective sync target.") }
+        }
+    }
+
+    @PluginMethod
+    fun listScopedHosts(call: PluginCall) {
+        GlobalScope.launch(Dispatchers.IO) {
+            try { call.resolve(JSObject().put("hosts", MetisPhoneWorkspace.scopedHosts(context))) }
+            catch (_: Exception) { call.reject("Unable to list selective sync targets.") }
+        }
+    }
+
+    @PluginMethod
+    fun reconnectScopedHost(call: PluginCall) {
+        GlobalScope.launch(Dispatchers.IO) {
+            try { call.resolve(MetisPhoneWorkspace.reconnectScoped(context, call.getString("id") ?: error("Missing host"))) }
+            catch (_: Exception) { call.reject("Unable to reconnect selective sync target.") }
         }
     }
 

@@ -1,0 +1,202 @@
+import { DEFAULT_PROJECT } from '../../features/project/project.const';
+import {
+  PROJECT_FEATURE_NAME,
+  projectReducer,
+} from '../../features/project/store/project.reducer';
+import { DEFAULT_TASK, Task } from '../../features/tasks/task.model';
+import { TASK_FEATURE_NAME, taskReducer } from '../../features/tasks/store/task.reducer';
+import { NOTE_FEATURE_NAME, noteReducer } from '../../features/note/store/note.reducer';
+import { TAG_FEATURE_NAME, tagReducer } from '../../features/tag/store/tag.reducer';
+import { SECTION_FEATURE_NAME } from '../../features/section/store/section.reducer';
+import { RootState } from '../../root-store/root-state';
+import { taskSharedCrudMetaReducer } from '../../root-store/meta/task-shared-meta-reducers/task-shared-crud.reducer';
+import { sectionSharedMetaReducer } from '../../root-store/meta/task-shared-meta-reducers/section-shared.reducer';
+import { lwwUpdateMetaReducer } from '../../root-store/meta/task-shared-meta-reducers/lww-update.meta-reducer';
+import { convertOpToAction } from '../apply/operation-converter.util';
+import { projectSnapshotForScope } from '../backup/project-snapshot-projection';
+import { AppDataComplete, withDefaultModelSlices } from '../model/model-config';
+import {
+  initialProjectionMatches,
+  planScopedProjectBootstrap,
+} from './scoped-project-bootstrap';
+
+describe('Scoped project bootstrap', () => {
+  const scope = { targetId: 'a'.repeat(32), revision: 1, projectIds: ['work'] };
+  const task = (
+    id: string,
+    projectId: string,
+    parentId?: string,
+    subTaskIds: string[] = [],
+  ): Task => ({
+    ...DEFAULT_TASK,
+    id,
+    title: id,
+    projectId,
+    created: 1,
+    ...(parentId ? { parentId } : {}),
+    subTaskIds,
+  });
+  const source = (): AppDataComplete => {
+    const data = withDefaultModelSlices({});
+    return {
+      ...data,
+      project: {
+        ids: ['work'],
+        entities: {
+          work: {
+            ...DEFAULT_PROJECT,
+            id: 'work',
+            title: 'Work',
+            taskIds: ['root'],
+            noteIds: ['note1'],
+          },
+        },
+      },
+      task: {
+        ...data.task,
+        ids: ['root', 'child'],
+        entities: {
+          root: task('root', 'work', undefined, ['child']),
+          child: task('child', 'work', 'root'),
+        },
+      },
+      note: {
+        ids: ['note1'],
+        entities: {
+          note1: {
+            id: 'note1',
+            projectId: 'work',
+            isPinnedToToday: false,
+            content: 'Work note',
+            created: 1,
+            modified: 1,
+          },
+        },
+        todayOrder: [],
+      },
+    };
+  };
+  const receiver = (): AppDataComplete => {
+    const data = withDefaultModelSlices({});
+    return {
+      ...data,
+      project: {
+        ids: ['personal'],
+        entities: {
+          personal: {
+            ...DEFAULT_PROJECT,
+            id: 'personal',
+            title: 'Personal',
+            taskIds: ['privateTask'],
+          },
+        },
+      },
+      task: {
+        ...data.task,
+        ids: ['privateTask'],
+        entities: { privateTask: task('privateTask', 'personal') },
+      },
+    };
+  };
+  const plan = (
+    incoming: AppDataComplete,
+    current: AppDataComplete,
+  ): ReturnType<typeof planScopedProjectBootstrap> =>
+    planScopedProjectBootstrap(
+      scope,
+      projectSnapshotForScope(incoming, scope.projectIds),
+      current,
+      'receiver',
+      {},
+      1,
+    );
+  const replay = (
+    current: AppDataComplete,
+    bootstrap: ReturnType<typeof planScopedProjectBootstrap>,
+  ): AppDataComplete => {
+    const root = {
+      ...current,
+      [TASK_FEATURE_NAME]: current.task,
+      [PROJECT_FEATURE_NAME]: current.project,
+      [TAG_FEATURE_NAME]: current.tag,
+      [SECTION_FEATURE_NAME]: current.section,
+      [NOTE_FEATURE_NAME]: current.note,
+    } as unknown as RootState;
+    const reduce = sectionSharedMetaReducer(
+      taskSharedCrudMetaReducer(
+        lwwUpdateMetaReducer((state: RootState, action) => ({
+          ...state,
+          [TASK_FEATURE_NAME]: taskReducer(state[TASK_FEATURE_NAME], action),
+          [PROJECT_FEATURE_NAME]: projectReducer(state[PROJECT_FEATURE_NAME], action),
+          [TAG_FEATURE_NAME]: tagReducer(state[TAG_FEATURE_NAME], action),
+          [NOTE_FEATURE_NAME]: noteReducer(state[NOTE_FEATURE_NAME], action),
+        })),
+      ),
+    );
+    const applied = bootstrap.operations.reduce(
+      (state, operation) => reduce(state, convertOpToAction(operation)) as RootState,
+      root,
+    );
+    return {
+      ...current,
+      project: applied[PROJECT_FEATURE_NAME],
+      task: applied[TASK_FEATURE_NAME],
+      tag: applied[TAG_FEATURE_NAME],
+      note: applied[NOTE_FEATURE_NAME],
+      section: applied[SECTION_FEATURE_NAME],
+      archiveYoung: bootstrap.archiveYoung,
+      archiveOld: bootstrap.archiveOld,
+    };
+  };
+
+  it('imports a selected project, nested tasks and notes without replacing private local records', () => {
+    const current = receiver();
+    const incoming = source();
+    const applied = replay(current, plan(incoming, current));
+    expect(applied.project.entities['personal']).toEqual(
+      current.project.entities['personal'],
+    );
+    expect(applied.task.entities['privateTask']).toEqual(
+      current.task.entities['privateTask'],
+    );
+    expect(applied.task.entities['root']?.subTaskIds).toEqual(['child']);
+    expect(applied.task.entities['child']?.parentId).toBe('root');
+    expect(applied.note.entities['note1']?.content).toBe('Work note');
+    expect(initialProjectionMatches(scope, applied, incoming)).toBeTrue();
+  });
+
+  it('rejects an initial task identity already owned by an excluded project', () => {
+    const current = receiver();
+    current.task.entities['root'] = task('root', 'personal');
+    current.task.ids.push('root');
+    current.project.entities['personal'] = {
+      ...current.project.entities['personal']!,
+      taskIds: ['privateTask', 'root'],
+    };
+    expect(() => plan(source(), current)).toThrowError(/conflicts/);
+  });
+
+  it('merges selected archived records without deleting excluded archived records', () => {
+    const incoming = source();
+    const current = receiver();
+    incoming.archiveYoung = {
+      ...incoming.archiveYoung,
+      task: { ids: ['oldWork'], entities: { oldWork: task('oldWork', 'work') } },
+    };
+    current.archiveYoung = {
+      ...current.archiveYoung,
+      task: {
+        ids: ['oldPrivate'],
+        entities: { oldPrivate: task('oldPrivate', 'personal') },
+      },
+    };
+    const result = plan(incoming, current);
+    expect(result.archiveYoung.task.ids).toEqual(['oldPrivate', 'oldWork']);
+    expect(result.archiveYoung.task.entities['oldPrivate']).toEqual(
+      current.archiveYoung.task.entities['oldPrivate'],
+    );
+    expect(result.archiveYoung.task.entities['oldWork']).toEqual(
+      incoming.archiveYoung.task.entities['oldWork'],
+    );
+  });
+});

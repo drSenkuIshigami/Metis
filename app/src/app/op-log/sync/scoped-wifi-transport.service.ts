@@ -3,6 +3,7 @@ import { registerPlugin } from '@capacitor/core';
 import type {
   MetisSyncTargetScope,
   MetisWifiPairing,
+  MetisScopeOffer,
 } from '../../../../electron/shared-with-frontend/metis-wifi-sync.model';
 import {
   ScopedDeliveryAcknowledgement,
@@ -12,6 +13,11 @@ import {
 interface ConnectionBase {
   scope: MetisSyncTargetScope;
   targetKey: string;
+  bootstrapSource?: 'pc' | 'phone';
+}
+interface PhoneConnection extends ConnectionBase {
+  hostId: string;
+  bootstrapSource: 'pc' | 'phone';
 }
 export type ScopedWifiConnection = ConnectionBase &
   ({ role: 'pc'; url: string; password: string } | { role: 'phone'; hostId: string });
@@ -20,7 +26,10 @@ const wifi = registerPlugin<{
   connectScopedHost(options: {
     host: MetisWifiPairing;
     scope: MetisSyncTargetScope;
-  }): Promise<{ hostId: string; scope: MetisSyncTargetScope; targetKey: string }>;
+    bootstrapSource: 'pc' | 'phone';
+  }): Promise<PhoneConnection>;
+  listScopedHosts(): Promise<{ hosts: { id: string; label: string }[] }>;
+  reconnectScopedHost(options: { id: string }): Promise<PhoneConnection>;
   scopedDeliveryRequest(options: {
     hostId: string;
     targetId: string;
@@ -99,16 +108,51 @@ export class ScopedWifiTransportService {
   async provisionPhone(
     host: MetisWifiPairing,
     scope: MetisSyncTargetScope,
+    bootstrapSource: 'pc' | 'phone' = 'phone',
   ): Promise<ScopedWifiConnection> {
     assertScope(scope);
-    const connection = await wifi.connectScopedHost({ host, scope });
+    const connection = await wifi.connectScopedHost({ host, scope, bootstrapSource });
     if (
       connection.scope.targetId !== scope.targetId ||
       connection.scope.revision !== scope.revision ||
+      connection.bootstrapSource !== bootstrapSource ||
       !connection.targetKey
     )
       throw new Error('Unexpected scoped registration');
     return { role: 'phone', ...connection };
+  }
+
+  async listScopedHosts(): Promise<{ id: string; label: string }[]> {
+    return (await wifi.listScopedHosts()).hosts;
+  }
+
+  async reconnectPhone(id: string): Promise<ScopedWifiConnection> {
+    const connection = await wifi.reconnectScopedHost({ id });
+    assertScope(connection.scope);
+    return { role: 'phone', ...connection };
+  }
+
+  async prepareDesktopOffer(
+    host: MetisWifiPairing,
+    offer?: MetisScopeOffer,
+  ): Promise<void> {
+    if (host.workspaceId || host.scope || !host.scopeTransportSupported)
+      throw new Error('This Wi-Fi host already has a workspace');
+    if (offer) assertScope(offer.scope);
+    const response = await fetch(new URL('metis-scoped-setup', checkedUrl(host.url)), {
+      method: offer ? 'POST' : 'DELETE',
+      headers: {
+        Authorization: `Basic ${btoa(`metis:${host.password}`)}`,
+        ['Content-Type']: 'application/json',
+      },
+      body: offer ? JSON.stringify(offer) : undefined,
+      redirect: 'error',
+      credentials: 'omit',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(20000),
+    });
+    if (response.status !== 200)
+      throw new Error('Unable to update selected projects for this host');
   }
 
   desktopConnection(host: MetisWifiPairing): ScopedWifiConnection {
@@ -128,17 +172,19 @@ export class ScopedWifiTransportService {
       url: host.url,
       password: host.password,
       targetKey: host.encryptKey,
+      bootstrapSource: host.bootstrapSource ?? 'phone',
     };
   }
 
   async publish(
     connection: ScopedWifiConnection,
     envelope: ScopedDeliveryEnvelope,
+    bootstrap = false,
   ): Promise<void> {
     assertIdentity(connection.scope, envelope);
     await this._request(
       connection,
-      this._outbound(connection) + '/message',
+      (bootstrap ? 'bootstrap' : this._outbound(connection)) + '/message',
       'PUT',
       envelope,
     );
@@ -146,10 +192,11 @@ export class ScopedWifiTransportService {
 
   async receive(
     connection: ScopedWifiConnection,
+    bootstrap = false,
   ): Promise<ScopedDeliveryEnvelope | undefined> {
     const result = await this._request(
       connection,
-      this._inbound(connection) + '/message',
+      (bootstrap ? 'bootstrap' : this._inbound(connection)) + '/message',
       'GET',
     );
     if (result.value === null) return undefined;
@@ -162,10 +209,11 @@ export class ScopedWifiTransportService {
 
   async readAcknowledgement(
     connection: ScopedWifiConnection,
+    bootstrap = false,
   ): Promise<ScopedDeliveryAcknowledgement | undefined> {
     const result = await this._request(
       connection,
-      this._outbound(connection) + '/ack',
+      (bootstrap ? 'bootstrap' : this._outbound(connection)) + '/ack',
       'GET',
     );
     if (result.value === null) return undefined;
@@ -177,11 +225,12 @@ export class ScopedWifiTransportService {
   async acknowledge(
     connection: ScopedWifiConnection,
     envelope: ScopedDeliveryEnvelope,
+    bootstrap = false,
   ): Promise<void> {
     assertIdentity(connection.scope, envelope);
     await this._request(
       connection,
-      this._inbound(connection) + '/ack',
+      (bootstrap ? 'bootstrap' : this._inbound(connection)) + '/ack',
       'POST',
       ackIdentity(envelope),
     );

@@ -1,4 +1,5 @@
-import { Component, inject, OnInit, signal } from '@angular/core';
+import { Component, computed, inject, OnInit, signal } from '@angular/core';
+import { Store } from '@ngrx/store';
 import { MatDialogModule } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { registerPlugin } from '@capacitor/core';
@@ -7,6 +8,7 @@ import { clearSessionKeyCache } from '@sp/sync-core';
 import type {
   MetisWifiHost,
   MetisWifiPairing,
+  MetisSyncTargetScope,
 } from '../../../../electron/shared-with-frontend/metis-wifi-sync.model';
 import { GlobalConfigService } from '../../features/config/global-config.service';
 import { SyncProviderManager } from '../../op-log/sync-providers/provider-manager.service';
@@ -14,6 +16,12 @@ import { SyncProviderId } from '../../op-log/sync-exports';
 import { SyncWrapperService } from './sync-wrapper.service';
 import { IS_ELECTRON } from '../../app.constants';
 import { androidInterface } from '../../features/android/android-interface';
+import { selectAllProjects } from '../../features/project/store/project.selectors';
+import {
+  ScopedWifiConnection,
+  ScopedWifiTransportService,
+} from '../../op-log/sync/scoped-wifi-transport.service';
+import { ScopedWifiSyncService } from '../../op-log/sync/scoped-wifi-sync.service';
 
 const wifi = registerPlugin<{
   scan(): Promise<{ text?: string }>;
@@ -42,8 +50,54 @@ const PAIR_WORKSPACE = 'metis-wifi-workspace-id';
     <mat-dialog-content>
       @if (host(); as pairing) {
         <p>Active profile: {{ pairing.profile || 'Default' }}</p>
-        @if (pairing.workspaceId) {
+        @if (pairing.scope; as scope) {
+          <p>{{ scope.name }} · {{ scope.projectIds.length }} selected projects</p>
+          @for (project of selectedScopeProjects(); track project.id) {
+            <p>{{ project.title }}</p>
+          }
+        } @else if (pairing.workspaceId) {
           <p>Keep the phone connected to access this profile's shared workspace.</p>
+        }
+        @if (!pairing.workspaceId && pairing.scopeTransportSupported) {
+          <fieldset>
+            <legend>Projects to share from this PC</legend>
+            <label
+              >Connection name
+              <input
+                [value]="targetName()"
+                (input)="updateTargetName($event)"
+                maxlength="80"
+            /></label>
+            @for (project of choices(); track project.id) {
+              <div>
+                <label
+                  ><input
+                    type="checkbox"
+                    [checked]="selectedIds().includes(project.id)"
+                    (change)="toggleProject(project.id, $event)"
+                  />
+                  {{ project.title }}</label
+                >
+              </div>
+            }
+            <button
+              mat-button
+              [disabled]="busy() || !selectedIds().length || !targetName().trim()"
+              (click)="offerProjects()"
+            >
+              Offer selected projects
+            </button>
+            @if (pairing.scopeOffer) {
+              <button
+                mat-button
+                [disabled]="busy()"
+                (click)="clearOffer()"
+              >
+                Cancel project offer
+              </button>
+              <p>Scan the QR code and confirm the project selection on Android.</p>
+            }
+          </fieldset>
         }
         <p>Open Wi-Fi Sync on Android and scan this code.</p>
         <p>
@@ -55,6 +109,66 @@ const PAIR_WORKSPACE = 'metis-wifi-workspace-id';
           alt="Metis pairing QR code"
           style="display:block; width:min(420px, 100%); margin:auto; background:white"
         />
+      }
+      @if (phonePairing(); as pairing) {
+        <fieldset>
+          <legend>
+            {{
+              pairing.scopeOffer
+                ? 'Projects offered by this PC'
+                : 'Projects to share with this PC'
+            }}
+          </legend>
+          <label
+            >Connection name
+            <input
+              [value]="targetName()"
+              (input)="updateTargetName($event)"
+              maxlength="80"
+          /></label>
+          @for (project of choices(); track project.id) {
+            <div>
+              <label
+                ><input
+                  type="checkbox"
+                  [checked]="selectedIds().includes(project.id)"
+                  (change)="toggleProject(project.id, $event)"
+                />
+                {{ project.title }}</label
+              >
+            </div>
+          }
+          <button
+            mat-flat-button
+            [disabled]="busy() || !selectedIds().length || !targetName().trim()"
+            (click)="pairSelected()"
+          >
+            Connect selected projects
+          </button>
+          @if (!pairing.scopeOffer) {
+            <button
+              mat-button
+              [disabled]="busy()"
+              (click)="pairFullProfile()"
+            >
+              Sync full profile
+            </button>
+          }
+        </fieldset>
+      }
+      @if (!desktop && scopedHosts().length) {
+        <h3>Selected-project connections</h3>
+        @for (connection of scopedHosts(); track connection.id) {
+          <div>
+            <button
+              mat-button
+              [disabled]="busy()"
+              (click)="connectScopedSaved(connection.id)"
+            >
+              {{ connection.label }} · Sync
+            </button>
+          </div>
+        }
       }
       @if (!desktop && workspaceHosts().length) {
         <h3>Paired PCs</h3>
@@ -136,12 +250,101 @@ export class MetisWifiDialogComponent implements OnInit {
   private readonly manager = inject(SyncProviderManager);
   private readonly config = inject(GlobalConfigService);
   private readonly syncWrapper = inject(SyncWrapperService);
+  private readonly scopedTransport = inject(ScopedWifiTransportService);
+  private readonly scopedSync = inject(ScopedWifiSyncService);
+  private readonly projects = inject(Store).selectSignal(selectAllProjects);
   readonly desktop = IS_ELECTRON;
   readonly host = signal<MetisWifiHost | null>(null);
   readonly busy = signal(false);
   readonly status = signal('');
   readonly workspaceHosts = signal<{ id: string; label: string }[]>([]);
   readonly workspaceSupported = signal(false);
+  readonly scopedHosts = signal<{ id: string; label: string }[]>([]);
+  readonly phonePairing = signal<MetisWifiPairing | null>(null);
+  readonly targetName = signal('');
+  readonly selectedIds = signal<string[]>([]);
+  private readonly selectionTargetId = signal('');
+  readonly choices = computed(
+    () =>
+      this.phonePairing()?.scopeOffer?.projects ??
+      this.projects().map(({ id, title }) => ({ id, title })),
+  );
+  readonly selectedScopeProjects = computed(() => {
+    const ids = this.host()?.scope?.projectIds ?? [];
+    return ids.map((id) => ({
+      id,
+      title: this.projects().find((project) => project.id === id)?.title ?? id,
+    }));
+  });
+
+  updateTargetName(event: Event): void {
+    this.targetName.set((event.target as HTMLInputElement).value);
+  }
+
+  toggleProject(id: string, event: Event): void {
+    const checked = (event.target as HTMLInputElement).checked;
+    this.selectedIds.update((ids) =>
+      checked
+        ? [...ids.filter((value) => value !== id), id]
+        : ids.filter((value) => value !== id),
+    );
+  }
+
+  private buildScope(): MetisSyncTargetScope {
+    const offered =
+      this.phonePairing()?.scopeOffer?.scope ?? this.host()?.scopeOffer?.scope;
+    if (!this.selectionTargetId())
+      this.selectionTargetId.set(
+        Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+          byte.toString(16).padStart(2, '0'),
+        ).join(''),
+      );
+    return {
+      targetId: offered?.targetId ?? this.selectionTargetId(),
+      revision: offered?.revision ?? 1,
+      name: this.targetName().trim(),
+      projectIds: [...this.selectedIds()],
+      pluginIds: [],
+    };
+  }
+
+  async offerProjects(): Promise<void> {
+    const host = this.host();
+    if (!host) return;
+    this.busy.set(true);
+    try {
+      const scope = this.buildScope();
+      const offer = {
+        scope,
+        projects: this.choices()
+          .filter(({ id }) => scope.projectIds.includes(id))
+          .map(({ id, title }) => ({ id, title: title.slice(0, 256) })),
+      };
+      await this.scopedTransport.prepareDesktopOffer(host, offer);
+      this.host.set({ ...host, scopeOffer: offer });
+      this.status.set(
+        'Selected projects are ready to pair. Scan the QR code on Android.',
+      );
+    } catch {
+      this.status.set('Could not prepare the project selection.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async clearOffer(): Promise<void> {
+    const host = this.host();
+    if (!host) return;
+    this.busy.set(true);
+    try {
+      await this.scopedTransport.prepareDesktopOffer(host);
+      this.host.set({ ...host, scopeOffer: undefined });
+    } catch {
+      this.status.set('Could not cancel the project offer.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
 
   ngOnInit(): void {
     if (this.desktop) {
@@ -155,6 +358,8 @@ export class MetisWifiDialogComponent implements OnInit {
     await this.refreshConnections();
     if (localStorage.getItem(PAIR_ID) || this.workspaceHosts().length)
       await this.reconnect();
+    else if (this.scopedHosts().length)
+      this.status.set('Choose a selected-project connection to synchronize.');
     else this.status.set('Scan the QR code displayed on Windows.');
   }
 
@@ -165,6 +370,11 @@ export class MetisWifiDialogComponent implements OnInit {
       this.workspaceHosts.set(result.hosts);
     } catch {
       this.workspaceHosts.set([]);
+    }
+    try {
+      this.scopedHosts.set(await this.scopedTransport.listScopedHosts());
+    } catch {
+      this.scopedHosts.set([]);
     }
   }
 
@@ -206,8 +416,17 @@ export class MetisWifiDialogComponent implements OnInit {
     try {
       const host = await window.ea.startMetisWifiHost();
       this.host.set(host);
+      this.targetName.set(host.scopeOffer?.scope.name ?? host.scope?.name ?? 'PC');
+      this.selectedIds.set(
+        host.scopeOffer?.scope.projectIds ?? host.scope?.projectIds ?? [],
+      );
       this.status.set('');
-      if (localStorage.getItem(PAIR_ID) === host.id && (await this.isCurrentPairing())) {
+      if (
+        !host.scope &&
+        !host.scopeOffer &&
+        localStorage.getItem(PAIR_ID) === host.id &&
+        (await this.isCurrentPairing())
+      ) {
         await this.configureAndSync(host);
       }
     } catch {
@@ -225,7 +444,10 @@ export class MetisWifiDialogComponent implements OnInit {
     try {
       const host = await window.ea.startMetisWifiHost();
       this.host.set(host);
-      await this.configureAndSync(host);
+      if (host.scope) await this.runScoped(this.scopedTransport.desktopConnection(host));
+      else if (host.scopeOffer)
+        this.status.set('Scan the QR code on Android to confirm the selected projects.');
+      else await this.configureAndSync(host);
     } catch {
       this.status.set('Sync could not start. Check the existing sync status and retry.');
     } finally {
@@ -262,37 +484,31 @@ export class MetisWifiDialogComponent implements OnInit {
         );
         return;
       }
-      if (!(await this.confirmPairing(pairing.id))) return;
       if (pairing.scope) {
-        this.status.set('This selective sync target is not ready.');
+        const connection = await this.scopedTransport.provisionPhone(
+          pairing,
+          pairing.scope,
+          pairing.bootstrapSource ?? 'phone',
+        );
+        await this.refreshConnections();
+        await this.runScoped(connection);
         return;
       }
-      if (pairing.hubSupported && this.workspaceSupported()) {
-        if (
-          !pairing.workspaceId &&
-          !localStorage.getItem(PAIR_WORKSPACE) &&
-          !window.confirm(
-            'Use your phone as the shared sync workspace for this profile? Your existing Windows sync files will be retained.',
-          )
-        )
-          return;
-        const shared = await wifi.connectWorkspaceHost({ host: pairing });
-        await this.refreshConnections();
-        await this.configureAndSync(shared, true);
-      } else {
-        if (pairing.workspaceId) {
-          this.status.set('Phone workspace sync requires Android 9 or newer.');
-          return;
-        }
-        if (localStorage.getItem(PAIR_WORKSPACE)) {
-          this.status.set(
-            'Update Metis on this PC before connecting it to the phone workspace.',
-          );
-          return;
-        }
-        await wifi.pair({ url: pairing.url, ca: pairing.ca, id: pairing.id });
-        await this.configureAndSync(pairing, true);
-      }
+      if (
+        pairing.scopeTransportSupported &&
+        this.workspaceSupported() &&
+        !pairing.workspaceId
+      ) {
+        this.phonePairing.set(pairing);
+        this.selectionTargetId.set(
+          localStorage.getItem(`metis-scoped-pending-${pairing.id}`) ?? '',
+        );
+        this.targetName.set(
+          pairing.scopeOffer?.scope.name ?? `PC ${pairing.id.slice(0, 8)}`,
+        );
+        this.selectedIds.set(pairing.scopeOffer?.scope.projectIds ?? []);
+        this.status.set('Choose the projects for this connection.');
+      } else await this.pairFull(pairing);
     } catch {
       this.status.set(
         'Pairing failed. Open Wi-Fi Sync on Windows, allow the host through Windows Firewall on your trusted network, and scan its current code.',
@@ -300,6 +516,108 @@ export class MetisWifiDialogComponent implements OnInit {
     } finally {
       this.busy.set(false);
     }
+  }
+
+  async pairSelected(): Promise<void> {
+    const pairing = this.phonePairing();
+    if (!pairing) return;
+    this.busy.set(true);
+    try {
+      const scope = this.buildScope();
+      localStorage.setItem(`metis-scoped-pending-${pairing.id}`, scope.targetId);
+      const connection = await this.scopedTransport.provisionPhone(
+        pairing,
+        scope,
+        pairing.scopeOffer ? 'pc' : 'phone',
+      );
+      localStorage.removeItem(`metis-scoped-pending-${pairing.id}`);
+      this.phonePairing.set(null);
+      await this.refreshConnections();
+      await this.runScoped(connection);
+    } catch (error) {
+      this.status.set(
+        error instanceof Error
+          ? error.message
+          : 'Could not synchronize the selected projects.',
+      );
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async pairFullProfile(): Promise<void> {
+    const pairing = this.phonePairing();
+    if (!pairing || pairing.scopeOffer) return;
+    this.busy.set(true);
+    try {
+      await this.pairFull(pairing);
+      this.phonePairing.set(null);
+    } catch {
+      this.status.set('Could not connect the full profile.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  private async pairFull(pairing: MetisWifiPairing): Promise<void> {
+    if (!(await this.confirmPairing(pairing.id))) return;
+    if (pairing.hubSupported && this.workspaceSupported()) {
+      if (
+        !pairing.workspaceId &&
+        !localStorage.getItem(PAIR_WORKSPACE) &&
+        !window.confirm(
+          'Use your phone as the shared sync workspace for this profile? Your existing Windows sync files will be retained.',
+        )
+      )
+        return;
+      const shared = await wifi.connectWorkspaceHost({ host: pairing });
+      await this.refreshConnections();
+      await this.configureAndSync(shared, true);
+    } else {
+      if (pairing.workspaceId) {
+        this.status.set('Phone workspace sync requires Android 9 or newer.');
+        return;
+      }
+      if (localStorage.getItem(PAIR_WORKSPACE)) {
+        this.status.set(
+          'Update Metis on this PC before connecting it to the phone workspace.',
+        );
+        return;
+      }
+      await wifi.pair({ url: pairing.url, ca: pairing.ca, id: pairing.id });
+      await this.configureAndSync(pairing, true);
+    }
+  }
+
+  async connectScopedSaved(id: string): Promise<void> {
+    this.busy.set(true);
+    try {
+      await this.runScoped(await this.scopedTransport.reconnectPhone(id));
+    } catch (error) {
+      this.status.set(
+        error instanceof Error
+          ? error.message
+          : 'Could not reconnect the selected projects.',
+      );
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  private async runScoped(connection: ScopedWifiConnection): Promise<void> {
+    this.status.set('Synchronizing selected projects…');
+    if (!(await this.scopedSync.bootstrap(connection))) {
+      this.status.set(
+        'Initial synchronization is waiting for the other device. Open Wi-Fi Sync on both devices and select Sync now.',
+      );
+      return;
+    }
+    const result = await this.scopedSync.sync(connection);
+    this.status.set(
+      result.awaitingAcknowledgement
+        ? 'Changes sent. Synchronize the other device to acknowledge them.'
+        : 'Selected projects synchronized.',
+    );
   }
 
   async reconnect(): Promise<void> {
@@ -324,6 +642,12 @@ export class MetisWifiDialogComponent implements OnInit {
         }
         this.status.set(
           'No paired PC was found. Open Wi-Fi Sync on a PC connected to this network.',
+        );
+        return;
+      }
+      if (this.scopedHosts().length) {
+        await this.runScoped(
+          await this.scopedTransport.reconnectPhone(this.scopedHosts()[0].id),
         );
         return;
       }

@@ -42,6 +42,8 @@ export interface ScopedDeliveryState {
   outbound: DeliveryDirection;
   outboundBaseline?: string;
   pendingOutboundBaseline?: string;
+  bootstrapPending?: ScopedDeliveryEnvelope;
+  bootstrapAcknowledged?: string;
 }
 
 interface DeliveryDb extends DBSchema {
@@ -103,6 +105,113 @@ export class ScopedProjectDeliveryStoreService implements OnDestroy {
     return this._update(scope, (state) => state);
   }
 
+  /** Keep the exact first projected snapshot until the receiver acknowledges it. */
+  async stageBootstrapSource(
+    scope: ProjectSyncScope,
+    snapshot: AppStateSnapshot,
+    targetKey: string,
+  ): Promise<ScopedDeliveryEnvelope> {
+    const projected = projectSnapshotForScope(snapshot, scope.projectIds);
+    if (projected.project.ids.length !== scope.projectIds.length)
+      throw new Error('Initial selection contains an unavailable project');
+    const identity = { targetId: scope.targetId, revision: scope.revision, sequence: 1 };
+    const ciphertext = await this._encryption.encryptPayload(
+      { ...identity, snapshot: projected },
+      targetKey,
+    );
+    const envelope = { ...identity, ciphertext, messageId: await hash(ciphertext) };
+    await this._update(scope, (state) => {
+      if (
+        state.outboundBaseline ||
+        state.bootstrapPending ||
+        state.inbound.sequence ||
+        state.outbound.sequence ||
+        state.inbound.pending ||
+        state.outbound.pending
+      )
+        throw new Error('Initial delivery already started');
+      state.bootstrapPending = envelope;
+    });
+    return envelope;
+  }
+
+  async decodeBootstrap(
+    scope: ProjectSyncScope,
+    envelope: ScopedDeliveryEnvelope,
+    targetKey: string,
+  ): Promise<AppStateSnapshot> {
+    assertScope(scope, envelope);
+    if (
+      envelope.sequence !== 1 ||
+      (await hash(envelope.ciphertext)) !== envelope.messageId
+    )
+      throw new Error('Invalid initial delivery');
+    const packet = await this._encryption.decryptPayload<
+      ScopedProjectCursor & { snapshot: AppStateSnapshot }
+    >(envelope.ciphertext, targetKey);
+    assertScope(scope, packet);
+    if (packet.sequence !== 1 || !packet.snapshot)
+      throw new Error('Invalid encrypted initial snapshot');
+    return packet.snapshot;
+  }
+
+  async stageBootstrapReceiver(
+    scope: ProjectSyncScope,
+    envelope: ScopedDeliveryEnvelope,
+    targetKey: string,
+  ): Promise<{ snapshot: AppStateSnapshot; committed: boolean }> {
+    const snapshot = await this.decodeBootstrap(scope, envelope, targetKey);
+    const committed = await this._update(scope, (state) => {
+      if (state.bootstrapAcknowledged === envelope.messageId && state.outboundBaseline)
+        return true;
+      if (
+        state.outboundBaseline ||
+        state.inbound.pending ||
+        state.outbound.pending ||
+        state.inbound.sequence ||
+        state.outbound.sequence ||
+        (state.bootstrapPending &&
+          state.bootstrapPending.messageId !== envelope.messageId)
+      )
+        throw new Error('Conflicting initial delivery');
+      state.bootstrapPending = {
+        targetId: envelope.targetId,
+        revision: envelope.revision,
+        sequence: 1,
+        messageId: envelope.messageId,
+        ciphertext: envelope.ciphertext,
+      };
+      return false;
+    });
+    return { snapshot, committed };
+  }
+
+  async commitBootstrap(
+    scope: ProjectSyncScope,
+    envelope: ScopedDeliveryAcknowledgement,
+    agreed: AppStateSnapshot,
+    targetKey: string,
+  ): Promise<void> {
+    assertScope(scope, envelope);
+    const projected = projectSnapshotForScope(agreed, scope.projectIds);
+    if (projected.project.ids.length !== scope.projectIds.length)
+      throw new Error('Initial baseline is incomplete');
+    const encrypted = await this._encryption.encryptPayload(projected, targetKey);
+    await this._update(scope, (state) => {
+      if (state.bootstrapAcknowledged === envelope.messageId && state.outboundBaseline)
+        return;
+      if (
+        state.bootstrapPending?.messageId !== envelope.messageId ||
+        envelope.sequence !== 1 ||
+        state.outboundBaseline
+      )
+        throw new Error('Initial acknowledgement does not match pending snapshot');
+      state.outboundBaseline = encrypted;
+      state.bootstrapAcknowledged = envelope.messageId;
+      delete state.bootstrapPending;
+    });
+  }
+
   /** Called only once both devices have established the same scoped baseline. */
   async initializeBaseline(
     scope: ProjectSyncScope,
@@ -120,6 +229,7 @@ export class ScopedProjectDeliveryStoreService implements OnDestroy {
     await this._update(scope, (state) => {
       if (
         state.outboundBaseline ||
+        state.bootstrapPending ||
         state.inbound.pending ||
         state.outbound.pending ||
         state.inbound.sequence ||
@@ -309,11 +419,12 @@ export class ScopedProjectDeliveryStoreService implements OnDestroy {
       previous,
       (state) => {
         if (state.revision === next.revision) return state;
-        if (state.inbound.pending || state.outbound.pending)
+        if (state.inbound.pending || state.outbound.pending || state.bootstrapPending)
           throw new Error('Cannot change scope while deliveries are pending');
         const replacement = emptyState(next, nextFingerprint);
         delete state.outboundBaseline;
         delete state.pendingOutboundBaseline;
+        delete state.bootstrapAcknowledged;
         Object.assign(state, replacement);
         return state;
       },

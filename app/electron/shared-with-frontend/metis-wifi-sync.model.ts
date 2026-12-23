@@ -7,6 +7,8 @@ export interface MetisWifiPairing {
   scope?: MetisSyncTargetScope;
   scopeReady?: boolean;
   scopeTransportSupported?: boolean;
+  scopeOffer?: MetisScopeOffer;
+  bootstrapSource?: 'pc' | 'phone';
   url: string;
   userName: string;
   password: string;
@@ -21,6 +23,11 @@ export interface MetisSyncTargetScope {
   name: string;
   projectIds: string[];
   pluginIds: string[];
+}
+
+export interface MetisScopeOffer {
+  scope: MetisSyncTargetScope;
+  projects: { id: string; title: string }[];
 }
 
 export interface MetisWifiHost extends MetisWifiPairing {

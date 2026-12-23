@@ -128,7 +128,8 @@ internal object MetisPhoneWorkspace {
 
     /** Provision the dedicated mailbox without joining the full-profile DAV workspace. */
     @Synchronized
-    fun connectScoped(context: Context, host: JSONObject, targetScope: JSONObject): JSObject {
+    fun connectScoped(context: Context, host: JSONObject, targetScope: JSONObject, bootstrapSource: String): JSObject {
+        require(bootstrapSource == "phone" || bootstrapSource == "pc")
         val id = host.getString("id")
         val targetId = targetScope.getString("targetId")
         require(targetId.matches(Regex("[a-f0-9]{32}")))
@@ -141,6 +142,7 @@ internal object MetisPhoneWorkspace {
         if (previous != null) {
             val old = previous.getJSONObject("scope")
             require(sameTargetScope(old, targetScope))
+            require(previous.optString("bootstrapSource", "phone") == bootstrapSource)
         }
         val remoteWorkspace = host.optString("workspaceId")
         require(remoteWorkspace.isEmpty() || remoteWorkspace == targetId)
@@ -154,19 +156,44 @@ internal object MetisPhoneWorkspace {
         val encryptKey = previous?.optString("encryptKey")?.takeIf { it.isNotEmpty() } ?: token()
         val saved = JSONObject().put("id", id).put("url", url).put("ca", ca).put("profile", profile)
             .put("bootstrapPassword", bootstrapPassword).put("relaySecret", relaySecret).put("encryptKey", encryptKey)
-            .put("scope", targetScope).put("label", targetScope.getString("name"))
+            .put("scope", targetScope).put("label", targetScope.getString("name")).put("bootstrapSource", bootstrapSource)
         check(store.edit().putString(hostKey(id), saved.toString()).commit())
         val authorization = "Basic " + Base64.encodeToString("metis:$bootstrapPassword".toByteArray(), Base64.NO_WRAP)
         val registration = JSONObject().put("profile", profile).put("workspaceId", targetId).put("scope", targetScope)
-            .put("relaySecret", relaySecret).put("encryptKey", encryptKey)
+            .put("relaySecret", relaySecret).put("encryptKey", encryptKey).put("bootstrapSource", bootstrapSource)
         val response = post(client(ca), url, "register", authorization, registration)
         check(response.getString("workspaceId") == targetId && response.getBoolean("scopeTransportSupported"))
         val registeredScope = response.getJSONObject("scope")
         check(sameTargetScope(registeredScope, targetScope))
+        check(response.optString("bootstrapSource", "phone") == bootstrapSource)
         saved.put("scope", registeredScope).put("relaySecret", response.getString("relaySecret"))
-            .put("encryptKey", response.getString("encryptKey"))
+            .put("encryptKey", response.getString("encryptKey")).put("registered", true)
         check(store.edit().putString(hostKey(id), saved.toString()).commit())
-        return JSObject().put("hostId", id).put("scope", registeredScope).put("targetKey", saved.getString("encryptKey"))
+        return scopedConnection(saved)
+    }
+
+    private fun scopedConnection(saved: JSONObject): JSObject = JSObject().put("hostId", saved.getString("id"))
+        .put("scope", saved.getJSONObject("scope")).put("targetKey", saved.getString("encryptKey"))
+        .put("bootstrapSource", saved.optString("bootstrapSource", "phone"))
+
+    fun scopedHosts(context: Context): JSONArray {
+        if (Build.VERSION.SDK_INT < 28) return JSONArray()
+        val hosts = prefs(context).all.filterKeys { it.startsWith("host:") }.values.mapNotNull {
+            runCatching { JSONObject(it as String) }.getOrNull()
+        }.filter { it.has("scope") && it.optBoolean("registered") && !it.optBoolean("disabled") }
+        return JSONArray(hosts.map { JSONObject().put("id", it.getString("id")).put("label", it.optString("label")) })
+    }
+
+    @Synchronized
+    fun reconnectScoped(context: Context, id: String): JSObject {
+        val store = prefs(context)
+        val saved = JSONObject(store.getString(hostKey(id), null) ?: error("Unknown target"))
+        check(saved.has("scope") && saved.optBoolean("registered") && !saved.optBoolean("disabled"))
+        check(saved.getString("profile").equals(MetisProfileStorage.active, ignoreCase = true))
+        val url = MetisWifiTrust.discoverAddress(id, saved.getString("url")) ?: saved.getString("url")
+        saved.put("url", MetisWifiTrust.checkedUrl(url))
+        check(store.edit().putString(hostKey(id), saved.toString()).commit())
+        return scopedConnection(saved)
     }
 
     private fun sameTargetScope(left: JSONObject, right: JSONObject): Boolean {
@@ -195,6 +222,8 @@ internal object MetisPhoneWorkspace {
             "phone-to-pc/message" -> "PUT"
             "phone-to-pc/ack", "pc-to-phone/message" -> "GET"
             "pc-to-phone/ack" -> "POST"
+            "bootstrap/message" -> if (stored.optString("bootstrapSource", "phone") == "phone") "PUT" else "GET"
+            "bootstrap/ack" -> if (stored.optString("bootstrapSource", "phone") == "phone") "GET" else "POST"
             else -> error("Invalid delivery route")
         }
         val url = MetisWifiTrust.checkedUrl(stored.getString("url")) + "metis-scoped/$targetId/$revision/$route"

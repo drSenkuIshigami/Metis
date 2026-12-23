@@ -247,6 +247,15 @@ const assertSafeParentTime = (
 
 /** Extract structural changes from full local states. In particular, an entity
  * moved out of scope is not a deletion and cannot be emitted as one. */
+export const validateScopedTaskSnapshot = (
+  data: AppDataComplete,
+  projectIds: readonly string[],
+): void => {
+  const selected = new Set(projectIds);
+  const tasks = validateGraph(graph(data, selected), selected);
+  assertIsolatedGraph(data, tasks, selected);
+};
+
 export const buildScopedTaskStructure = (
   before: AppDataComplete,
   after: AppDataComplete,

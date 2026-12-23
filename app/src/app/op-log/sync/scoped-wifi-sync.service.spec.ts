@@ -19,6 +19,7 @@ import { OperationLogStoreService } from '../persistence/operation-log-store.ser
 import { RemoteOpsProcessingService } from './remote-ops-processing.service';
 import { OperationLogEffects } from '../capture/operation-log.effects';
 import { HydrationStateService } from '../apply/hydration-state.service';
+import { ArchiveDbAdapter } from '../../core/persistence/archive-db-adapter.service';
 import {
   createScopedProjectChangeBatch,
   ScopedProjectChangeBatch,
@@ -162,6 +163,10 @@ describe('ScopedWifiSyncService', () => {
         },
         { provide: RemoteOpsProcessingService, useValue: remoteOps },
         {
+          provide: ArchiveDbAdapter,
+          useValue: { saveArchivesAtomic: async (): Promise<void> => undefined },
+        },
+        {
           provide: OperationLogEffects,
           useValue: { processDeferredActions: async (): Promise<void> => undefined },
         },
@@ -179,6 +184,25 @@ describe('ScopedWifiSyncService', () => {
     await expectAsync(service.sync(connection)).toBeRejectedWithError(/baseline/);
     expect(transport.receive).not.toHaveBeenCalled();
     expect(transport.publish).not.toHaveBeenCalled();
+  });
+
+  it('retains the exact initial projected snapshot until the receiving device acknowledges it', async () => {
+    const source = { ...connection, bootstrapSource: 'pc' as const };
+    expect(await service.bootstrap(source)).toBeFalse();
+    const envelope = transport.publish.calls.mostRecent().args[1];
+    const packet = await TestBed.inject(OperationEncryptionService).decryptPayload<{
+      snapshot: AppDataComplete;
+    }>(envelope.ciphertext, targetKey);
+    expect(packet.snapshot.project.ids).toEqual(['work']);
+    expect(packet.snapshot.task.entities['privateTask']).toBeUndefined();
+    expect(await journal.loadBaseline(scope, targetKey)).toBeUndefined();
+    current = snapshot('Edit while waiting');
+    transport.readAcknowledgement.and.resolveTo(envelope);
+    expect(await service.bootstrap(source)).toBeTrue();
+    expect(transport.publish.calls.mostRecent().args[1]).toEqual(envelope);
+    const baseline = (await journal.loadBaseline(scope, targetKey)) as AppDataComplete;
+    expect(baseline.task.entities['workTask']?.title).toBe('Initial');
+    expect(baseline.task.entities['privateTask']).toBeUndefined();
   });
 
   it('retries the same encrypted delivery and advances its checkpoint only on acknowledgement', async () => {

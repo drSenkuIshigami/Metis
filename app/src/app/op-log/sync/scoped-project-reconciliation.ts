@@ -138,8 +138,25 @@ export const createScopedProjectChangeBatch = (
   }
   // The encrypted checkpoint is JSON on disk. Optional undefined object
   // fields and task adapter insertion order carry no projected user intent.
-  base.task.ids.sort();
-  next.task.ids.sort();
+  for (const data of [base, next]) {
+    data.task.isDataLoaded = true;
+    data.archiveYoung.lastTimeTrackingFlush = 0;
+    data.archiveOld.lastTimeTrackingFlush = 0;
+    for (const state of [
+      data.task,
+      data.project,
+      data.tag,
+      data.note,
+      data.section,
+      data.taskRepeatCfg,
+      data.archiveYoung.task,
+      data.archiveOld.task,
+    ]) {
+      state.ids.sort();
+      for (const entity of Object.values(state.entities))
+        if (entity) delete (entity as Record<string, unknown>)['modified'];
+    }
+  }
   if (!deepEqual(JSON.parse(JSON.stringify(base)), JSON.parse(JSON.stringify(next))))
     throw new Error('Unsupported scoped state change');
   return {

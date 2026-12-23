@@ -22,6 +22,13 @@ import { OperationLogStoreService } from '../persistence/operation-log-store.ser
 import { RemoteOpsProcessingService } from './remote-ops-processing.service';
 import { HydrationStateService } from '../apply/hydration-state.service';
 import { processDeferredActionsAfterRemoteApply } from './process-deferred-actions-flush.util';
+import { ArchiveDbAdapter } from '../../core/persistence/archive-db-adapter.service';
+import {
+  initialProjectionMatches,
+  planScopedProjectBootstrap,
+  validateInitialProjection,
+} from './scoped-project-bootstrap';
+import { projectSnapshotForScope } from '../backup/project-snapshot-projection';
 
 export interface ScopedWifiSyncResult {
   received: boolean;
@@ -44,6 +51,96 @@ export class ScopedWifiSyncService {
   private readonly _remoteOps = inject(RemoteOpsProcessingService);
   private readonly _hydration = inject(HydrationStateService);
   private readonly _injector = inject(Injector);
+  private readonly _archives = inject(ArchiveDbAdapter);
+
+  /** The first source publishes one immutable, projected snapshot. The other
+   * endpoint imports it additively and acknowledges only after verification. */
+  async bootstrap(connection: ScopedWifiConnection): Promise<boolean> {
+    return this._locks.request(this._lockName(connection), async () => {
+      const { scope, targetKey } = connection;
+      const state = await this._journal.getState(scope);
+      if (connection.role === (connection.bootstrapSource ?? 'phone')) {
+        if (state.outboundBaseline) return true;
+        let envelope = state.bootstrapPending;
+        if (!envelope) {
+          await this._flush.flushPendingWrites();
+          const snapshot = projectSnapshotForScope(
+            await this._snapshots.getStateSnapshotForOperationLogAsync(),
+            scope.projectIds,
+          );
+          validateInitialProjection(scope, snapshot);
+          if (snapshot.reminders.length)
+            throw new Error('Initial reminder reconciliation is not supported');
+          envelope = await this._journal.stageBootstrapSource(scope, snapshot, targetKey);
+        }
+        await this._transport.publish(connection, envelope, true);
+        const acknowledgement = await this._transport.readAcknowledgement(
+          connection,
+          true,
+        );
+        if (!acknowledgement) return false;
+        const agreed = await this._journal.decodeBootstrap(scope, envelope, targetKey);
+        await this._journal.commitBootstrap(scope, acknowledgement, agreed, targetKey);
+        return true;
+      }
+      const envelope =
+        (await this._transport.receive(connection, true)) ?? state.bootstrapPending;
+      if (!envelope) return !!state.outboundBaseline;
+      const staged = await this._journal.stageBootstrapReceiver(
+        scope,
+        envelope,
+        targetKey,
+      );
+      if (!staged.committed)
+        await this._applyBootstrap(connection, envelope, staged.snapshot);
+      await this._transport.acknowledge(connection, envelope, true);
+      return true;
+    });
+  }
+
+  private async _applyBootstrap(
+    connection: ScopedWifiConnection,
+    envelope: ScopedDeliveryEnvelope,
+    snapshot: AppStateSnapshot,
+  ): Promise<void> {
+    const { scope, targetKey } = connection;
+    validateInitialProjection(scope, snapshot);
+    await this._flush.flushPendingWrites();
+    const clientId = await this._clientIds.getOrGenerateClientId();
+    await this._locks.request(LOCK_NAMES.OPERATION_LOG, async () => {
+      const release = this._hydration.acquireApplyingRemoteOpsHold();
+      try {
+        await this._locks.request(LOCK_NAMES.TASK_ARCHIVE, async () => {
+          const clock = (await this._opLog.getVectorClock()) ?? {};
+          const current = await this._snapshots.getStateSnapshotForOperationLogAsync();
+          if (!initialProjectionMatches(scope, current, snapshot)) {
+            const plan = planScopedProjectBootstrap(
+              scope,
+              snapshot,
+              current,
+              clientId,
+              clock,
+              Date.now(),
+            );
+            if (plan.operations.length)
+              await this._remoteOps.applyNonConflictingOps(plan.operations, true, {
+                skipDeferredActionDrain: true,
+              });
+            await this._archives.saveArchivesAtomic(plan.archiveYoung, plan.archiveOld);
+            const after = await this._snapshots.getStateSnapshotForOperationLogAsync();
+            if (!initialProjectionMatches(scope, after, snapshot))
+              throw new Error(
+                'Initial project import did not fully match the selected snapshot',
+              );
+          }
+          await this._journal.commitBootstrap(scope, envelope, snapshot, targetKey);
+        });
+      } finally {
+        release();
+        await processDeferredActionsAfterRemoteApply(this._injector, true);
+      }
+    });
+  }
 
   async establishBaseline(
     connection: ScopedWifiConnection,

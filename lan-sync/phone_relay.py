@@ -27,6 +27,7 @@ class PhoneRelay:
     def __init__(self, state: Path, password: str, profile: str):
         self.path = state / "phone-workspace.json"
         self.state = state
+        self.offer_path = state / "scoped-offer.json"
         self.password = password
         self.profile = profile
         self.registration = json.loads(self.path.read_text()) if self.path.exists() else None
@@ -39,6 +40,9 @@ class PhoneRelay:
             self.registration = {**self.registration, "targetPassword": secrets.token_urlsafe(32),
                                  "encryptKey": secrets.token_urlsafe(32), "relaySecret": secrets.token_urlsafe(32)}
             self.save_registration(self.registration)
+        if self.registration and "scope" in self.registration and "bootstrapSource" not in self.registration:
+            self.registration["bootstrapSource"] = "phone"
+            self.save_registration(self.registration)
 
     def save_registration(self, registration):
         temporary = self.path.with_suffix(".tmp")
@@ -50,13 +54,18 @@ class PhoneRelay:
 
     def info(self):
         if not self.registration:
-            return {"hubSupported": True}
+            info = {"hubSupported": True, "scopeTransportSupported": True}
+            if self.offer_path.exists():
+                info["scopeOffer"] = json.loads(self.offer_path.read_text(encoding="utf-8"))
+            return info
         info = {"hubSupported": True, "workspaceId": self.registration["workspaceId"],
                 "encryptKey": self.registration["encryptKey"]}
         if "scope" in self.registration:
             info["scope"] = self.registration["scope"]
-            info["scopeReady"] = False
+            scope = self.registration["scope"]
+            info["scopeReady"] = ScopedMailbox(self.state, scope["targetId"], scope["revision"], "bootstrap").acknowledgement() is not None
             info["scopeTransportSupported"] = True
+            info["bootstrapSource"] = self.registration["bootstrapSource"]
             info["password"] = self.registration["targetPassword"]
         return info
 
@@ -114,7 +123,24 @@ class PhoneRelay:
             if registration["workspaceId"] != scope["targetId"]:
                 return self.response(start_response, "400 Bad Request")
             registration["scope"] = scope
+            source = body.get("bootstrapSource", "phone")
+            if source not in ("phone", "pc"):
+                return self.response(start_response, "400 Bad Request")
+            registration["bootstrapSource"] = source
         with self.lock:
+            if self.registration is None and "scope" in registration:
+                offer = json.loads(self.offer_path.read_text(encoding="utf-8")) if self.offer_path.exists() else None
+                if offer:
+                    proposed = offer["scope"]
+                    scope = registration["scope"]
+                    if (registration["bootstrapSource"] != "pc" or scope["targetId"] != proposed["targetId"] or
+                            scope["revision"] != proposed["revision"] or not scope["projectIds"] or
+                            not set(scope["projectIds"]).issubset(proposed["projectIds"]) or scope["pluginIds"]):
+                        return self.response(start_response, "409 Conflict")
+                elif registration["bootstrapSource"] != "phone":
+                    return self.response(start_response, "409 Conflict")
+            elif self.registration is None and self.offer_path.exists():
+                return self.response(start_response, "409 Conflict")
             existing = None if self.registration is None else {
                 key: value for key, value in self.registration.items() if key != "targetPassword"
             }
@@ -206,6 +232,8 @@ class PhoneRelay:
     def dispatch(self, environ, start_response):
         path = environ.get("PATH_INFO", "")
         try:
+            if path == "/metis-scoped-setup":
+                return self.scoped_offer(environ, start_response)
             if path.startswith("/metis-scoped/"):
                 return self.scoped_delivery(environ, start_response)
             if path.startswith("/metis-relay/"):
@@ -237,8 +265,43 @@ class PhoneRelay:
             return self.response(start_response, "400 Bad Request")
         return None
 
+    def scoped_offer(self, environ, start_response):
+        if environ.get("REQUEST_METHOD") == "OPTIONS":
+            return self.response(start_response, "200 OK")
+        method = environ.get("REQUEST_METHOD")
+        if method not in ("POST", "DELETE") or not self.basic_auth(environ):
+            return self.response(start_response, "403 Forbidden")
+        if method == "DELETE":
+            with self.lock:
+                if self.registration is not None:
+                    return self.response(start_response, "409 Conflict")
+                self.offer_path.unlink(missing_ok=True)
+            return self.response(start_response, "200 OK", {})
+        body = json.loads(self.read_body(environ, 256 * 1024))
+        if not isinstance(body, dict):
+            return self.response(start_response, "400 Bad Request")
+        scope = normalize_scope(body.get("scope"))
+        projects = body.get("projects")
+        if not scope["projectIds"] or scope["pluginIds"] or not isinstance(projects, list):
+            return self.response(start_response, "400 Bad Request")
+        if any(not isinstance(item, dict) or not isinstance(item.get("id"), str) or not isinstance(item.get("title"), str) or len(item["title"]) > 256 for item in projects):
+            return self.response(start_response, "400 Bad Request")
+        if sorted(item["id"] for item in projects) != scope["projectIds"]:
+            return self.response(start_response, "400 Bad Request")
+        offer = {"scope": scope, "projects": [{"id": item["id"], "title": item["title"]} for item in projects]}
+        with self.lock:
+            if self.registration is not None:
+                return self.response(start_response, "409 Conflict")
+            temporary = self.offer_path.with_suffix(".tmp")
+            with temporary.open("w", encoding="utf-8") as output:
+                json.dump(offer, output)
+                output.flush()
+                os.fsync(output.fileno())
+            temporary.replace(self.offer_path)
+        return self.response(start_response, "200 OK", {"scopeOffer": offer})
+
     def scoped_delivery(self, environ, start_response):
-        match = re.fullmatch(r"/metis-scoped/([a-f0-9]{32})/([1-9][0-9]{0,15})/(phone-to-pc|pc-to-phone)/(message|ack)", environ.get("PATH_INFO", ""))
+        match = re.fullmatch(r"/metis-scoped/([a-f0-9]{32})/([1-9][0-9]{0,15})/(phone-to-pc|pc-to-phone|bootstrap)/(message|ack)", environ.get("PATH_INFO", ""))
         if not match or not self.registration or "scope" not in self.registration:
             return self.response(start_response, "404 Not Found")
         target, revision, direction, resource = match.groups()
@@ -248,8 +311,9 @@ class PhoneRelay:
         method = environ.get("REQUEST_METHOD")
         if method == "OPTIONS":
             return self.response(start_response, "200 OK")
-        sender_auth = self.relay_auth if direction == "phone-to-pc" else self.target_auth
-        receiver_auth = self.target_auth if direction == "phone-to-pc" else self.relay_auth
+        phone_sends = direction == "phone-to-pc" or (direction == "bootstrap" and self.registration["bootstrapSource"] == "phone")
+        sender_auth = self.relay_auth if phone_sends else self.target_auth
+        receiver_auth = self.target_auth if phone_sends else self.relay_auth
         route = {("PUT", "message"): (sender_auth, "publish"),
                  ("GET", "message"): (receiver_auth, "message"),
                  ("POST", "ack"): (receiver_auth, "acknowledge"),
@@ -265,7 +329,10 @@ class PhoneRelay:
                 handler = getattr(mailbox, action)
                 if method == "GET":
                     return self.response(start_response, "200 OK", {"value": handler()})
-                handler(json.loads(self.read_body(environ, MAX_MESSAGE)))
+                payload = json.loads(self.read_body(environ, MAX_MESSAGE))
+                if direction == "bootstrap" and (not isinstance(payload, dict) or payload.get("sequence") != 1):
+                    raise ValueError("Invalid bootstrap sequence")
+                handler(payload)
                 return self.response(start_response, "200 OK", {})
         except MailboxConflict:
             return self.response(start_response, "409 Conflict")
