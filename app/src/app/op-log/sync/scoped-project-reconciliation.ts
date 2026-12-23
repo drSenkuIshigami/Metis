@@ -136,7 +136,12 @@ export const createScopedProjectChangeBatch = (
       else delete current['modified'];
     }
   }
-  if (!deepEqual(base, next)) throw new Error('Unsupported scoped state change');
+  // The encrypted checkpoint is JSON on disk. Optional undefined object
+  // fields and task adapter insertion order carry no projected user intent.
+  base.task.ids.sort();
+  next.task.ids.sort();
+  if (!deepEqual(JSON.parse(JSON.stringify(base)), JSON.parse(JSON.stringify(next))))
+    throw new Error('Unsupported scoped state change');
   return {
     targetId: scope.targetId,
     revision: scope.revision,
@@ -246,4 +251,64 @@ export const planScopedProjectReconciliation = (
       sequence: batch.sequence,
     },
   };
+};
+
+/** Advance an acknowledged local projection by an incoming delivery only. This
+ * keeps unrelated, unsent local edits out of the baseline and prevents echoing
+ * remote changes as new local edits. Validation uses the same reconciliation
+ * rules as the authoritative receiver before changing detached metadata. */
+export const rebaseScopedProjection = (
+  scope: ProjectSyncScope,
+  baseline: AppStateSnapshot,
+  batch: ScopedProjectChangeBatch,
+): AppStateSnapshot => {
+  planScopedProjectReconciliation(
+    scope,
+    { targetId: scope.targetId, revision: scope.revision, sequence: batch.sequence - 1 },
+    batch,
+    baseline,
+    'baseline',
+    {},
+    0,
+  );
+  const data = projectSnapshotForScope(baseline, scope.projectIds);
+  if (batch.taskStructure) {
+    const transition = batch.taskStructure;
+    const previous = new Map(transition.before.tasks.map((task) => [task.id, task]));
+    for (const task of transition.deleted) delete data.task.entities[task.id];
+    data.task.ids = data.task.ids.filter((id) => !!data.task.entities[id]);
+    for (const task of transition.created) {
+      if (!data.task.entities[task.id]) {
+        data.task.entities[task.id] = structuredClone(task);
+        data.task.ids.push(task.id);
+      }
+    }
+    for (const task of transition.after.tasks) {
+      if (deepEqual(previous.get(task.id), task)) continue;
+      const updated = {
+        ...data.task.entities[task.id]!,
+        projectId: task.projectId,
+        parentId: task.parentId ?? undefined,
+        subTaskIds: [...task.subTaskIds],
+      };
+      data.task.entities[task.id] = updated;
+    }
+    const previousProjects = new Map(
+      transition.before.projects.map((project) => [project.id, project]),
+    );
+    for (const project of transition.after.projects) {
+      if (deepEqual(previousProjects.get(project.id), project)) continue;
+      data.project.entities[project.id] = {
+        ...data.project.entities[project.id]!,
+        taskIds: [...project.taskIds],
+        backlogTaskIds: [...project.backlogTaskIds],
+      };
+    }
+  }
+  for (const change of batch.changes) {
+    const entity = data[change.entity].entities[change.id] as EntityFields;
+    if (change.after === null) delete entity[change.field];
+    else entity[change.field] = change.after;
+  }
+  return projectSnapshotForScope(data, scope.projectIds);
 };

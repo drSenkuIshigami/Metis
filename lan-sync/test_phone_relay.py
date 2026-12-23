@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import io
 import json
 import tempfile
@@ -122,6 +123,48 @@ class PhoneRelayTest(unittest.TestCase):
         self.assertEqual(self.call(relay, "/metis-relay/poll", auth="Bearer " + self.secret)[0], "403 Forbidden")
         self.assertEqual(PhoneRelay(folder, self.password, "Work").info(), relay.info())
         self.assertEqual(self.call(relay, "/metis-relay/register", body=json.dumps(registration).encode())[0], "200 OK")
+
+    def test_scoped_mailbox_is_persistent_role_bound_and_idempotent(self):
+        folder = self.root / "mailbox"
+        folder.mkdir()
+        relay = PhoneRelay(folder, self.password, "Work")
+        scope = {"targetId": self.workspace, "revision": 1, "name": "Work",
+                 "projectIds": ["work"], "pluginIds": []}
+        info = json.loads(self.call(relay, "/metis-relay/register", body=json.dumps({**self.registration, "scope": scope}).encode())[2])
+        self.assertTrue(info["scopeTransportSupported"])
+        self.assertFalse(info["scopeReady"])
+        pc = "Basic " + base64.b64encode(("metis:" + info["password"]).encode()).decode()
+        phone = "Bearer " + info["relaySecret"]
+        ciphertext = base64.b64encode(b"encrypted scoped payload" * 3).decode()
+        message = {"targetId": self.workspace, "revision": 1, "sequence": 1,
+                   "messageId": hashlib.sha256(ciphertext.encode()).hexdigest(), "ciphertext": ciphertext}
+        ack = {key: value for key, value in message.items() if key != "ciphertext"}
+        prefix = f"/metis-scoped/{self.workspace}/1/"
+
+        def request(relay, path, method, auth, payload=None):
+            return self.call(relay, path, method, json.dumps(payload).encode() if payload is not None else b"", auth=auth)
+
+        for direction, sender, receiver in (("phone-to-pc", phone, pc), ("pc-to-phone", pc, phone)):
+            endpoint = prefix + direction
+            self.assertEqual(request(relay, endpoint + "/message", "PUT", receiver, message)[0], "403 Forbidden")
+            self.assertEqual(request(relay, endpoint + "/message", "PUT", self.basic, message)[0], "403 Forbidden")
+            self.assertEqual(request(relay, endpoint + "/message", "PUT", sender, message)[0], "200 OK")
+            self.assertEqual(request(relay, endpoint + "/message", "PUT", sender, message)[0], "200 OK")
+            self.assertEqual(request(relay, endpoint + "/message", "GET", sender)[0], "403 Forbidden")
+            self.assertEqual(request(relay, endpoint + "/ack", "POST", sender, ack)[0], "403 Forbidden")
+            self.assertEqual(request(relay, endpoint + "/message", "PUT", sender, {**message, "sequence": 2})[0], "409 Conflict")
+            self.assertEqual(request(relay, endpoint + "/ack", "POST", receiver, {**ack, "sequence": 2})[0], "409 Conflict")
+            relay = PhoneRelay(folder, self.password, "Work")
+            self.assertEqual(json.loads(request(relay, endpoint + "/message", "GET", receiver)[2])["value"], message)
+            self.assertEqual(request(relay, endpoint + "/ack", "POST", receiver, ack)[0], "200 OK")
+            self.assertEqual(request(relay, endpoint + "/ack", "POST", receiver, ack)[0], "200 OK")
+            self.assertIsNone(json.loads(request(relay, endpoint + "/message", "GET", receiver)[2])["value"])
+            self.assertEqual(json.loads(request(relay, endpoint + "/ack", "GET", sender)[2])["value"], ack)
+            self.assertEqual(request(relay, endpoint + "/message", "PUT", sender, message)[0], "200 OK")
+            self.assertIsNone(json.loads(request(relay, endpoint + "/message", "GET", receiver)[2])["value"])
+        self.assertEqual(request(relay, f"/metis-scoped/{self.workspace}/2/phone-to-pc/message", "GET", pc)[0], "404 Not Found")
+        self.assertEqual(request(relay, f"/metis-scoped/{'b' * 32}/1/phone-to-pc/message", "GET", pc)[0], "404 Not Found")
+        self.assertEqual(request(relay, prefix + "phone-to-pc/message", "PUT", phone, {**message, "ciphertext": "altered"})[0], "400 Bad Request")
 
     def test_two_hosts_forward_to_one_workspace_with_conditional_writes(self):
         home, office = self.register("home"), self.register("office")

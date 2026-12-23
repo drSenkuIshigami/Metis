@@ -205,7 +205,12 @@ const refreshWorkspace = async (pairing: MetisWifiHost): Promise<MetisWifiHost> 
               throw new Error('Unable to check phone workspace.');
             const status = JSON.parse(body) as Pick<
               MetisWifiHost,
-              'workspaceId' | 'encryptKey' | 'password' | 'scope' | 'scopeReady'
+              | 'workspaceId'
+              | 'encryptKey'
+              | 'password'
+              | 'scope'
+              | 'scopeReady'
+              | 'scopeTransportSupported'
             >;
             if (
               status.workspaceId &&

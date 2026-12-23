@@ -1,17 +1,23 @@
 import { inject, Injectable, OnDestroy } from '@angular/core';
 import { DBSchema, IDBPDatabase, openDB } from 'idb';
 import { OperationEncryptionService } from './operation-encryption.service';
+import { AppStateSnapshot } from '../core/types/backup.types';
+import { projectSnapshotForScope } from '../backup/project-snapshot-projection';
 import {
   ProjectSyncScope,
   ScopedProjectChangeBatch,
   ScopedProjectCursor,
+  rebaseScopedProjection,
 } from './scoped-project-reconciliation';
 
 const DB_NAME = 'METIS_SCOPED_DELIVERY';
 const STORE_NAME = 'targets';
 
-export interface ScopedDeliveryEnvelope extends ScopedProjectCursor {
+export interface ScopedDeliveryAcknowledgement extends ScopedProjectCursor {
   messageId: string;
+}
+
+export interface ScopedDeliveryEnvelope extends ScopedDeliveryAcknowledgement {
   ciphertext: string;
 }
 
@@ -21,12 +27,21 @@ interface DeliveryDirection {
   pending?: ScopedDeliveryEnvelope;
 }
 
+export interface ScopedInboundBaselineUpdate {
+  previous: string;
+  previousPending?: string;
+  next: string;
+  nextPending?: string;
+}
+
 export interface ScopedDeliveryState {
   targetId: string;
   revision: number;
   scopeFingerprint: string;
   inbound: DeliveryDirection;
   outbound: DeliveryDirection;
+  outboundBaseline?: string;
+  pendingOutboundBaseline?: string;
 }
 
 interface DeliveryDb extends DBSchema {
@@ -88,16 +103,92 @@ export class ScopedProjectDeliveryStoreService implements OnDestroy {
     return this._update(scope, (state) => state);
   }
 
+  /** Called only once both devices have established the same scoped baseline. */
+  async initializeBaseline(
+    scope: ProjectSyncScope,
+    agreed: AppStateSnapshot,
+    targetKey: string,
+  ): Promise<void> {
+    if (!targetKey) throw new Error('Target encryption key is required');
+    const projected = projectSnapshotForScope(agreed, scope.projectIds);
+    if (
+      projected.project.ids.length !== scope.projectIds.length ||
+      scope.projectIds.some((id) => !projected.project.entities[id])
+    )
+      throw new Error('Scoped baseline is missing a selected project');
+    const encrypted = await this._encryption.encryptPayload(projected, targetKey);
+    await this._update(scope, (state) => {
+      if (
+        state.outboundBaseline ||
+        state.inbound.pending ||
+        state.outbound.pending ||
+        state.inbound.sequence ||
+        state.outbound.sequence
+      )
+        throw new Error('Scoped baseline is already established or delivery has started');
+      state.outboundBaseline = encrypted;
+    });
+  }
+
+  async loadBaseline(
+    scope: ProjectSyncScope,
+    targetKey: string,
+  ): Promise<AppStateSnapshot | undefined> {
+    const state = await this.getState(scope);
+    return state.outboundBaseline
+      ? this._encryption.decryptPayload<AppStateSnapshot>(
+          state.outboundBaseline,
+          targetKey,
+        )
+      : undefined;
+  }
+
+  /** Rebase both acknowledged and in-flight outbound checkpoints on the same
+   * inbound change. The journal commits them atomically with the inbound ack. */
+  async prepareInboundBaseline(
+    scope: ProjectSyncScope,
+    batch: ScopedProjectChangeBatch,
+    targetKey: string,
+  ): Promise<ScopedInboundBaselineUpdate> {
+    const state = await this.getState(scope);
+    if (!state.outboundBaseline) throw new Error('Scoped baseline is unavailable');
+    const rebase = async (encrypted: string): Promise<string> => {
+      const previous = await this._encryption.decryptPayload<AppStateSnapshot>(
+        encrypted,
+        targetKey,
+      );
+      return this._encryption.encryptPayload(
+        rebaseScopedProjection(scope, previous, batch),
+        targetKey,
+      );
+    };
+    return {
+      previous: state.outboundBaseline,
+      previousPending: state.pendingOutboundBaseline,
+      next: await rebase(state.outboundBaseline),
+      ...(state.pendingOutboundBaseline
+        ? { nextPending: await rebase(state.pendingOutboundBaseline) }
+        : {}),
+    };
+  }
+
   /** Enqueue exactly one next batch. Its encrypted bytes are retained on retry,
    * and a concurrent sender cannot replace an already-staged delivery. */
   async stageOutbound(
     scope: ProjectSyncScope,
     batch: ScopedProjectChangeBatch,
     targetKey: string,
+    checkpoint?: AppStateSnapshot,
   ): Promise<ScopedDeliveryEnvelope> {
     assertScope(scope, batch);
     if (!targetKey) throw new Error('Target encryption key is required');
     const ciphertext = await this._encryption.encryptPayload(batch, targetKey);
+    const encryptedCheckpoint = checkpoint
+      ? await this._encryption.encryptPayload(
+          projectSnapshotForScope(checkpoint, scope.projectIds),
+          targetKey,
+        )
+      : undefined;
     const envelope: ScopedDeliveryEnvelope = {
       targetId: batch.targetId,
       revision: batch.revision,
@@ -109,7 +200,10 @@ export class ScopedProjectDeliveryStoreService implements OnDestroy {
       const direction = state.outbound;
       if (direction.pending || envelope.sequence !== direction.sequence + 1)
         throw new Error('Outbound delivery is already pending or out of sequence');
+      if (!!state.outboundBaseline !== !!encryptedCheckpoint)
+        throw new Error('Scoped delivery baseline checkpoint is required');
       direction.pending = envelope;
+      if (encryptedCheckpoint) state.pendingOutboundBaseline = encryptedCheckpoint;
       return envelope;
     });
   }
@@ -163,7 +257,8 @@ export class ScopedProjectDeliveryStoreService implements OnDestroy {
   async acknowledge(
     scope: ProjectSyncScope,
     direction: Direction,
-    envelope: ScopedDeliveryEnvelope,
+    envelope: ScopedDeliveryAcknowledgement,
+    inboundBaseline?: ScopedInboundBaselineUpdate,
   ): Promise<ScopedDeliveryState> {
     assertScope(scope, envelope);
     return this._update(scope, (state) => {
@@ -178,9 +273,25 @@ export class ScopedProjectDeliveryStoreService implements OnDestroy {
         delivery.pending.messageId !== envelope.messageId
       )
         throw new Error('Delivery acknowledgement does not match the pending message');
+      if (direction === 'inbound' && state.outboundBaseline) {
+        if (
+          !inboundBaseline ||
+          state.outboundBaseline !== inboundBaseline.previous ||
+          state.pendingOutboundBaseline !== inboundBaseline.previousPending ||
+          !!state.pendingOutboundBaseline !== !!inboundBaseline.nextPending
+        )
+          throw new Error('Scoped delivery baseline changed before acknowledgement');
+        state.outboundBaseline = inboundBaseline.next;
+        if (inboundBaseline.nextPending)
+          state.pendingOutboundBaseline = inboundBaseline.nextPending;
+      }
       delivery.sequence = envelope.sequence;
       delivery.lastAcknowledgedMessageId = envelope.messageId;
       delete delivery.pending;
+      if (direction === 'outbound' && state.pendingOutboundBaseline) {
+        state.outboundBaseline = state.pendingOutboundBaseline;
+        delete state.pendingOutboundBaseline;
+      }
       return state;
     });
   }
@@ -201,6 +312,8 @@ export class ScopedProjectDeliveryStoreService implements OnDestroy {
         if (state.inbound.pending || state.outbound.pending)
           throw new Error('Cannot change scope while deliveries are pending');
         const replacement = emptyState(next, nextFingerprint);
+        delete state.outboundBaseline;
+        delete state.pendingOutboundBaseline;
         Object.assign(state, replacement);
         return state;
       },

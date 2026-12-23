@@ -18,6 +18,54 @@ from phone_relay import PhoneRelay
 
 
 class PhoneRelayHttpsTest(unittest.TestCase):
+    def test_scoped_mailbox_round_trip_over_pinned_https(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            password = "owner-password"
+            relay = PhoneRelay(state, password, "Work")
+            endpoint = PairingEndpoint(relay)
+            server, certificate = create_server(state, ipaddress.IPv4Address("127.0.0.1"), 0, password, endpoint.wrap, numthreads=12)
+            server.prepare()
+            port = server.socket.getsockname()[1]
+            thread = threading.Thread(target=server.serve, daemon=True)
+            thread.start()
+            tls = ssl.create_default_context(cadata=ssl.DER_cert_to_PEM_cert(certificate.read_bytes()))
+
+            def request(method, path, auth, body=None):
+                conn = http.client.HTTPSConnection("127.0.0.1", port, context=tls, timeout=10)
+                try:
+                    conn.request(method, path, body=json.dumps(body) if body is not None else None, headers={"Authorization": auth})
+                    response = conn.getresponse()
+                    return response.status, response.read()
+                finally:
+                    conn.close()
+
+            try:
+                target = "a" * 32
+                registration = {"profile": "Work", "workspaceId": target, "encryptKey": "k" * 43,
+                                "relaySecret": "s" * 43, "scope": {"targetId": target, "revision": 1,
+                                    "name": "Work", "projectIds": ["work"], "pluginIds": []}}
+                owner = "Basic " + base64.b64encode(("metis:" + password).encode()).decode()
+                status, data = request("POST", "/metis-relay/register", owner, registration)
+                self.assertEqual(status, 200)
+                info = json.loads(data)
+                pc = "Basic " + base64.b64encode(("metis:" + info["password"]).encode()).decode()
+                phone = "Bearer " + info["relaySecret"]
+                ciphertext = base64.b64encode(b"opaque-encrypted-delivery" * 3).decode()
+                message = {"targetId": target, "revision": 1, "sequence": 1,
+                           "messageId": hashlib.sha256(ciphertext.encode()).hexdigest(), "ciphertext": ciphertext}
+                path = f"/metis-scoped/{target}/1/phone-to-pc"
+                self.assertEqual(request("PUT", path + "/message", phone, message)[0], 200)
+                self.assertEqual(request("GET", path + "/message", owner)[0], 403)
+                self.assertEqual(json.loads(request("GET", path + "/message", pc)[1])["value"], message)
+                ack = {key: value for key, value in message.items() if key != "ciphertext"}
+                self.assertEqual(request("POST", path + "/ack", pc, ack)[0], 200)
+                self.assertEqual(json.loads(request("GET", path + "/ack", phone)[1])["value"], ack)
+                self.assertEqual(request("GET", "/super-productivity/sync-data.json", pc)[0], 403)
+            finally:
+                server.stop()
+                thread.join(5)
+
     def test_scoped_pairing_only_returns_target_credentials(self):
         with tempfile.TemporaryDirectory() as directory:
             relay = PhoneRelay(Path(directory), "legacy-password", "Work")

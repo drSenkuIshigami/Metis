@@ -14,6 +14,7 @@ import { lwwUpdateMetaReducer } from '../../root-store/meta/task-shared-meta-red
 import {
   createScopedProjectChangeBatch,
   planScopedProjectReconciliation,
+  rebaseScopedProjection,
   ProjectSyncScope,
   ScopedProjectChangeBatch,
   ScopedProjectCursor,
@@ -226,6 +227,12 @@ describe('Scoped structural task reconciliation', () => {
       before.project.entities['personal'],
     );
     expect(plan(batch, applied).operations).toEqual([]);
+    const checkpoint = JSON.parse(
+      JSON.stringify(rebaseScopedProjection(scope, before, batch)),
+    ) as AppDataComplete;
+    const echo = createScopedProjectChangeBatch(scope, cursor, checkpoint, applied);
+    expect(echo.taskStructure).toBeUndefined();
+    expect(echo.changes).toEqual([]);
   });
 
   it('reparents a subtask into a different selected project without moving its old parent', () => {
@@ -269,6 +276,10 @@ describe('Scoped structural task reconciliation', () => {
       concurrent.task.entities['newOffice'],
     );
     expect(plan(batch, applied).operations).toEqual([]);
+    const rebased = rebaseScopedProjection(scope, concurrent, batch) as AppDataComplete;
+    expect(rebased.project.entities['work']?.taskIds).toEqual(['root', 'newWork']);
+    expect(rebased.project.entities['office']?.taskIds).toEqual(['other', 'newOffice']);
+    expect(rebased.task.entities['privateTask']).toBeUndefined();
   });
 
   it('rejects boundary crossings, identity collisions, cyclic graphs and concurrent structure changes', () => {

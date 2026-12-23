@@ -15,6 +15,7 @@ import threading
 import time
 from pathlib import Path
 from target_scope import normalize_scope
+from scoped_mailbox import ScopedMailbox, MailboxConflict
 
 
 MAX_BODY = 110 * 1024 * 1024
@@ -25,6 +26,7 @@ METHODS = {"GET", "HEAD", "PUT", "DELETE", "MKCOL", "PROPFIND"}
 class PhoneRelay:
     def __init__(self, state: Path, password: str, profile: str):
         self.path = state / "phone-workspace.json"
+        self.state = state
         self.password = password
         self.profile = profile
         self.registration = json.loads(self.path.read_text()) if self.path.exists() else None
@@ -54,6 +56,7 @@ class PhoneRelay:
         if "scope" in self.registration:
             info["scope"] = self.registration["scope"]
             info["scopeReady"] = False
+            info["scopeTransportSupported"] = True
             info["password"] = self.registration["targetPassword"]
         return info
 
@@ -91,7 +94,7 @@ class PhoneRelay:
         response_headers.extend([("Content-Length", str(len(body))), ("Cache-Control", "no-store"),
                                  ("Access-Control-Allow-Origin", "null"),
                                  ("Access-Control-Allow-Headers", "Authorization, Content-Type, Depth, If-Match, If-None-Match, Cache-Control, Pragma"),
-                                 ("Access-Control-Allow-Methods", "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, PROPFIND"),
+                                 ("Access-Control-Allow-Methods", "OPTIONS, GET, HEAD, PUT, POST, DELETE, MKCOL, PROPFIND"),
                                  ("Access-Control-Expose-Headers", "ETag, Last-Modified, DAV")])
         start_response(status, response_headers)
         return [body]
@@ -203,6 +206,8 @@ class PhoneRelay:
     def dispatch(self, environ, start_response):
         path = environ.get("PATH_INFO", "")
         try:
+            if path.startswith("/metis-scoped/"):
+                return self.scoped_delivery(environ, start_response)
             if path.startswith("/metis-relay/"):
                 if path == "/metis-relay/status":
                     if self.basic_auth(environ) or self.target_auth(environ):
@@ -231,3 +236,36 @@ class PhoneRelay:
         except (ValueError, TypeError, KeyError):
             return self.response(start_response, "400 Bad Request")
         return None
+
+    def scoped_delivery(self, environ, start_response):
+        match = re.fullmatch(r"/metis-scoped/([a-f0-9]{32})/([1-9][0-9]{0,15})/(phone-to-pc|pc-to-phone)/(message|ack)", environ.get("PATH_INFO", ""))
+        if not match or not self.registration or "scope" not in self.registration:
+            return self.response(start_response, "404 Not Found")
+        target, revision, direction, resource = match.groups()
+        scope = self.registration["scope"]
+        if target != scope["targetId"] or int(revision) != scope["revision"]:
+            return self.response(start_response, "404 Not Found")
+        method = environ.get("REQUEST_METHOD")
+        if method == "OPTIONS":
+            return self.response(start_response, "200 OK")
+        sender_auth = self.relay_auth if direction == "phone-to-pc" else self.target_auth
+        receiver_auth = self.target_auth if direction == "phone-to-pc" else self.relay_auth
+        route = {("PUT", "message"): (sender_auth, "publish"),
+                 ("GET", "message"): (receiver_auth, "message"),
+                 ("POST", "ack"): (receiver_auth, "acknowledge"),
+                 ("GET", "ack"): (sender_auth, "acknowledgement")}.get((method, resource))
+        if not route:
+            return self.response(start_response, "405 Method Not Allowed")
+        authenticate, action = route
+        if not authenticate(environ):
+            return self.response(start_response, "403 Forbidden")
+        mailbox = ScopedMailbox(self.state, target, int(revision), direction)
+        try:
+            with self.lock:
+                handler = getattr(mailbox, action)
+                if method == "GET":
+                    return self.response(start_response, "200 OK", {"value": handler()})
+                handler(json.loads(self.read_body(environ, MAX_MESSAGE)))
+                return self.response(start_response, "200 OK", {})
+        except MailboxConflict:
+            return self.response(start_response, "409 Conflict")

@@ -114,11 +114,15 @@ internal object MetisWifiTrust {
         return if (paired) client(base, requireNotNull(ca)) else base
     }
 
-    fun verify(url: String, ca: String, id: String) {
-        val checked = checkedUrl(url)
+    fun verifyIdentity(ca: String, id: String) {
         val digest = MessageDigest.getInstance("SHA-256").digest(Base64.decode(ca, Base64.DEFAULT))
             .joinToString("") { "%02x".format(it.toInt() and 255) }
         require(digest == id)
+    }
+
+    fun verify(url: String, ca: String, id: String) {
+        val checked = checkedUrl(url)
+        verifyIdentity(ca, id)
         val probe = client(OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(5, TimeUnit.SECONDS).build(), ca)
         probe.newCall(Request.Builder().url(checked).head().build()).execute().use {
@@ -185,6 +189,25 @@ class MetisWifiPlugin : Plugin() {
         GlobalScope.launch(Dispatchers.IO) {
             try { call.resolve(MetisPhoneWorkspace.connect(context, call.getObject("host") ?: error("Missing host"))) }
             catch (e: Exception) { call.reject(e.message ?: "Unable to connect phone workspace.") }
+        }
+    }
+
+    @PluginMethod
+    fun connectScopedHost(call: PluginCall) {
+        GlobalScope.launch(Dispatchers.IO) {
+            try {
+                call.resolve(MetisPhoneWorkspace.connectScoped(context,
+                    call.getObject("host") ?: error("Missing host"),
+                    call.getObject("scope") ?: error("Missing target scope")))
+            } catch (_: Exception) { call.reject("Unable to register the selective sync target.") }
+        }
+    }
+
+    @PluginMethod
+    fun scopedDeliveryRequest(call: PluginCall) {
+        GlobalScope.launch(Dispatchers.IO) {
+            try { call.resolve(MetisPhoneWorkspace.scopedDeliveryRequest(context, call.data)) }
+            catch (_: Exception) { call.reject("Unable to exchange selective sync deliveries.") }
         }
     }
 

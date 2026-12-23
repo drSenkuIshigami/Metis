@@ -6,6 +6,7 @@ export interface MetisWifiPairing {
   workspaceId?: string;
   scope?: MetisSyncTargetScope;
   scopeReady?: boolean;
+  scopeTransportSupported?: boolean;
   url: string;
   userName: string;
   password: string;

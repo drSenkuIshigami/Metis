@@ -1,0 +1,291 @@
+import { TestBed } from '@angular/core/testing';
+import { DEFAULT_PROJECT } from '../../features/project/project.const';
+import { DEFAULT_TASK } from '../../features/tasks/task.model';
+import { AppDataComplete, withDefaultModelSlices } from '../model/model-config';
+import { StateSnapshotService } from '../backup/state-snapshot.service';
+import {
+  ScopedProjectDeliveryStoreService,
+  ScopedDeliveryEnvelope,
+} from './scoped-project-delivery-store.service';
+import {
+  ScopedWifiConnection,
+  ScopedWifiTransportService,
+} from './scoped-wifi-transport.service';
+import { ScopedWifiSyncService } from './scoped-wifi-sync.service';
+import { OperationEncryptionService } from './operation-encryption.service';
+import { OperationWriteFlushService } from './operation-write-flush.service';
+import { CLIENT_ID_PROVIDER } from '../util/client-id.provider';
+import { OperationLogStoreService } from '../persistence/operation-log-store.service';
+import { RemoteOpsProcessingService } from './remote-ops-processing.service';
+import { OperationLogEffects } from '../capture/operation-log.effects';
+import { HydrationStateService } from '../apply/hydration-state.service';
+import {
+  createScopedProjectChangeBatch,
+  ScopedProjectChangeBatch,
+} from './scoped-project-reconciliation';
+import { extractActionPayload } from '../core/operation.types';
+
+describe('ScopedWifiSyncService', () => {
+  const connection: ScopedWifiConnection = {
+    role: 'pc',
+    url: 'https://192.168.1.10:2347/',
+    password: 'p'.repeat(43),
+    targetKey: 'k'.repeat(43),
+    scope: {
+      targetId: 'a'.repeat(32),
+      revision: 1,
+      name: 'Work',
+      projectIds: ['work'],
+      pluginIds: [],
+    },
+  };
+  const { scope, targetKey } = connection;
+  let service: ScopedWifiSyncService;
+  let journal: ScopedProjectDeliveryStoreService;
+  let transport: jasmine.SpyObj<ScopedWifiTransportService>;
+  let remoteOps: jasmine.SpyObj<RemoteOpsProcessingService>;
+  let current: AppDataComplete;
+
+  const snapshot = (
+    title = 'Initial',
+    privateTitle = 'Private task',
+  ): AppDataComplete => ({
+    ...withDefaultModelSlices({}),
+    project: {
+      ids: ['work', 'personal'],
+      entities: {
+        work: { ...DEFAULT_PROJECT, id: 'work', title: 'Work', taskIds: ['workTask'] },
+        personal: {
+          ...DEFAULT_PROJECT,
+          id: 'personal',
+          title: 'Personal',
+          taskIds: ['privateTask'],
+        },
+      },
+    },
+    task: {
+      ...withDefaultModelSlices({}).task,
+      ids: ['workTask', 'privateTask'],
+      entities: {
+        workTask: {
+          ...DEFAULT_TASK,
+          id: 'workTask',
+          projectId: 'work',
+          title,
+          created: 1,
+        },
+        privateTask: {
+          ...DEFAULT_TASK,
+          id: 'privateTask',
+          projectId: 'personal',
+          title: privateTitle,
+          created: 1,
+        },
+      },
+    },
+  });
+
+  const incomingEnvelope = async (): Promise<ScopedDeliveryEnvelope> => {
+    const batch = createScopedProjectChangeBatch(
+      scope,
+      { targetId: scope.targetId, revision: scope.revision, sequence: 0 },
+      snapshot(),
+      snapshot('Remote edit'),
+    );
+    const ciphertext = await TestBed.inject(OperationEncryptionService).encryptPayload(
+      batch,
+      targetKey,
+    );
+    const digest = await crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(ciphertext),
+    );
+    return {
+      targetId: scope.targetId,
+      revision: scope.revision,
+      sequence: 1,
+      ciphertext,
+      messageId: Array.from(new Uint8Array(digest), (byte) =>
+        byte.toString(16).padStart(2, '0'),
+      ).join(''),
+    };
+  };
+
+  beforeEach(() => {
+    current = snapshot();
+    transport = jasmine.createSpyObj<ScopedWifiTransportService>('transport', [
+      'publish',
+      'receive',
+      'readAcknowledgement',
+      'acknowledge',
+    ]);
+    transport.publish.and.resolveTo();
+    transport.receive.and.resolveTo(undefined);
+    transport.readAcknowledgement.and.resolveTo(undefined);
+    transport.acknowledge.and.resolveTo();
+    remoteOps = jasmine.createSpyObj<RemoteOpsProcessingService>('remoteOps', [
+      'applyNonConflictingOps',
+    ]);
+    remoteOps.applyNonConflictingOps.and.callFake(async (operations) => {
+      for (const operation of operations) {
+        const fields = extractActionPayload(operation.payload);
+        current.task.entities[operation.entityId!] = {
+          ...current.task.entities[operation.entityId!]!,
+          ...fields,
+        };
+      }
+      return [];
+    });
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ScopedWifiTransportService, useValue: transport },
+        {
+          provide: StateSnapshotService,
+          useValue: {
+            getStateSnapshotForOperationLogAsync: async (): Promise<AppDataComplete> =>
+              structuredClone(current),
+          },
+        },
+        {
+          provide: OperationWriteFlushService,
+          useValue: { flushPendingWrites: async (): Promise<void> => undefined },
+        },
+        {
+          provide: CLIENT_ID_PROVIDER,
+          useValue: { getOrGenerateClientId: async (): Promise<string> => 'local' },
+        },
+        {
+          provide: OperationLogStoreService,
+          useValue: {
+            getVectorClock: async (): Promise<Record<string, number>> => ({ local: 1 }),
+          },
+        },
+        { provide: RemoteOpsProcessingService, useValue: remoteOps },
+        {
+          provide: OperationLogEffects,
+          useValue: { processDeferredActions: async (): Promise<void> => undefined },
+        },
+        {
+          provide: HydrationStateService,
+          useValue: { acquireApplyingRemoteOpsHold: (): (() => void) => () => undefined },
+        },
+      ],
+    });
+    service = TestBed.inject(ScopedWifiSyncService);
+    journal = TestBed.inject(ScopedProjectDeliveryStoreService);
+  });
+
+  it('does not contact the transport until the target has a common baseline', async () => {
+    await expectAsync(service.sync(connection)).toBeRejectedWithError(/baseline/);
+    expect(transport.receive).not.toHaveBeenCalled();
+    expect(transport.publish).not.toHaveBeenCalled();
+  });
+
+  it('retries the same encrypted delivery and advances its checkpoint only on acknowledgement', async () => {
+    await service.establishBaseline(connection, current);
+    current = snapshot('First work edit', 'Private edit');
+    expect((await service.sync(connection)).awaitingAcknowledgement).toBeTrue();
+    const first = transport.publish.calls.mostRecent().args[1];
+    const encryption = TestBed.inject(OperationEncryptionService);
+    const batch = await encryption.decryptPayload<ScopedProjectChangeBatch>(
+      first.ciphertext,
+      targetKey,
+    );
+    expect(batch.changes).toEqual([
+      {
+        entity: 'task',
+        id: 'workTask',
+        field: 'title',
+        before: 'Initial',
+        after: 'First work edit',
+      },
+    ]);
+    current = snapshot('Second work edit', 'Second private edit');
+    const baselineBeforeAck = (await journal.loadBaseline(
+      scope,
+      targetKey,
+    )) as AppDataComplete;
+    expect(baselineBeforeAck.task.entities['workTask']?.title).toBe('Initial');
+    expect(baselineBeforeAck.task.entities['privateTask']).toBeUndefined();
+    transport.readAcknowledgement.and.resolveTo(first);
+    await service.sync(connection);
+    expect(transport.publish.calls.argsFor(1)[1]).toEqual(first);
+    const second = transport.publish.calls.mostRecent().args[1];
+    expect(second.sequence).toBe(2);
+    const next = await encryption.decryptPayload<ScopedProjectChangeBatch>(
+      second.ciphertext,
+      targetKey,
+    );
+    expect(next.changes).toEqual([
+      {
+        entity: 'task',
+        id: 'workTask',
+        field: 'title',
+        before: 'First work edit',
+        after: 'Second work edit',
+      },
+    ]);
+    expect((await journal.getState(scope)).outbound.sequence).toBe(1);
+  });
+
+  it('durably applies the scoped operation plan before acknowledging, and retries a lost ack without reapplying', async () => {
+    await service.establishBaseline(connection, current);
+    const incoming = await incomingEnvelope();
+    transport.receive.and.resolveTo(incoming);
+    transport.acknowledge.and.callFake(async () => {
+      expect((await journal.getState(scope)).inbound.sequence).toBe(1);
+      expect(current.task.entities['workTask']?.title).toBe('Remote edit');
+    });
+    expect((await service.sync(connection)).received).toBeTrue();
+    expect(current.task.entities['privateTask']?.title).toBe('Private task');
+    expect(remoteOps.applyNonConflictingOps).toHaveBeenCalledTimes(1);
+    expect(transport.acknowledge).toHaveBeenCalledWith(connection, incoming);
+    expect(transport.publish).not.toHaveBeenCalled();
+    expect(
+      ((await journal.loadBaseline(scope, targetKey)) as AppDataComplete).task.entities[
+        'workTask'
+      ]?.title,
+    ).toBe('Remote edit');
+    expect((await service.sync(connection)).received).toBeFalse();
+    expect(remoteOps.applyNonConflictingOps).toHaveBeenCalledTimes(1);
+    expect(transport.acknowledge).toHaveBeenCalledTimes(2);
+  });
+
+  it('rebases a pending local checkpoint on a disjoint incoming edit without echoing it', async () => {
+    await service.establishBaseline(connection, current);
+    current.task.entities['workTask'] = {
+      ...current.task.entities['workTask']!,
+      notes: 'Local note',
+    };
+    await service.sync(connection);
+    const outgoing = transport.publish.calls.mostRecent().args[1];
+    transport.receive.and.resolveTo(await incomingEnvelope());
+    await service.sync(connection);
+    expect(current.task.entities['workTask']?.title).toBe('Remote edit');
+    expect(current.task.entities['workTask']?.notes).toBe('Local note');
+    expect((await journal.getState(scope)).outbound.sequence).toBe(0);
+    transport.readAcknowledgement.and.resolveTo(outgoing);
+    transport.receive.and.resolveTo(undefined);
+    await service.sync(connection);
+    const baseline = (await journal.loadBaseline(scope, targetKey)) as AppDataComplete;
+    expect(baseline.task.entities['workTask']?.title).toBe('Remote edit');
+    expect(baseline.task.entities['workTask']?.notes).toBe('Local note');
+    expect((await journal.getState(scope)).outbound.pending).toBeUndefined();
+    expect(
+      transport.publish.calls
+        .allArgs()
+        .every(([, envelope]) => envelope.messageId === outgoing.messageId),
+    ).toBeTrue();
+  });
+
+  it('retains the encrypted inbound message if operation application fails', async () => {
+    await service.establishBaseline(connection, current);
+    const incoming = await incomingEnvelope();
+    transport.receive.and.resolveTo(incoming);
+    remoteOps.applyNonConflictingOps.and.rejectWith(new Error('write failed'));
+    await expectAsync(service.sync(connection)).toBeRejectedWithError('write failed');
+    expect(transport.acknowledge).not.toHaveBeenCalled();
+    expect((await journal.getState(scope)).inbound.pending).toEqual(incoming);
+    expect((await journal.getState(scope)).inbound.sequence).toBe(0);
+  });
+});
