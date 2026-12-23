@@ -23,6 +23,8 @@ Maintain independent delivery acknowledgment and causal state for each target. F
 
 Changing scope requires a new revision and reconciliation: adding a project imports its current state, and removing a project revokes its target access without deleting the source project. Old queued operations from a superseded scope must be rejected. Removing a project from a target cannot revoke copies that the target previously exported or backed up.
 
+Scoped field reconciliation now has a tested client-side foundation. It derives batches from projected snapshots, validates the target and scope revision, checks a per-target delivery cursor and prepares existing operation-log field patches against current project membership. Disjoint field changes can be applied without overwriting excluded records. Overlapping changes, stale revisions, and unsupported structural changes stop the batch. The remaining transport integration must persist cursors and commit batches durably, handle structural changes and scope transitions, and converge conflicts before exposing scoped data.
+
 ## Required focused tests
 
 - Personal and work projects coexist locally, but the Work-only target never receives Personal entities in a snapshot, operation tail, archive or recovery file.
