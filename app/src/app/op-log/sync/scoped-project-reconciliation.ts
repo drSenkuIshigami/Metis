@@ -4,6 +4,13 @@ import { Operation, VectorClock } from '../core/operation.types';
 import { projectSnapshotForScope } from '../backup/project-snapshot-projection';
 import { createLWWUpdateOp } from './lww-update-op.util';
 import { incrementVectorClock } from '../../core/util/vector-clock';
+import { withDefaultModelSlices } from '../model/model-config';
+import {
+  buildScopedTaskStructure,
+  normalizeScopedTaskStructure,
+  planScopedTaskStructure,
+  ScopedTaskStructureChange,
+} from './scoped-task-structure';
 
 export interface ProjectSyncScope {
   targetId: string;
@@ -28,6 +35,7 @@ export interface ScopedProjectChangeBatch {
   revision: number;
   sequence: number;
   changes: ScopedFieldChange[];
+  taskStructure?: ScopedTaskStructureChange;
 }
 
 export interface ScopedProjectCursor {
@@ -91,6 +99,12 @@ export const createScopedProjectChangeBatch = (
   }
   const base = projectSnapshotForScope(before, scope.projectIds);
   const next = projectSnapshotForScope(after, scope.projectIds);
+  const taskStructure = buildScopedTaskStructure(
+    withDefaultModelSlices(before),
+    withDefaultModelSlices(after),
+    scope.projectIds,
+  );
+  if (taskStructure) normalizeScopedTaskStructure(base, next, taskStructure);
   const changes: ScopedFieldChange[] = [];
   const entities = Object.keys(FIELDS) as ScopedEntity[];
   for (const entity of entities) {
@@ -128,6 +142,7 @@ export const createScopedProjectChangeBatch = (
     revision: scope.revision,
     sequence: cursor.sequence + 1,
     changes,
+    ...(taskStructure ? { taskStructure } : {}),
   };
 };
 
@@ -155,6 +170,20 @@ export const planScopedProjectReconciliation = (
     throw new Error('Invalid scoped delivery sequence or revision');
   }
   const projected = projectSnapshotForScope(current, scope.projectIds);
+  const structuralPlan = batch.taskStructure
+    ? planScopedTaskStructure(
+        withDefaultModelSlices(current),
+        scope.projectIds,
+        batch.taskStructure,
+        clientId,
+        vectorClock,
+        timestamp,
+      )
+    : { operations: [], vectorClock };
+  const lifecycleIds = new Set([
+    ...(batch.taskStructure?.deleted.map(({ id }) => id) ?? []),
+    ...(batch.taskStructure?.created.map(({ id }) => id) ?? []),
+  ]);
   const patches = new Map<
     string,
     { entity: ScopedEntity; id: string; changes: EntityFields }
@@ -169,6 +198,10 @@ export const planScopedProjectReconciliation = (
       !isValidField(change.entity, change.field, change.after)
     )
       throw new Error('Invalid scoped change');
+    if (change.entity === 'task' && lifecycleIds.has(change.id))
+      throw new Error(
+        'Cannot separately edit a task created or deleted by the same scoped batch',
+      );
     const state = projected[change.entity];
     const entity = Object.hasOwn(state.entities, change.id)
       ? (state.entities[change.id] as EntityFields)
@@ -190,7 +223,7 @@ export const planScopedProjectReconciliation = (
     patch.changes[change.field] = change.after === null ? undefined : change.after;
     patches.set(key, patch);
   }
-  let nextClock = vectorClock;
+  let nextClock = structuralPlan.vectorClock;
   const operations = [...patches.values()].map((patch) => {
     nextClock = incrementVectorClock(nextClock, clientId);
     return createLWWUpdateOp(
@@ -206,7 +239,7 @@ export const planScopedProjectReconciliation = (
     );
   });
   return {
-    operations,
+    operations: [...structuralPlan.operations, ...operations],
     nextCursor: {
       targetId: scope.targetId,
       revision: scope.revision,

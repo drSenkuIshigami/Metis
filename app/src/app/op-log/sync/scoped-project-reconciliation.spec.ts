@@ -155,7 +155,7 @@ describe('Scoped project reconciliation', () => {
     };
     expect(() =>
       createScopedProjectChangeBatch(scope, cursor, before, after),
-    ).toThrowError(/Unsupported scoped/);
+    ).toThrowError(/scoped task tree/);
   });
 
   it('detects overlapping edits and allows a retry after the selected field is applied', () => {

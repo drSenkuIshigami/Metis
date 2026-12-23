@@ -27,6 +27,8 @@ Scoped field reconciliation now has a tested client-side foundation. It derives 
 
 The device-local delivery journal now persists separate inbound and outbound sequences per target and revision. Pending messages are encrypted with the target key before writing and retained until the matching acknowledgement commits. Receiving the latest committed message again is idempotent, and a scope revision cannot advance while a delivery is pending. Integration with the operation-log apply and transport paths must serialize delivery per target and acknowledge only after durable application; selective requests remain disabled until that integration and structural reconciliation are verified.
 
+Scoped task-tree reconciliation now prepares native create, delete, reparent, project-move and ordering operations. Both graph endpoints must have valid project/root/parent membership. Deleting a task requires its current content to match the sender's baseline, and structural conflicts in an affected project stop the batch. Independent changes in other selected projects and shared tag members from excluded projects are preserved. Cross-scope moves, archive transitions, newly created tasks with unsupported dependent metadata, and reparenting with unresolved tracked parent time remain blocked. These require explicit ownership or dependency policies before scoped transports can be enabled.
+
 ## Required focused tests
 
 - Personal and work projects coexist locally, but the Work-only target never receives Personal entities in a snapshot, operation tail, archive or recovery file.
