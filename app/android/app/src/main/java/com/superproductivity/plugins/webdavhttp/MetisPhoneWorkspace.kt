@@ -247,49 +247,34 @@ internal object MetisPhoneWorkspace {
     }
 
     @Synchronized
-    fun reconnectScoped(context: Context, id: String): JSObject {
+    fun reconnectScoped(context: Context, id: String, scannedUrl: String? = null): JSObject {
         val store = prefs(context)
         val saved = JSONObject(store.getString(hostKey(id), null) ?: error("Unknown target"))
         check(saved.has("scope") && saved.optBoolean("registered") && !saved.optBoolean("disabled"))
         check(saved.getString("profile").equals(MetisProfileStorage.active, ignoreCase = true))
-        val url = MetisWifiTrust.discoverAddress(id, saved.getString("url")) ?: saved.getString("url")
+        val url = scannedUrl ?: MetisWifiTrust.discoverAddress(id, saved.getString("url")) ?: saved.getString("url")
         val checked = MetisWifiTrust.checkedUrl(url)
-        saved.put("url", checked)
-        check(store.edit().putString(hostKey(id), saved.toString()).commit())
+        MetisWifiTrust.verifyIdentity(saved.getString("ca"), id)
         val connection = scopedConnection(saved)
         val localScope = saved.getJSONObject("scope")
         // Check if the PC revised the scope; return pendingScope without mutating stored revision
         // until the web layer confirms no local delivery is pending.
-        runCatching {
-            val req = Request.Builder().url(checked + "metis-relay/status")
-                .header("Authorization", "Bearer ${saved.getString("relaySecret")}").get().build()
-            client(saved.getString("ca")).newCall(req).execute().use { response ->
-                val rawBody = response.body?.string() ?: "{}"
-                if (response.isSuccessful) {
-                    val status = JSONObject(rawBody)
-                    if (status.optBoolean("revoked")) {
-                        connection.put("revoked", true)
-                    } else {
-                        val remoteScope = status.optJSONObject("scope")
-                        if (
-                            remoteScope != null &&
-                            remoteScope.getString("targetId") == localScope.getString("targetId") &&
-                            remoteScope.getLong("revision") > localScope.getLong("revision")
-                        ) {
-                            connection.put("pendingScope", remoteScope)
-                            status.optJSONObject("previousScope")?.let {
-                                connection.put("previousScope", it)
-                            }
-                        }
-                    }
-                } else if (response.code == 403 || response.code == 404) {
-                    val err = runCatching { JSONObject(rawBody) }.getOrNull()
-                    if (err?.optBoolean("revoked") == true) {
-                        connection.put("revoked", true)
-                    }
-                }
+        val req = Request.Builder().url(checked + "metis-relay/status")
+            .header("Authorization", "Bearer ${saved.getString("relaySecret")}").get().build()
+        client(saved.getString("ca")).newCall(req).execute().use { response ->
+            val status = JSONObject(response.body?.string() ?: "{}")
+            if (status.optBoolean("revoked")) return connection.put("revoked", true)
+            check(response.isSuccessful)
+            val remoteScope = status.getJSONObject("scope")
+            check(remoteScope.getString("targetId") == localScope.getString("targetId"))
+            if (remoteScope.getLong("revision") > localScope.getLong("revision")) {
+                connection.put("pendingScope", remoteScope)
+                status.optJSONObject("previousScope")?.let { connection.put("previousScope", it) }
             }
         }
+        // Only remember a new address after the pinned host confirms the saved target.
+        saved.put("url", checked)
+        check(store.edit().putString(hostKey(id), saved.toString()).commit())
         return connection
     }
 

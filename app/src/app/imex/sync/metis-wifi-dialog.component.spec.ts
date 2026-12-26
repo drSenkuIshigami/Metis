@@ -273,6 +273,26 @@ describe('Windows Wi-Fi pairing', () => {
     fixture.destroy();
   }));
 
+  it('passes a newly scanned address to the saved scoped connection', fakeAsync(() => {
+    const { fixture, dialog } = setup();
+    Object.defineProperty(dialog, 'desktop', { value: false });
+    dialog.scopedHosts.set([{ id: host.id, label: 'Work', scope: target.scope }]);
+    const reconnect = spyOn(
+      TestBed.inject(ScopedWifiTransportService),
+      'reconnectPhone',
+    ).and.resolveTo({
+      role: 'phone',
+      hostId: host.id,
+      scope: target.scope,
+      targetKey: target.encryptKey,
+    });
+    const newUrl = 'https://192.168.1.55:2347/';
+    void dialog.connectScopedSaved(host.id, newUrl);
+    flushMicrotasks();
+    expect(reconnect).toHaveBeenCalledOnceWith(host.id, newUrl);
+    fixture.destroy();
+  }));
+
   it('skips disabled PCs when Android reconnects and blocks explicit selection', fakeAsync(() => {
     const phone = 'c'.repeat(32);
     const { fixture, dialog, bootstrap } = setup({ [phone]: ['Work'] });

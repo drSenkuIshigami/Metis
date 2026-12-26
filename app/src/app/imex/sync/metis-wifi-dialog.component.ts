@@ -1723,7 +1723,7 @@ export class MetisWifiDialogComponent implements OnInit {
         : (JSON.parse(text) as MetisWifiPairing);
       if ('requiresScopeOffer' in pairing) {
         if (this.scopedHosts().some((host) => host.id === pairing.id)) {
-          await this.connectScopedSaved(pairing.id);
+          await this.connectScopedSaved(pairing.id, pairing.url);
         } else {
           this.status.set(
             'Create a new project offer on Windows, then scan its QR code again.',
@@ -1921,11 +1921,11 @@ export class MetisWifiDialogComponent implements OnInit {
     }
   }
 
-  async connectScopedSaved(id: string): Promise<void> {
+  async connectScopedSaved(id: string, scannedUrl?: string): Promise<void> {
     if (!this.checkProfile(this.pcDeviceId(id))) return;
     this.busy.set(true);
     try {
-      await this.runScoped(await this.scopedTransport.reconnectPhone(id));
+      await this.runScoped(await this.scopedTransport.reconnectPhone(id, scannedUrl));
     } catch (error) {
       this.status.set(
         error instanceof Error

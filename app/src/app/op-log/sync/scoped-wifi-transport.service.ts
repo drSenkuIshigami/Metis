@@ -47,7 +47,10 @@ const wifi = registerPlugin<{
     id: string;
     scope: MetisSyncTargetScope;
   }): Promise<{ scope: MetisSyncTargetScope; previousScope?: MetisSyncTargetScope }>;
-  reconnectScopedHost(options: { id: string }): Promise<PhoneConnection>;
+  reconnectScopedHost(options: {
+    id: string;
+    scannedUrl?: string;
+  }): Promise<PhoneConnection>;
   acceptScopedRevision(options: {
     id: string;
     scope: MetisSyncTargetScope;
@@ -163,8 +166,8 @@ export class ScopedWifiTransportService {
     return result;
   }
 
-  async reconnectPhone(id: string): Promise<ScopedWifiConnection> {
-    const connection = await wifi.reconnectScopedHost({ id });
+  async reconnectPhone(id: string, scannedUrl?: string): Promise<ScopedWifiConnection> {
+    const connection = await wifi.reconnectScopedHost({ id, scannedUrl });
     assertScope(connection.scope);
     if (connection.pendingScope) assertScope(connection.pendingScope);
     return { role: 'phone', ...connection };

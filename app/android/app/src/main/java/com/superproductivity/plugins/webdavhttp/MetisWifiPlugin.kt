@@ -215,7 +215,11 @@ class MetisWifiPlugin : Plugin() {
     @PluginMethod
     fun reconnectScopedHost(call: PluginCall) {
         GlobalScope.launch(Dispatchers.IO) {
-            try { call.resolve(MetisPhoneWorkspace.reconnectScoped(context, call.getString("id") ?: error("Missing host"))) }
+            try {
+                call.resolve(MetisPhoneWorkspace.reconnectScoped(
+                    context, call.getString("id") ?: error("Missing host"), call.getString("scannedUrl"),
+                ))
+            }
             catch (_: Exception) { call.reject("Unable to reconnect selective sync target.") }
         }
     }
