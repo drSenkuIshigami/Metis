@@ -59,6 +59,12 @@ const hash = async (value: string): Promise<string> => {
   ).join('');
 };
 
+const projectForDelivery = (
+  scope: ProjectSyncScope,
+  snapshot: AppStateSnapshot,
+): ReturnType<typeof projectSnapshotForScope> =>
+  projectSnapshotForScope(snapshot, scope.projectIds, scope.pluginIds ?? []);
+
 const fingerprint = async (scope: ProjectSyncScope): Promise<string> => {
   const pluginIds = scope.pluginIds ?? [];
   if (
@@ -119,11 +125,7 @@ export class ScopedProjectDeliveryStoreService implements OnDestroy {
     snapshot: AppStateSnapshot,
     targetKey: string,
   ): Promise<ScopedDeliveryEnvelope> {
-    const projected = projectSnapshotForScope(
-      snapshot,
-      scope.projectIds,
-      scope.pluginIds ?? [],
-    );
+    const projected = projectForDelivery(scope, snapshot);
     if (projected.project.ids.length !== scope.projectIds.length)
       throw new Error('Initial selection contains an unavailable project');
     const identity = { targetId: scope.targetId, revision: scope.revision, sequence: 1 };
@@ -205,7 +207,7 @@ export class ScopedProjectDeliveryStoreService implements OnDestroy {
     targetKey: string,
   ): Promise<void> {
     assertScope(scope, envelope);
-    const projected = projectSnapshotForScope(agreed, scope.projectIds);
+    const projected = projectForDelivery(scope, agreed);
     if (projected.project.ids.length !== scope.projectIds.length)
       throw new Error('Initial baseline is incomplete');
     const encrypted = await this._encryption.encryptPayload(projected, targetKey);
@@ -231,7 +233,7 @@ export class ScopedProjectDeliveryStoreService implements OnDestroy {
     targetKey: string,
   ): Promise<void> {
     if (!targetKey) throw new Error('Target encryption key is required');
-    const projected = projectSnapshotForScope(agreed, scope.projectIds);
+    const projected = projectForDelivery(scope, agreed);
     if (
       projected.project.ids.length !== scope.projectIds.length ||
       scope.projectIds.some((id) => !projected.project.entities[id])
@@ -307,7 +309,7 @@ export class ScopedProjectDeliveryStoreService implements OnDestroy {
     const ciphertext = await this._encryption.encryptPayload(batch, targetKey);
     const encryptedCheckpoint = checkpoint
       ? await this._encryption.encryptPayload(
-          projectSnapshotForScope(checkpoint, scope.projectIds),
+          projectForDelivery(scope, checkpoint),
           targetKey,
         )
       : undefined;

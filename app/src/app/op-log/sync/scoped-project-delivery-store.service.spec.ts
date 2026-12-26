@@ -1,10 +1,13 @@
 import { TestBed } from '@angular/core/testing';
 import { openDB } from 'idb';
+import { DEFAULT_PROJECT } from '../../features/project/project.const';
+import { withDefaultModelSlices } from '../model/model-config';
 import { OperationEncryptionService } from './operation-encryption.service';
 import { ScopedProjectDeliveryStoreService } from './scoped-project-delivery-store.service';
 import {
   ProjectSyncScope,
   ScopedProjectChangeBatch,
+  createScopedProjectChangeBatch,
 } from './scoped-project-reconciliation';
 
 describe('ScopedProjectDeliveryStoreService', () => {
@@ -47,6 +50,63 @@ describe('ScopedProjectDeliveryStoreService', () => {
   });
 
   afterEach(() => store.ngOnDestroy());
+
+  it('retains selected add-on records in both baseline paths and acknowledged checkpoints', async () => {
+    const selected = { ...scope, pluginIds: ['habits'] };
+    const snapshot = {
+      ...withDefaultModelSlices({}),
+      project: {
+        ids: ['work'],
+        entities: { work: { ...DEFAULT_PROJECT, id: 'work', title: 'Work' } },
+      },
+      pluginUserData: [
+        { id: 'habits:work', data: 'first' },
+        { id: 'private-plugin', data: 'excluded' },
+      ],
+      pluginMetadata: [
+        { id: 'habits', isEnabled: true },
+        { id: 'private-plugin', isEnabled: true },
+      ],
+    };
+    const initial = await store.stageBootstrapSource(selected, snapshot, targetKey);
+    await store.commitBootstrap(selected, initial, snapshot, targetKey);
+    const manual = { ...selected, targetId: otherScope.targetId };
+    await store.initializeBaseline(manual, snapshot, targetKey);
+    reopen();
+    for (const target of [selected, manual]) {
+      const baseline = (await store.loadBaseline(target, targetKey))!;
+      expect(baseline.pluginUserData).toEqual([snapshot.pluginUserData[0]]);
+      expect(baseline.pluginMetadata).toEqual([snapshot.pluginMetadata[0]]);
+      const cursor = { targetId: target.targetId, revision: 1, sequence: 0 };
+      expect(
+        createScopedProjectChangeBatch(target, cursor, baseline, snapshot).pluginChanges,
+      ).toBeUndefined();
+    }
+    const next = {
+      ...snapshot,
+      pluginUserData: [{ id: 'habits:work', data: 'second' }, snapshot.pluginUserData[1]],
+    };
+    const cursor = { targetId: selected.targetId, revision: 1, sequence: 0 };
+    const changed = createScopedProjectChangeBatch(selected, cursor, snapshot, next);
+    const pending = await store.stageOutbound(selected, changed, targetKey, next);
+    reopen();
+    await store.acknowledge(selected, 'outbound', pending);
+    const checkpoint = (await store.loadBaseline(selected, targetKey))!;
+    expect(checkpoint.pluginUserData).toEqual([next.pluginUserData[0]]);
+    expect(checkpoint.pluginMetadata).toEqual([snapshot.pluginMetadata[0]]);
+    const nextCursor = { ...cursor, sequence: 1 };
+    expect(
+      createScopedProjectChangeBatch(selected, nextCursor, checkpoint, next)
+        .pluginChanges,
+    ).toBeUndefined();
+    const deleted = createScopedProjectChangeBatch(selected, nextCursor, checkpoint, {
+      ...next,
+      pluginUserData: [],
+      pluginMetadata: [],
+    });
+    expect(deleted.pluginChanges?.userDataDeletes).toEqual(['habits:work']);
+    expect(deleted.pluginChanges?.metadataDeletes).toEqual(['habits']);
+  });
 
   it('persists encrypted pending bytes and the acknowledged sequence across connections', async () => {
     const pending = await store.stageOutbound(scope, batch(), targetKey);
