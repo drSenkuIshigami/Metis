@@ -1833,6 +1833,10 @@ export class MetisWifiDialogComponent implements OnInit {
       }
       const knownFull = this.workspaceHosts().find((item) => item.id === pairing.id);
       const knownScoped = this.scopedHosts().find((item) => item.id === pairing.id);
+      if (pairing.scopeOffer && !this.canPairSelected(pairing)) {
+        this.phonePairing.set(null);
+        return;
+      }
       const existingName =
         knownFull?.label || knownScoped?.label || this.deviceNameFor(pairing.id);
       const supportsChoice =
@@ -1928,9 +1932,31 @@ export class MetisWifiDialogComponent implements OnInit {
     await this.pairSelected(labeledPairing);
   }
 
+  private canPairSelected(pairing: MetisWifiPairing): boolean {
+    if (this.workspaceHosts().some((pc) => pc.id === pairing.id)) {
+      this.status.set(
+        'This PC is still under Full-sync PCs. Remove it on Android, then scan the selected-project offer again.',
+      );
+      return false;
+    }
+    const existing = this.scopedHosts().find((pc) => pc.id === pairing.id);
+    if (existing && existing.scope?.targetId !== pairing.scopeOffer?.scope.targetId) {
+      this.status.set(
+        'This PC already has a selected-project connection. Edit or remove it before pairing a new offer.',
+      );
+      return false;
+    }
+    return true;
+  }
+
   async pairSelected(overridePairing?: MetisWifiPairing): Promise<void> {
     const pairing = overridePairing ?? this.phonePairing();
-    if (!pairing || !this.checkProfile(pairing.deviceId ?? pairing.id)) return;
+    if (
+      !pairing ||
+      !this.checkProfile(pairing.deviceId ?? pairing.id) ||
+      !this.canPairSelected(pairing)
+    )
+      return;
     this.busy.set(true);
     try {
       const scope = this.buildScope();

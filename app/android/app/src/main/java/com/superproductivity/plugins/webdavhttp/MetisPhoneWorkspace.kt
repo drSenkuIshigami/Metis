@@ -66,12 +66,38 @@ internal class ForegroundRelaySessions {
 internal fun previousWifiPairing(record: JSONObject?, scoped: Boolean): JSONObject? {
     if (record == null) return null
     val wasScoped = record.has("scope")
-    if (scoped && !wasScoped && record.optBoolean("disabled")) return null
-    require(scoped == wasScoped) {
-        if (scoped) "This host already belongs to the full workspace."
-        else "This PC belongs to a selective sync target."
+    if (scoped && record.optBoolean("disabled")) return null
+    if (scoped != wasScoped) {
+        throw WifiConnectionFailure(
+            if (scoped) "This PC is still under Full-sync PCs. Remove it on Android, then scan the selected-project offer again."
+            else "This PC belongs to a selected-project connection. Use its saved connection to sync."
+        )
     }
     return record
+}
+
+private fun sameTargetScope(left: JSONObject, right: JSONObject): Boolean {
+    fun ids(scope: JSONObject, key: String): List<String> {
+        val values = scope.getJSONArray(key)
+        return (0 until values.length()).map { values.getString(it) }.sorted()
+    }
+    return left.getString("targetId") == right.getString("targetId") &&
+        left.getLong("revision") == right.getLong("revision") &&
+        left.getString("name").trim() == right.getString("name").trim() &&
+        ids(left, "projectIds") == ids(right, "projectIds") && ids(left, "pluginIds") == ids(right, "pluginIds")
+}
+
+/** Preserve the token for a retry after a lost response. An unfinished attempt
+ * must not claim the PC when the user corrects the selection or scans a new offer. */
+internal fun previousScopedPairing(record: JSONObject?, scope: JSONObject, source: String): JSONObject? {
+    val previous = previousWifiPairing(record, scoped = true) ?: return null
+    val matches = previous.optString("bootstrapSource", "phone") == source &&
+        sameTargetScope(previous.getJSONObject("scope"), scope)
+    if (matches) return previous
+    if (!previous.optBoolean("registered")) return null
+    throw WifiConnectionFailure(
+        "This PC already has a selected-project connection. Sync or edit that connection, or remove it before pairing a new offer."
+    )
 }
 
 /** One canonical encrypted sync-file workspace per local Android profile. */
@@ -194,28 +220,28 @@ internal object MetisPhoneWorkspace {
     /** Provision the dedicated mailbox without joining the full-profile DAV workspace. */
     @Synchronized
     fun connectScoped(context: Context, host: JSONObject, targetScope: JSONObject, bootstrapSource: String): JSObject {
-        require(bootstrapSource == "phone" || bootstrapSource == "pc")
+        if (bootstrapSource != "phone" && bootstrapSource != "pc")
+            throw WifiConnectionFailure("The project offer has an invalid source. Create a new offer on Windows.")
         val id = host.getString("id")
         val targetId = targetScope.getString("targetId")
-        require(targetId.matches(Regex("[a-f0-9]{32}")))
-        require(targetScope.getLong("revision") in 1..9007199254740991L)
+        if (!targetId.matches(Regex("[a-f0-9]{32}")) || targetScope.getLong("revision") !in 1..9007199254740991L)
+            throw WifiConnectionFailure("The project offer is invalid. Create a new offer on Windows.")
         val profile = host.getString("profile")
-        require(profile.equals(MetisProfileStorage.active, ignoreCase = true))
+        if (!profile.equals(MetisProfileStorage.active, ignoreCase = true))
+            throw WifiConnectionFailure("Select the matching profile on Windows and Android before pairing.")
         val store = prefs(context)
-        val previous = previousWifiPairing(store.getString(hostKey(id), null)?.let(::JSONObject), scoped = true)
-        if (previous != null) {
-            val old = previous.getJSONObject("scope")
-            require(sameTargetScope(old, targetScope))
-            require(previous.optString("bootstrapSource", "phone") == bootstrapSource)
-        }
+        val previous = previousScopedPairing(store.getString(hostKey(id), null)?.let(::JSONObject), targetScope, bootstrapSource)
         val remoteWorkspace = host.optString("workspaceId")
-        require(remoteWorkspace.isEmpty() || remoteWorkspace == targetId)
-        require(!host.has("scope") || previous?.has("bootstrapPassword") == true)
+        if (remoteWorkspace.isNotEmpty() && remoteWorkspace != targetId)
+            throw WifiConnectionFailure("Windows is paired to a different workspace. Scan a new project offer.")
+        if (host.has("scope") && previous?.has("bootstrapPassword") != true)
+            throw WifiConnectionFailure("This target needs its original pairing. Create a new offer on Windows.")
         val url = MetisWifiTrust.checkedUrl(host.getString("url"))
         val ca = host.getString("ca")
         MetisWifiTrust.verifyIdentity(ca, id)
         val bootstrapPassword = previous?.getString("bootstrapPassword") ?: host.getString("password")
-        require(bootstrapPassword.length in 32..128)
+        if (bootstrapPassword.length !in 32..128)
+            throw WifiConnectionFailure("The pairing credential is invalid. Scan the current Windows QR code.")
         val relaySecret = previous?.getString("relaySecret") ?: token()
         val encryptKey = previous?.optString("encryptKey")?.takeIf { it.isNotEmpty() } ?: token()
         val saved = JSONObject().put("id", id).put("url", url).put("ca", ca).put("profile", profile)
@@ -224,16 +250,19 @@ internal object MetisPhoneWorkspace {
             .put("scope", targetScope)
             .put("label", previous?.optString("label")?.takeIf { it.isNotBlank() } ?: host.optString("label").trim().take(80).takeIf { it.isNotEmpty() } ?: targetScope.getString("name"))
             .put("bootstrapSource", bootstrapSource)
-        check(store.edit().putString(hostKey(id), saved.toString()).commit())
+        if (previous?.optBoolean("registered") != true) {
+            check(store.edit().putString(hostKey(id), saved.toString()).commit())
+        }
         val authorization = "Basic " + Base64.encodeToString("metis:$bootstrapPassword".toByteArray(), Base64.NO_WRAP)
         val registration = JSONObject().put("profile", profile).put("workspaceId", targetId).put("scope", targetScope)
             .put("phoneDeviceId", MetisProfileStorage.wifiDeviceId(context))
             .put("relaySecret", relaySecret).put("encryptKey", encryptKey).put("bootstrapSource", bootstrapSource)
         val response = post(client(ca), url, "register", authorization, registration)
-        check(response.getString("workspaceId") == targetId && response.getBoolean("scopeTransportSupported"))
+        if (response.optString("workspaceId") != targetId || !response.optBoolean("scopeTransportSupported"))
+            throw WifiConnectionFailure("Windows returned a different target. Scan the current project offer.")
         val registeredScope = response.getJSONObject("scope")
-        check(sameTargetScope(registeredScope, targetScope))
-        check(response.optString("bootstrapSource", "phone") == bootstrapSource)
+        if (!sameTargetScope(registeredScope, targetScope) || response.optString("bootstrapSource", "phone") != bootstrapSource)
+            throw WifiConnectionFailure("Windows confirmed a different selection. Review the offer and pair again.")
         saved.put("scope", registeredScope).put("relaySecret", response.getString("relaySecret"))
             .put("encryptKey", response.getString("encryptKey")).put("registered", true)
         check(store.edit().putString(hostKey(id), saved.toString()).commit())
@@ -336,17 +365,6 @@ internal object MetisPhoneWorkspace {
         saved.put("scope", nextScope)
         check(store.edit().putString(hostKey(id), saved.toString()).commit())
         return scopedConnection(saved)
-    }
-
-    private fun sameTargetScope(left: JSONObject, right: JSONObject): Boolean {
-        fun ids(scope: JSONObject, key: String): List<String> {
-            val values = scope.getJSONArray(key)
-            return (0 until values.length()).map { values.getString(it) }.sorted()
-        }
-        return left.getString("targetId") == right.getString("targetId") &&
-            left.getLong("revision") == right.getLong("revision") &&
-            left.getString("name").trim() == right.getString("name").trim() &&
-            ids(left, "projectIds") == ids(right, "projectIds") && ids(left, "pluginIds") == ids(right, "pluginIds")
     }
 
     /** Only the four phone mailbox operations are exposed, with each saved host's pinned CA. */

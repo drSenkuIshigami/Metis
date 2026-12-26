@@ -4,6 +4,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.json.JSONObject
+import org.json.JSONArray
 import org.junit.rules.TemporaryFolder
 import java.util.concurrent.CountDownLatch
 
@@ -19,10 +20,27 @@ class PhoneWorkspaceFilesTest {
         assertEquals("saved-token", previousWifiPairing(record, scoped = false)?.getString("relaySecret"))
         assertNull(previousWifiPairing(record, scoped = true))
         record.put("disabled", false)
-        assertThrows(IllegalArgumentException::class.java) { previousWifiPairing(record, scoped = true) }
+        val error = assertThrows(WifiConnectionFailure::class.java) { previousWifiPairing(record, scoped = true) }
+        assertTrue(wifiFailureMessage(error, "Selected-project pairing").contains("Full-sync PCs"))
         val scoped = JSONObject().put("scope", JSONObject()).put("disabled", true)
-        assertThrows(IllegalArgumentException::class.java) { previousWifiPairing(scoped, scoped = false) }
-        assertSame(scoped, previousWifiPairing(scoped, scoped = true))
+        assertThrows(WifiConnectionFailure::class.java) { previousWifiPairing(scoped, scoped = false) }
+        assertNull(previousWifiPairing(scoped, scoped = true))
+    }
+    @Test fun `failed scoped attempts allow a corrected offer and preserve identical retries`() {
+        val offer = JSONObject().put("targetId", "a".repeat(32)).put("revision", 1)
+            .put("name", "Work").put("projectIds", JSONArray().put("work")).put("pluginIds", JSONArray().put("habits"))
+        val pending = JSONObject().put("scope", offer).put("bootstrapSource", "pc")
+            .put("relaySecret", "saved-token")
+        val corrected = JSONObject(offer.toString()).put("pluginIds", JSONArray())
+        val newOffer = JSONObject(offer.toString()).put("targetId", "b".repeat(32))
+        assertSame(pending, previousScopedPairing(pending, offer, "pc"))
+        assertNull(previousScopedPairing(pending, corrected, "pc"))
+        assertNull(previousScopedPairing(pending, newOffer, "pc"))
+        pending.put("registered", true)
+        assertThrows(WifiConnectionFailure::class.java) { previousScopedPairing(pending, corrected, "pc") }
+        assertThrows(WifiConnectionFailure::class.java) { previousScopedPairing(pending, newOffer, "pc") }
+        pending.put("disabled", true)
+        assertNull(previousScopedPairing(pending, newOffer, "pc"))
     }
     @Test fun `paused relays resume once and removed devices stay disconnected`() {
         val sessions = ForegroundRelaySessions()

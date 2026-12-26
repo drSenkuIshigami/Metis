@@ -287,6 +287,37 @@ describe('Windows Wi-Fi pairing', () => {
     fixture.destroy();
   }));
 
+  it('prevents replacing an active full pairing but allows an offer from a different PC', fakeAsync(() => {
+    const { fixture, dialog } = setup();
+    Object.defineProperty(dialog, 'desktop', { value: false });
+    dialog.workspaceHosts.set([{ id: host.id, label: 'Home' }]);
+    const offer = {
+      ...host,
+      scopeOffer: { scope: target.scope, projects: [{ id: 'work', title: 'Work' }] },
+    };
+    const provision = spyOn(
+      TestBed.inject(ScopedWifiTransportService),
+      'provisionPhone',
+    ).and.resolveTo({
+      role: 'phone',
+      hostId: 'd'.repeat(64),
+      targetKey: target.encryptKey,
+      scope: target.scope,
+    });
+    dialog.phonePairing.set(offer);
+    dialog.selectedIds.set(['work']);
+    dialog.targetName.set('Work');
+    void dialog.pairSelected(offer);
+    flushMicrotasks();
+    expect(dialog.status()).toContain('Full-sync PCs');
+    expect(provision).not.toHaveBeenCalled();
+    void dialog.pairSelected({ ...offer, id: 'd'.repeat(64) });
+    flushMicrotasks();
+    expect(provision).toHaveBeenCalledTimes(1);
+    localStorage.removeItem('metis-scoped-pending-' + 'd'.repeat(64));
+    fixture.destroy();
+  }));
+
   it('passes a newly scanned address to the saved scoped connection', fakeAsync(() => {
     const { fixture, dialog } = setup();
     Object.defineProperty(dialog, 'desktop', { value: false });
