@@ -54,6 +54,7 @@ export interface MetisSyncTargetSummary {
 
 export interface MetisScopedHostSummary {
   deviceId?: string;
+  url?: string;
   id: string;
   label: string;
   scope?: MetisSyncTargetScope;

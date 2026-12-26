@@ -128,7 +128,7 @@ internal object MetisPhoneWorkspace {
                 !it.optString("profile", MetisProfileStorage.active).equals(MetisProfileStorage.active, ignoreCase = true)
         }.sortedBy { it.optString("label") }
         return JSONArray(hosts.map { JSONObject().put("id", it.getString("id")).put("label", it.getString("label"))
-            .put("deviceId", it.optString("deviceId", it.getString("id"))) })
+            .put("deviceId", it.optString("deviceId", it.getString("id"))).put("url", it.getString("url")) })
     }
 
     private fun post(client: OkHttpClient, url: String, endpoint: String, authorization: String, payload: JSONObject): JSONObject {
@@ -136,13 +136,17 @@ internal object MetisPhoneWorkspace {
             .header("Authorization", authorization).post(payload.toString().toRequestBody(jsonType)).build()
         client.newCall(request).execute().use { response ->
             if (response.code >= 500) throw IOException("Windows workspace unavailable (${response.code}).")
-            check(response.isSuccessful) { "The Windows workspace connection was rejected (${response.code})." }
+            if (!response.isSuccessful) throw WifiConnectionFailure(when (response.code) {
+                403 -> "Windows rejected the pairing credentials (403). Scan the current QR code."
+                409 -> "Windows rejected the workspace registration (409). Check the selected profile and pairing mode."
+                else -> "Windows rejected the workspace request (HTTP ${response.code})."
+            })
             return JSONObject(response.body?.string() ?: "{}")
         }
     }
 
     private fun client(ca: String): OkHttpClient = MetisWifiTrust.client(
-        OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS)
+        OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS).build(), ca,
     )
 
@@ -161,7 +165,8 @@ internal object MetisPhoneWorkspace {
         val workspace = workspace(context)
         val workspaceId = workspace.getString("workspaceId")
         val remoteWorkspace = host.optString("workspaceId")
-        check(remoteWorkspace.isEmpty() || remoteWorkspace == workspaceId) { "This Windows profile already belongs to another phone workspace." }
+        if (remoteWorkspace.isNotEmpty() && remoteWorkspace != workspaceId)
+            throw WifiConnectionFailure("This Windows profile already belongs to another phone workspace.")
         val relaySecret = previous?.getString("relaySecret") ?: token()
         val saved = JSONObject().put("id", id).put("url", url).put("ca", ca).put("password", password)
             .put("deviceId", host.optString("deviceId", id))
@@ -251,6 +256,7 @@ internal object MetisPhoneWorkspace {
             JSONObject()
                 .put("id", it.getString("id"))
                 .put("deviceId", it.optString("deviceId", it.getString("id")))
+                .put("url", it.getString("url"))
                 .put("label", it.optString("label"))
                 .put("scope", it.getJSONObject("scope"))
                 .put("bootstrapSource", it.optString("bootstrapSource", "phone"))
@@ -373,10 +379,11 @@ internal object MetisPhoneWorkspace {
         }
     }
 
-    fun reconnect(context: Context, id: String): JSObject {
+    fun reconnect(context: Context, id: String, scannedUrl: String? = null): JSObject {
         val saved = JSONObject(prefs(context).getString(hostKey(id), null) ?: error("Unknown paired PC"))
         check(!saved.optBoolean("disabled")) { "Scan the PC's QR code to reconnect it." }
-        val url = MetisWifiTrust.discoverAddress(id, saved.getString("url")) ?: error("Windows PC was not found")
+        val url = scannedUrl ?: MetisWifiTrust.discoverAddress(id, saved.getString("url"))
+            ?: throw WifiConnectionFailure("Windows PC was not found. Enter its address or scan its QR code.")
         saved.put("url", url)
         return connect(context, saved)
     }
@@ -450,8 +457,8 @@ internal object MetisPhoneWorkspace {
                 } catch (_: IOException) {
                     delay(retryDelay)
                     retryDelay = (retryDelay * 2).coerceAtMost(5000L)
-                } catch (_: Exception) {
-                    // A rejected registration or invalid protocol response needs an explicit reconnect.
+                } catch (e: Exception) {
+                    android.util.Log.w("MetisWifi", wifiFailureMessage(e, "Phone relay stopped"))
                     break
                 }
             }

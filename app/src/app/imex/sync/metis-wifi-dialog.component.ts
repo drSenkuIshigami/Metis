@@ -44,10 +44,13 @@ const wifi = registerPlugin<{
   discover(): Promise<{ url?: string }>;
   listWorkspaceHosts(): Promise<{
     supported: boolean;
-    hosts: { id: string; label: string; deviceId?: string }[];
+    hosts: { id: string; label: string; deviceId?: string; url?: string }[];
   }>;
   connectWorkspaceHost(options: { host: MetisWifiPairing }): Promise<MetisWifiPairing>;
-  reconnectWorkspaceHost(options: { id: string }): Promise<MetisWifiPairing>;
+  reconnectWorkspaceHost(options: {
+    id: string;
+    scannedUrl?: string;
+  }): Promise<MetisWifiPairing>;
   renameWorkspaceHost(options: { id: string; label: string }): Promise<void>;
   disconnectWorkspaceHost(options: { id: string }): Promise<void>;
 }>('MetisWifi');
@@ -769,6 +772,45 @@ const basePluginId = (rawId: string): string => {
           </div>
         }
       }
+      @if (!desktop && (workspaceHosts().length || scopedHosts().length)) {
+        <details>
+          <summary>Connect using a Windows address</summary>
+          @for (pc of workspaceHosts(); track pc.id) {
+            <label
+              >{{ pc.label }}
+              <input
+                #fullAddress
+                [value]="pc.url ?? ''"
+                placeholder="192.168.251.42"
+              />
+            </label>
+            <button
+              mat-button
+              [disabled]="busy()"
+              (click)="connectAtAddress(pc.id, fullAddress.value, false)"
+            >
+              Sync at this address
+            </button>
+          }
+          @for (pc of scopedHosts(); track pc.id) {
+            <label
+              >{{ pc.label }}
+              <input
+                #scopedAddress
+                [value]="pc.url ?? ''"
+                placeholder="192.168.251.42"
+              />
+            </label>
+            <button
+              mat-button
+              [disabled]="busy()"
+              (click)="connectAtAddress(pc.id, scopedAddress.value, true)"
+            >
+              Sync at this address
+            </button>
+          }
+        </details>
+      }
       @if (availableProfiles().length && profileDevices().length) {
         <section
           style="border-top: 1px solid currentColor; padding-top: 10px; margin-top: 12px;"
@@ -1005,9 +1047,9 @@ export class MetisWifiDialogComponent implements OnInit {
   readonly busy = signal(false);
   readonly status = signal('');
   readonly pairingNotice = signal('');
-  readonly workspaceHosts = signal<{ id: string; label: string; deviceId?: string }[]>(
-    [],
-  );
+  readonly workspaceHosts = signal<
+    { id: string; label: string; deviceId?: string; url?: string }[]
+  >([]);
   readonly workspaceSupported = signal(false);
   readonly scopedHosts = signal<MetisScopedHostSummary[]>([]);
   readonly phonePairing = signal<MetisWifiPairing | null>(null);
@@ -1798,9 +1840,11 @@ export class MetisWifiDialogComponent implements OnInit {
         return;
       }
       await this.pairFull({ ...pairing, label: existingName || undefined });
-    } catch {
+    } catch (error) {
       this.status.set(
-        'Pairing failed. Open Wi-Fi Sync on Windows, allow the host through Windows Firewall on your trusted network, and scan its current code.',
+        error instanceof Error
+          ? error.message
+          : 'Pairing failed. Scan the current Windows QR code.',
       );
     } finally {
       this.busy.set(false);
@@ -1881,8 +1925,10 @@ export class MetisWifiDialogComponent implements OnInit {
     try {
       await this.pairFull(pairing);
       this.phonePairing.set(null);
-    } catch {
-      this.status.set('Could not connect the full profile.');
+    } catch (error) {
+      this.status.set(
+        error instanceof Error ? error.message : 'Could not connect the full profile.',
+      );
     } finally {
       this.busy.set(false);
     }
@@ -2066,6 +2112,7 @@ export class MetisWifiDialogComponent implements OnInit {
       if (saved.length || scopedList.length) {
         const prevFull = this.defaultFullHostId() || localStorage.getItem(PAIR_ID) || '';
         const prevScoped = this.defaultTargetId();
+        let connectionError: string | undefined;
         const tryFull = async (): Promise<boolean> => {
           const ordered = [...saved].sort(
             (a, b) => Number(b.id === prevFull) - Number(a.id === prevFull),
@@ -2074,7 +2121,8 @@ export class MetisWifiDialogComponent implements OnInit {
             let pairing: MetisWifiPairing;
             try {
               pairing = await wifi.reconnectWorkspaceHost({ id: connection.id });
-            } catch {
+            } catch (error) {
+              if (error instanceof Error) connectionError ??= error.message;
               continue;
             }
             this.rememberDefaultFullHost(connection.id);
@@ -2093,7 +2141,8 @@ export class MetisWifiDialogComponent implements OnInit {
             let scoped: ScopedWifiConnection;
             try {
               scoped = await this.scopedTransport.reconnectPhone(connection.id);
-            } catch {
+            } catch (error) {
+              if (error instanceof Error) connectionError ??= error.message;
               continue;
             }
             await this.runScoped(scoped);
@@ -2107,7 +2156,8 @@ export class MetisWifiDialogComponent implements OnInit {
             : (await tryFull()) || (await tryScoped());
         if (found) return;
         this.status.set(
-          'No paired PC was found. Open Wi-Fi Sync on a PC connected to this network.',
+          connectionError ??
+            'No paired PC was found. Open Wi-Fi Sync on a PC connected to this network.',
         );
         return;
       }
@@ -2145,16 +2195,32 @@ export class MetisWifiDialogComponent implements OnInit {
     }
   }
 
-  async connectSaved(id: string): Promise<void> {
+  async connectAtAddress(id: string, value: string, scoped: boolean): Promise<void> {
+    const address = value.trim();
+    if (!/^(?:https:\/\/)?(?:\d{1,3}\.){3}\d{1,3}(?::2347)?\/?$/.test(address)) {
+      this.status.set('Enter the IPv4 address shown in Wi-Fi Sync on Windows.');
+      return;
+    }
+    const ip = address.replace(/^https:\/\//, '').replace(/(?::2347)?\/?$/, '');
+    const url = `https://${ip}:2347/`;
+    if (scoped) await this.connectScopedSaved(id, url);
+    else await this.connectSaved(id, url);
+  }
+
+  async connectSaved(id: string, scannedUrl?: string): Promise<void> {
     if (!this.checkProfile(this.pcDeviceId(id))) return;
     this.busy.set(true);
     this.status.set('Connecting to the selected PC…');
     try {
-      const pairing = await wifi.reconnectWorkspaceHost({ id });
+      const pairing = await wifi.reconnectWorkspaceHost({ id, scannedUrl });
       this.rememberDefaultFullHost(id);
       await this.configureAndSync(pairing, true);
-    } catch {
-      this.status.set('Unable to connect. Open Wi-Fi Sync on the selected PC and retry.');
+    } catch (error) {
+      this.status.set(
+        error instanceof Error
+          ? error.message
+          : 'Unable to connect. Open Wi-Fi Sync on the selected PC and retry.',
+      );
     } finally {
       this.busy.set(false);
     }

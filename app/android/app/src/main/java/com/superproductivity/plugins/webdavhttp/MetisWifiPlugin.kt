@@ -33,6 +33,19 @@ import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 import kotlinx.coroutines.*
 
+internal class WifiConnectionFailure(message: String) : Exception(message)
+
+/** Only known diagnostic messages cross the bridge. Network exception text may
+ * contain the URL, workspace path or credentials. */
+internal fun wifiFailureMessage(error: Exception, stage: String): String = when (error) {
+    is WifiConnectionFailure -> error.message!!
+    is javax.net.ssl.SSLException -> "$stage: Windows certificate verification failed. Scan the current QR code."
+    is SocketTimeoutException -> "$stage: Windows did not respond in time. Check the PC address and LAN access."
+    is java.net.ConnectException -> "$stage: Windows refused the connection. Open Wi-Fi Sync on the PC."
+    is java.io.IOException -> "$stage: Network connection lost. Check the local network and VPN."
+    else -> "$stage: Could not verify this connection. Check the pairing and active profile."
+}
+
 internal object MetisWifiTrust {
     private fun preferences(context: Context) =
         context.getSharedPreferences(MetisProfileStorage.name("metis_wifi"), Context.MODE_PRIVATE)
@@ -123,10 +136,11 @@ internal object MetisWifiTrust {
     fun verify(url: String, ca: String, id: String) {
         val checked = checkedUrl(url)
         verifyIdentity(ca, id)
-        val probe = client(OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS).build(), ca)
+        val probe = client(OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS).build(), ca)
         probe.newCall(Request.Builder().url(checked).head().build()).execute().use {
-            require(it.code == 401) { "The paired host did not answer as expected." }
+            if (it.code == 403) throw WifiConnectionFailure("The PC is using selective sync. Check the saved connection mode.")
+            if (it.code != 401) throw WifiConnectionFailure("Windows verification returned HTTP ${it.code}. Check the PC address.")
         }
     }
 
@@ -188,7 +202,7 @@ class MetisWifiPlugin : Plugin() {
     fun connectWorkspaceHost(call: PluginCall) {
         GlobalScope.launch(Dispatchers.IO) {
             try { call.resolve(MetisPhoneWorkspace.connect(context, call.getObject("host") ?: error("Missing host"))) }
-            catch (e: Exception) { call.reject(e.message ?: "Unable to connect phone workspace.") }
+            catch (e: Exception) { call.reject(wifiFailureMessage(e, "Full-profile pairing")) }
         }
     }
 
@@ -200,7 +214,7 @@ class MetisWifiPlugin : Plugin() {
                     call.getObject("host") ?: error("Missing host"),
                     call.getObject("scope") ?: error("Missing target scope"),
                     call.getString("bootstrapSource") ?: "phone"))
-            } catch (_: Exception) { call.reject("Unable to register the selective sync target.") }
+            } catch (e: Exception) { call.reject(wifiFailureMessage(e, "Selected-project pairing")) }
         }
     }
 
@@ -220,7 +234,7 @@ class MetisWifiPlugin : Plugin() {
                     context, call.getString("id") ?: error("Missing host"), call.getString("scannedUrl"),
                 ))
             }
-            catch (_: Exception) { call.reject("Unable to reconnect selective sync target.") }
+            catch (e: Exception) { call.reject(wifiFailureMessage(e, "Selected-project reconnect")) }
         }
     }
 
@@ -261,8 +275,11 @@ class MetisWifiPlugin : Plugin() {
     @PluginMethod
     fun reconnectWorkspaceHost(call: PluginCall) {
         GlobalScope.launch(Dispatchers.IO) {
-            try { call.resolve(MetisPhoneWorkspace.reconnect(context, call.getString("id") ?: error("Missing host"))) }
-            catch (e: Exception) { call.reject(e.message ?: "Unable to reconnect phone workspace.") }
+            try {
+                call.resolve(MetisPhoneWorkspace.reconnect(
+                    context, call.getString("id") ?: error("Missing host"), call.getString("scannedUrl"),
+                ))
+            } catch (e: Exception) { call.reject(wifiFailureMessage(e, "Full-profile reconnect")) }
         }
     }
 
@@ -307,8 +324,8 @@ class MetisWifiPlugin : Plugin() {
         GlobalScope.launch(Dispatchers.IO) {
             try {
                 call.resolve(MetisWifiTrust.redeem(call.getString("code") ?: ""))
-            } catch (_: Exception) {
-                call.reject("Could not verify the QR pairing connection.")
+            } catch (e: Exception) {
+                call.reject(wifiFailureMessage(e, "QR verification"))
             }
         }
     }

@@ -8,6 +8,12 @@ import org.junit.rules.TemporaryFolder
 import java.util.concurrent.CountDownLatch
 
 class PhoneWorkspaceFilesTest {
+    @Test fun `connection diagnostics expose the failed stage without network exception text`() {
+        val error = java.net.SocketTimeoutException("sensitive URL")
+        assertTrue(wifiFailureMessage(error, "Full-profile reconnect").contains("in time"))
+        assertFalse(wifiFailureMessage(error, "Full-profile reconnect").contains("sensitive URL"))
+        assertEquals("Registration rejected (409)", wifiFailureMessage(WifiConnectionFailure("Registration rejected (409)"), "Reconnect"))
+    }
     @Test fun `removed full PC reuses its relay token but can pair selectively after detach`() {
         val record = JSONObject().put("relaySecret", "saved-token").put("disabled", true)
         assertEquals("saved-token", previousWifiPairing(record, scoped = false)?.getString("relaySecret"))

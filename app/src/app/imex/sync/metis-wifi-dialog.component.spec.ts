@@ -273,6 +273,20 @@ describe('Windows Wi-Fi pairing', () => {
     fixture.destroy();
   }));
 
+  it('uses an entered IPv4 address for the chosen PC and rejects unrelated URLs', fakeAsync(() => {
+    const { fixture, dialog } = setup();
+    const full = spyOn(dialog, 'connectSaved').and.resolveTo();
+    const scoped = spyOn(dialog, 'connectScopedSaved').and.resolveTo();
+    void dialog.connectAtAddress(host.id, '172.31.254.42', false);
+    void dialog.connectAtAddress(host.id, 'https://172.31.254.42:2347/', true);
+    void dialog.connectAtAddress(host.id, 'https://example.com/', false);
+    flushMicrotasks();
+    expect(full).toHaveBeenCalledOnceWith(host.id, 'https://172.31.254.42:2347/');
+    expect(scoped).toHaveBeenCalledOnceWith(host.id, 'https://172.31.254.42:2347/');
+    expect(dialog.status()).toContain('IPv4');
+    fixture.destroy();
+  }));
+
   it('passes a newly scanned address to the saved scoped connection', fakeAsync(() => {
     const { fixture, dialog } = setup();
     Object.defineProperty(dialog, 'desktop', { value: false });
