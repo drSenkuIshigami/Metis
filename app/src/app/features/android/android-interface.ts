@@ -184,6 +184,7 @@ export interface AndroidInterface {
   updateWidget?(): void;
   setWidgetPrivacyProtected?(enabled: boolean): boolean;
   getMetisProfiles?(): string;
+  setMetisWifiProfiles?(deviceId: string, names: string): boolean;
   switchMetisProfile?(name: string): string | null;
 
   // added here only

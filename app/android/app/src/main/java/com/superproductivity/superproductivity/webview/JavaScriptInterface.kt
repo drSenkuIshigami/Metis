@@ -634,6 +634,11 @@ class JavaScriptInterface(
     fun getMetisProfiles(): String = com.superproductivity.superproductivity.MetisProfileStorage.status(activity)
 
     @JavascriptInterface
+    fun setMetisWifiProfiles(deviceId: String, names: String): Boolean = runCatching {
+        com.superproductivity.superproductivity.MetisProfileStorage.setWifiProfiles(activity, deviceId, names)
+    }.isSuccess
+
+    @JavascriptInterface
     fun switchMetisProfile(name: String): String? {
         return try {
             check(!TrackingForegroundService.isTracking && !FocusModeForegroundService.isRunning) {

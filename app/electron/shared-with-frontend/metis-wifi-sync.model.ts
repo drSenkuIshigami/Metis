@@ -1,4 +1,7 @@
 export interface MetisWifiPairing {
+  /** Local installation identity for preferences only. The profile certificate remains the trust anchor. */
+  deviceId?: string;
+  phoneDeviceId?: string;
   v: 1;
   id: string;
   label?: string;
@@ -30,6 +33,7 @@ export interface MetisSyncTargetScope {
 }
 
 export interface MetisSyncTargetSummary {
+  phoneDeviceId?: string;
   workspaceId: string;
   scope: MetisSyncTargetScope;
   previousScope?: MetisSyncTargetScope;
@@ -41,6 +45,7 @@ export interface MetisSyncTargetSummary {
 }
 
 export interface MetisScopedHostSummary {
+  deviceId?: string;
   id: string;
   label: string;
   scope?: MetisSyncTargetScope;

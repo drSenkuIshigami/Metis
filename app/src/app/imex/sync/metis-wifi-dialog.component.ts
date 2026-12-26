@@ -42,7 +42,7 @@ const wifi = registerPlugin<{
   discover(): Promise<{ url?: string }>;
   listWorkspaceHosts(): Promise<{
     supported: boolean;
-    hosts: { id: string; label: string }[];
+    hosts: { id: string; label: string; deviceId?: string }[];
   }>;
   connectWorkspaceHost(options: { host: MetisWifiPairing }): Promise<MetisWifiPairing>;
   reconnectWorkspaceHost(options: { id: string }): Promise<MetisWifiPairing>;
@@ -756,15 +756,25 @@ const basePluginId = (rawId: string): string => {
           </div>
         }
       }
-      @if (availableProfiles().length) {
+      @if (availableProfiles().length && profileDevices().length) {
         <section
           style="border-top: 1px solid currentColor; padding-top: 10px; margin-top: 12px;"
         >
           <h3 style="margin: 0 0 4px 0;">Profiles to sync</h3>
           <p style="margin: 0 0 8px 0; font-size: 0.9em; opacity: 0.85;">
-            Choose which local profiles participate in Wi-Fi sync. Each profile keeps its
-            own isolated encrypted workspace — profiles are never mixed together.
+            Choose profiles for this device. Pair each profile separately.
           </p>
+          <label>
+            Device
+            <select
+              [value]="profileDeviceId()"
+              (change)="selectProfileDevice($event)"
+            >
+              @for (device of profileDevices(); track device.id) {
+                <option [value]="device.id">{{ device.label }}</option>
+              }
+            </select>
+          </label>
           @for (profileName of availableProfiles(); track profileName) {
             <div
               style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px;"
@@ -772,6 +782,7 @@ const basePluginId = (rawId: string): string => {
               <label
                 ><input
                   type="checkbox"
+                  [disabled]="busy() || savingProfiles()"
                   [checked]="syncEnabledProfiles().includes(profileName)"
                   (change)="toggleSyncProfile(profileName, $event)"
                 />
@@ -785,7 +796,7 @@ const basePluginId = (rawId: string): string => {
               @if (profileName.toLowerCase() !== activeProfile().toLowerCase()) {
                 <button
                   mat-button
-                  [disabled]="busy()"
+                  [disabled]="busy() || !syncEnabledProfiles().includes(profileName)"
                   (click)="switchToProfile(profileName)"
                 >
                   Switch to sync
@@ -892,7 +903,39 @@ export class MetisWifiDialogComponent implements OnInit {
   readonly desktopDeviceNameDraft = signal('');
   readonly activeProfile = signal('Default');
   readonly availableProfiles = signal<string[]>([]);
-  readonly syncEnabledProfiles = signal<string[]>(readStringArray(SYNC_PROFILES_KEY));
+  private readonly profileChoices = signal<Record<string, string[]>>({});
+  private readonly selectedProfileDevice = signal('');
+  readonly savingProfiles = signal(false);
+  readonly profileDevices = computed(() => {
+    const devices = new Map<string, string>();
+    const host = this.host();
+    if (host?.workspaceId && !host.scope) {
+      devices.set(
+        host.phoneDeviceId ?? host.workspaceId,
+        this.deviceNameFor(host.workspaceId) || 'Phone',
+      );
+    }
+    for (const target of this.targets()) {
+      if (!target.revoked)
+        devices.set(target.phoneDeviceId ?? target.scope.targetId, target.scope.name);
+    }
+    for (const pc of [...this.workspaceHosts(), ...this.scopedHosts()]) {
+      devices.set(pc.deviceId ?? pc.id, pc.label);
+    }
+    const pairing = this.phonePairing();
+    if (pairing)
+      devices.set(pairing.deviceId ?? pairing.id, this.targetName() || 'Windows PC');
+    return Array.from(devices, ([id, label]) => ({ id, label }));
+  });
+  readonly profileDeviceId = computed(() => {
+    const devices = this.profileDevices();
+    return (
+      devices.find(({ id }) => id === this.selectedProfileDevice())?.id ??
+      devices[0]?.id ??
+      ''
+    );
+  });
+  readonly syncEnabledProfiles = computed(() => this.profilesFor(this.profileDeviceId()));
   readonly editingPhoneHostId = signal<string | null>(null);
   readonly editingPhoneHost = computed(
     () =>
@@ -945,7 +988,9 @@ export class MetisWifiDialogComponent implements OnInit {
   readonly host = signal<MetisWifiHost | null>(null);
   readonly busy = signal(false);
   readonly status = signal('');
-  readonly workspaceHosts = signal<{ id: string; label: string }[]>([]);
+  readonly workspaceHosts = signal<{ id: string; label: string; deviceId?: string }[]>(
+    [],
+  );
   readonly workspaceSupported = signal(false);
   readonly scopedHosts = signal<MetisScopedHostSummary[]>([]);
   readonly phonePairing = signal<MetisWifiPairing | null>(null);
@@ -1019,31 +1064,80 @@ export class MetisWifiDialogComponent implements OnInit {
                 supported: boolean;
                 active: string;
                 profiles: string[];
+                wifiProfiles?: Record<string, string[]>;
               })
             : null;
       if (!info || !Array.isArray(info.profiles)) return;
       this.activeProfile.set(info.active || 'Default');
       this.availableProfiles.set(info.profiles);
-      const saved = readStringArray(SYNC_PROFILES_KEY).filter((p) =>
-        info.profiles.includes(p),
-      );
-      if (!saved.length && info.active) {
-        saved.push(info.active);
-        localStorage.setItem(SYNC_PROFILES_KEY, JSON.stringify(saved));
-      }
-      this.syncEnabledProfiles.set(saved);
+      this.profileChoices.set(info.wifiProfiles ?? {});
     } catch {
       // Ignore profile lookup failures on older hosts.
     }
   }
 
-  toggleSyncProfile(name: string, event: Event): void {
+  selectProfileDevice(event: Event): void {
+    this.selectedProfileDevice.set((event.target as HTMLSelectElement).value);
+  }
+
+  private profilesFor(deviceId: string): string[] {
+    const saved = this.profileChoices()[deviceId];
+    if (saved) return saved;
+    if (localStorage.getItem(SYNC_PROFILES_KEY) !== null)
+      return readStringArray(SYNC_PROFILES_KEY);
+    return [this.activeProfile()];
+  }
+
+  private profileAllowed(deviceId: string): boolean {
+    return this.profilesFor(deviceId).includes(this.activeProfile());
+  }
+
+  private checkProfile(deviceId: string): boolean {
+    if (this.profileAllowed(deviceId)) return true;
+    this.status.set(
+      'Enable this profile for the selected device under Profiles to sync.',
+    );
+    return false;
+  }
+
+  private pcDeviceId(hostId: string): string {
+    return (
+      [...this.workspaceHosts(), ...this.scopedHosts()].find((host) => host.id === hostId)
+        ?.deviceId ?? hostId
+    );
+  }
+
+  async toggleSyncProfile(name: string, event: Event): Promise<void> {
+    const deviceId = this.profileDeviceId();
+    if (!deviceId || this.savingProfiles()) return;
     const checked = (event.target as HTMLInputElement).checked;
     const next = checked
       ? Array.from(new Set([...this.syncEnabledProfiles(), name]))
       : this.syncEnabledProfiles().filter((item) => item !== name);
-    localStorage.setItem(SYNC_PROFILES_KEY, JSON.stringify(next));
-    this.syncEnabledProfiles.set(next);
+    const before = this.profileChoices();
+    this.profileChoices.set({ ...before, [deviceId]: next });
+    this.savingProfiles.set(true);
+    try {
+      if (this.desktop) await window.ea.setMetisWifiProfiles(deviceId, next);
+      else if (!androidInterface.setMetisWifiProfiles?.(deviceId, JSON.stringify(next)))
+        throw new Error('Could not save Wi-Fi profiles.');
+      const host = this.host();
+      const fullDevice = this.desktop
+        ? (host?.phoneDeviceId ?? host?.workspaceId)
+        : this.pcDeviceId(localStorage.getItem(PAIR_ID) ?? '');
+      if (
+        !next.includes(this.activeProfile()) &&
+        deviceId === fullDevice &&
+        this.config.sync()?.syncProvider === SyncProviderId.WebDAV
+      ) {
+        this.config.updateSection('sync', { isEnabled: false });
+      }
+    } catch {
+      this.profileChoices.set(before);
+      this.status.set('Could not save Wi-Fi profiles.');
+    } finally {
+      this.savingProfiles.set(false);
+    }
   }
 
   async switchToProfile(name: string): Promise<void> {
@@ -1299,7 +1393,8 @@ export class MetisWifiDialogComponent implements OnInit {
 
   async syncDesktopTarget(target: MetisSyncTargetSummary): Promise<void> {
     const host = this.host();
-    if (!host) return;
+    if (!host || !this.checkProfile(target.phoneDeviceId ?? target.scope.targetId))
+      return;
     this.busy.set(true);
     try {
       this.rememberDefaultTarget(target.scope.targetId);
@@ -1373,8 +1468,9 @@ export class MetisWifiDialogComponent implements OnInit {
     }
   }
 
-  ngOnInit(): void {
-    void this.loadProfiles();
+  async ngOnInit(): Promise<void> {
+    await this.loadProfiles();
+    if (this.destroyRef.destroyed) return;
     if (this.desktop) {
       void this.openHost();
       timer(2000, 2000)
@@ -1399,6 +1495,7 @@ export class MetisWifiDialogComponent implements OnInit {
       const pending = targets.filter(
         (target) =>
           !target.revoked &&
+          this.profileAllowed(target.phoneDeviceId ?? target.scope.targetId) &&
           !target.scopeReady &&
           target.scope.revision === 1 &&
           target.bootstrapSource === 'phone',
@@ -1519,6 +1616,7 @@ export class MetisWifiDialogComponent implements OnInit {
         !host.scope &&
         !host.scopeOffer &&
         localStorage.getItem(PAIR_ID) === host.id &&
+        this.checkProfile(host.phoneDeviceId ?? host.workspaceId ?? host.id) &&
         (await this.isCurrentPairing())
       ) {
         await this.configureAndSync(host);
@@ -1545,6 +1643,7 @@ export class MetisWifiDialogComponent implements OnInit {
       );
       const chosen = remembered ?? (activeTargets.length === 1 ? activeTargets[0] : null);
       if (chosen) {
+        if (!this.checkProfile(chosen.phoneDeviceId ?? chosen.scope.targetId)) return;
         this.rememberDefaultTarget(chosen.scope.targetId);
         await this.runScoped(this.scopedTransport.desktopTargetConnection(host, chosen));
       } else if (activeTargets.length > 1) {
@@ -1602,6 +1701,12 @@ export class MetisWifiDialogComponent implements OnInit {
         pairing.scopeTransportSupported &&
         this.workspaceSupported() &&
         (!pairing.workspaceId || !!pairing.scopeOffer);
+      if (!this.profileAllowed(pairing.deviceId ?? pairing.id)) {
+        this.phonePairing.set(pairing);
+        this.selectedProfileDevice.set(pairing.deviceId ?? pairing.id);
+        this.checkProfile(pairing.deviceId ?? pairing.id);
+        return;
+      }
       if (pairing.scope && !pairing.scopeOffer) {
         this.phonePairing.set(pairing);
         this.pairMode.set('scoped');
@@ -1646,6 +1751,7 @@ export class MetisWifiDialogComponent implements OnInit {
   async confirmUnifiedPairing(): Promise<void> {
     const pairing = this.phonePairing();
     if (!pairing) return;
+    if (!this.checkProfile(pairing.deviceId ?? pairing.id)) return;
     const label = this.targetName().trim().slice(0, 80);
     if (!label) {
       this.status.set('Enter a local name for this PC first.');
@@ -1684,7 +1790,7 @@ export class MetisWifiDialogComponent implements OnInit {
 
   async pairSelected(overridePairing?: MetisWifiPairing): Promise<void> {
     const pairing = overridePairing ?? this.phonePairing();
-    if (!pairing) return;
+    if (!pairing || !this.checkProfile(pairing.deviceId ?? pairing.id)) return;
     this.busy.set(true);
     try {
       const scope = this.buildScope();
@@ -1724,6 +1830,7 @@ export class MetisWifiDialogComponent implements OnInit {
   }
 
   private async pairFull(pairing: MetisWifiPairing): Promise<void> {
+    if (!this.checkProfile(pairing.deviceId ?? pairing.id)) return;
     if (!(await this.confirmPairing(pairing.id))) return;
     if (pairing.hubSupported && this.workspaceSupported()) {
       if (
@@ -1756,6 +1863,7 @@ export class MetisWifiDialogComponent implements OnInit {
   }
 
   async connectScopedSaved(id: string): Promise<void> {
+    if (!this.checkProfile(this.pcDeviceId(id))) return;
     this.busy.set(true);
     try {
       await this.runScoped(await this.scopedTransport.reconnectPhone(id));
@@ -1771,6 +1879,15 @@ export class MetisWifiDialogComponent implements OnInit {
   }
 
   private async runScoped(connection: ScopedWifiConnection): Promise<void> {
+    const deviceId =
+      connection.role === 'phone'
+        ? this.pcDeviceId(connection.hostId)
+        : (this.targets().find(
+            (target) => target.scope.targetId === connection.scope.targetId,
+          )?.phoneDeviceId ??
+          this.host()?.phoneDeviceId ??
+          connection.scope.targetId);
+    if (!this.checkProfile(deviceId)) return;
     if (connection.role === 'phone' && connection.revoked) {
       this.status.set(
         'This target was revoked on the PC. Remove it here or pair again with a new QR code.',
@@ -1873,8 +1990,20 @@ export class MetisWifiDialogComponent implements OnInit {
     this.busy.set(true);
     this.status.set('Finding your Windows device…');
     try {
-      const saved = this.workspaceHosts();
-      const scopedList = this.scopedHosts();
+      const saved = this.workspaceHosts().filter((pc) =>
+        this.profileAllowed(pc.deviceId ?? pc.id),
+      );
+      const scopedList = this.scopedHosts().filter((pc) =>
+        this.profileAllowed(pc.deviceId ?? pc.id),
+      );
+      if (
+        !saved.length &&
+        !scopedList.length &&
+        (this.workspaceHosts().length || this.scopedHosts().length)
+      ) {
+        this.status.set('Enable this profile for a paired PC under Profiles to sync.');
+        return;
+      }
       if (saved.length || scopedList.length) {
         const prevFull = this.defaultFullHostId() || localStorage.getItem(PAIR_ID) || '';
         const prevScoped = this.defaultTargetId();
@@ -1924,6 +2053,7 @@ export class MetisWifiDialogComponent implements OnInit {
         return;
       }
       const pairingId = localStorage.getItem(PAIR_ID);
+      if (pairingId && !this.checkProfile(this.pcDeviceId(pairingId))) return;
       const current = await this.manager.getProviderConfig(SyncProviderId.WebDAV);
       if (
         !pairingId ||
@@ -1957,6 +2087,7 @@ export class MetisWifiDialogComponent implements OnInit {
   }
 
   async connectSaved(id: string): Promise<void> {
+    if (!this.checkProfile(this.pcDeviceId(id))) return;
     this.busy.set(true);
     this.status.set('Connecting to the selected PC…');
     try {
@@ -1974,6 +2105,8 @@ export class MetisWifiDialogComponent implements OnInit {
     pairing: Pick<
       MetisWifiPairing,
       | 'id'
+      | 'deviceId'
+      | 'phoneDeviceId'
       | 'url'
       | 'userName'
       | 'password'
@@ -1988,6 +2121,10 @@ export class MetisWifiDialogComponent implements OnInit {
       this.status.set('This selective sync target is not ready.');
       return;
     }
+    const deviceId = this.desktop
+      ? (pairing.phoneDeviceId ?? pairing.workspaceId ?? pairing.id)
+      : (pairing.deviceId ?? this.pcDeviceId(pairing.id));
+    if (!this.checkProfile(deviceId)) return;
     const current = this.config.sync();
     if (
       !confirmed &&

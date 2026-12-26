@@ -37,6 +37,18 @@ class PhoneRelayTest(unittest.TestCase):
         self.assertEqual(self.call(relay, "/metis-relay/register", body=json.dumps(self.registration).encode())[0], "200 OK")
         return relay
 
+    def test_phone_device_id_is_separate_from_workspace_and_survives_restart(self):
+        device_id = "c" * 32
+        relay = PhoneRelay(self.root, self.password, "Work")
+        for invalid in ("", "bad", 1):
+            body = {**self.registration, "phoneDeviceId": invalid}
+            self.assertEqual(self.call(relay, "/metis-relay/register", body=json.dumps(body).encode())[0], "400 Bad Request")
+        body = {**self.registration, "phoneDeviceId": device_id}
+        self.assertEqual(self.call(relay, "/metis-relay/register", body=json.dumps(body).encode())[0], "200 OK")
+        info = PhoneRelay(self.root, self.password, "Work").info()
+        self.assertEqual(info["phoneDeviceId"], device_id)
+        self.assertEqual(info["workspaceId"], self.workspace)
+
     def test_profile_and_workspace_isolation(self):
         relay = self.register("home")
         altered = {**self.registration, "profile": "Personal"}

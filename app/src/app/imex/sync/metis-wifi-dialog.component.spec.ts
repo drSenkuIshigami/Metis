@@ -1,4 +1,10 @@
-import { fakeAsync, flushMicrotasks, TestBed, tick } from '@angular/core/testing';
+import {
+  ComponentFixture,
+  fakeAsync,
+  flushMicrotasks,
+  TestBed,
+  tick,
+} from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { provideMockStore } from '@ngrx/store/testing';
 import type {
@@ -55,11 +61,26 @@ describe('Windows Wi-Fi pairing', () => {
     });
   });
 
-  it('imports a phone pairing that arrives after the QR opens and stops checking on close', fakeAsync(() => {
+  const setup = (
+    wifiProfiles: Record<string, string[]> = {},
+  ): {
+    fixture: ComponentFixture<MetisWifiDialogComponent>;
+    dialog: MetisWifiDialogComponent;
+    list: jasmine.Spy;
+    bootstrap: jasmine.Spy;
+    save: jasmine.Spy;
+  } => {
     const list = jasmine.createSpy('list').and.resolveTo([]);
+    const save = jasmine.createSpy('save').and.resolveTo();
     window.ea = {
       startMetisWifiHost: async () => host,
       listMetisWifiTargets: list,
+      getMetisProfiles: async () => ({
+        active: 'Default',
+        profiles: ['Default', 'Work'],
+        wifiProfiles,
+      }),
+      setMetisWifiProfiles: save,
     } as unknown as typeof window.ea;
     const bootstrap = jasmine.createSpy('bootstrap').and.resolveTo(false);
     TestBed.configureTestingModule({
@@ -80,6 +101,11 @@ describe('Windows Wi-Fi pairing', () => {
     Object.defineProperty(dialog, 'desktop', { value: true });
     fixture.detectChanges();
     flushMicrotasks();
+    return { fixture, dialog, list, bootstrap, save };
+  };
+
+  it('imports a phone pairing that arrives after the QR opens and stops checking on close', fakeAsync(() => {
+    const { fixture, dialog, list, bootstrap } = setup();
     expect(bootstrap).not.toHaveBeenCalled();
     list.and.resolveTo([target]);
     tick(2000);
@@ -100,5 +126,46 @@ describe('Windows Wi-Fi pairing', () => {
     const calls = list.calls.count();
     tick(4000);
     expect(list.calls.count()).toBe(calls);
+  }));
+
+  it('honors an empty device selection for automatic and manual sync and saves choices per device', fakeAsync(() => {
+    const phone = 'c'.repeat(32);
+    const { fixture, dialog, list, bootstrap, save } = setup({ [phone]: [] });
+    const blocked = { ...target, phoneDeviceId: phone };
+    list.and.resolveTo([blocked]);
+    tick(2000);
+    expect(dialog.syncEnabledProfiles()).toEqual([]);
+    void dialog.syncDesktop();
+    flushMicrotasks();
+    void dialog.syncDesktopTarget(blocked);
+    flushMicrotasks();
+    expect(bootstrap).not.toHaveBeenCalled();
+    const input = document.createElement('input');
+    input.checked = true;
+    void dialog.toggleSyncProfile('Default', { target: input } as unknown as Event);
+    flushMicrotasks();
+    expect(save).toHaveBeenCalledWith(phone, ['Default']);
+    tick(2000);
+    expect(bootstrap).toHaveBeenCalledTimes(1);
+    fixture.destroy();
+  }));
+
+  it('skips disabled PCs when Android reconnects and blocks explicit selection', fakeAsync(() => {
+    const phone = 'c'.repeat(32);
+    const { fixture, dialog, bootstrap } = setup({ [phone]: ['Work'] });
+    Object.defineProperty(dialog, 'desktop', { value: false });
+    dialog.workspaceHosts.set([{ id: host.id, label: 'Home', deviceId: phone }]);
+    dialog.scopedHosts.set([
+      { id: 'd'.repeat(64), label: 'Work', deviceId: phone, scope: target.scope },
+    ]);
+    void dialog.reconnect();
+    flushMicrotasks();
+    expect(dialog.status()).toContain('Profiles to sync');
+    void dialog.connectSaved(host.id);
+    void dialog.connectScopedSaved('d'.repeat(64));
+    flushMicrotasks();
+    expect(dialog.status()).toContain('Profiles to sync');
+    expect(bootstrap).not.toHaveBeenCalled();
+    fixture.destroy();
   }));
 });

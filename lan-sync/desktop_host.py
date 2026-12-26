@@ -85,6 +85,7 @@ def main():
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--address", type=ipaddress.IPv4Address, required=True)
     parser.add_argument("--profile", default="Default")
+    parser.add_argument("--device-id", default="")
     args = parser.parse_args()
     args.state.mkdir(parents=True, exist_ok=True)
     credentials_file = args.state / "credentials.json"
@@ -105,6 +106,8 @@ def main():
     url = f"https://{args.address}:2347/"
     pairing = {"v": 1, "id": device_id, "url": url, "userName": "metis", "profile": args.profile,
                "ca": base64.b64encode(public_ca).decode(), **credentials}
+    if args.device_id:
+        pairing["deviceId"] = args.device_id
     endpoint.pairing = pairing
     leaf = x509.load_pem_x509_certificate((args.state / "server.pem").read_bytes())
     fingerprint = leaf.fingerprint(hashes.SHA256())

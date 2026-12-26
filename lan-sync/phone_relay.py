@@ -85,6 +85,8 @@ class PhoneRelay:
             "bootstrapSource": record.get("bootstrapSource", "phone"),
             "revoked": bool(record.get("revoked", False)),
         }
+        if "phoneDeviceId" in record:
+            info["phoneDeviceId"] = record["phoneDeviceId"]
         if "previousScope" in record and record["previousScope"] is not None:
             info["previousScope"] = record["previousScope"]
         if include_secrets and not record.get("revoked", False):
@@ -137,6 +139,8 @@ class PhoneRelay:
                     "encryptKey": self.registration["encryptKey"],
                     "scopeTransportSupported": True,
                 }
+            if "phoneDeviceId" in self.registration:
+                info["phoneDeviceId"] = self.registration["phoneDeviceId"]
             info["targetsCount"] = len(active_targets)
             if self.offer_path.exists():
                 info["scopeOffer"] = json.loads(self.offer_path.read_text(encoding="utf-8"))
@@ -191,6 +195,10 @@ class PhoneRelay:
                         for key in ("encryptKey", "relaySecret"))):
             return self.response(start_response, "400 Bad Request")
         registration = {key: body[key] for key in ("workspaceId", "encryptKey", "relaySecret")}
+        if "phoneDeviceId" in body:
+            if not isinstance(body["phoneDeviceId"], str) or not re.fullmatch(r"[a-f0-9]{32}", body["phoneDeviceId"]):
+                return self.response(start_response, "400 Bad Request")
+            registration["phoneDeviceId"] = body["phoneDeviceId"]
         if "scope" in body:
             scope = normalize_scope(body["scope"])
             if registration["workspaceId"] != scope["targetId"]:
@@ -241,6 +249,8 @@ class PhoneRelay:
                     }
                     registration["encryptKey"] = existing_target["encryptKey"]
                     registration["relaySecret"] = existing_target["relaySecret"]
+                    if "phoneDeviceId" not in comparable:
+                        registration.pop("phoneDeviceId", None)
                     if comparable != registration:
                         return self.response(start_response, "409 Conflict")
                 return self.response(
@@ -254,6 +264,8 @@ class PhoneRelay:
             existing = None if self.registration is None else {
                 key: value for key, value in self.registration.items() if key != "targetPassword"
             }
+            if existing is not None and "phoneDeviceId" not in existing:
+                registration.pop("phoneDeviceId", None)
             if existing is not None and existing != registration:
                 return self.response(start_response, "409 Conflict")
             if self.registration is None:

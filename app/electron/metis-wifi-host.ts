@@ -10,7 +10,7 @@ import {
   MetisSyncTargetSummary,
   MetisWifiHost,
 } from './shared-with-frontend/metis-wifi-sync.model';
-import { getActiveMetisProfile } from './metis-profiles';
+import { getActiveMetisProfile, getWifiDeviceId } from './metis-profiles';
 
 let child: ChildProcess | undefined;
 let pending: Promise<MetisWifiHost> | undefined;
@@ -113,6 +113,8 @@ const spawnHost = async (nextAddress: string): Promise<MetisWifiHost> => {
       nextAddress,
       '--profile',
       getActiveMetisProfile(),
+      '--device-id',
+      getWifiDeviceId() ?? '',
     ],
     { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
   );
@@ -214,6 +216,7 @@ const refreshWorkspace = async (pairing: MetisWifiHost): Promise<MetisWifiHost> 
             const status = JSON.parse(body) as Pick<
               MetisWifiHost,
               | 'workspaceId'
+              | 'phoneDeviceId'
               | 'encryptKey'
               | 'password'
               | 'scope'

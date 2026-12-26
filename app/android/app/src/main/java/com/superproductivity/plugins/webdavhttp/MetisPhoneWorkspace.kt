@@ -74,7 +74,8 @@ internal object MetisPhoneWorkspace {
             it.optBoolean("disabled") || it.has("scope") ||
                 !it.optString("profile", MetisProfileStorage.active).equals(MetisProfileStorage.active, ignoreCase = true)
         }.sortedBy { it.optString("label") }
-        return JSONArray(hosts.map { JSONObject().put("id", it.getString("id")).put("label", it.getString("label")) })
+        return JSONArray(hosts.map { JSONObject().put("id", it.getString("id")).put("label", it.getString("label"))
+            .put("deviceId", it.optString("deviceId", it.getString("id"))) })
     }
 
     private fun post(client: OkHttpClient, url: String, endpoint: String, authorization: String, payload: JSONObject): JSONObject {
@@ -110,6 +111,7 @@ internal object MetisPhoneWorkspace {
         check(remoteWorkspace.isEmpty() || remoteWorkspace == workspaceId) { "This Windows profile already belongs to another phone workspace." }
         val relaySecret = previous?.getString("relaySecret") ?: token()
         val saved = JSONObject().put("id", id).put("url", url).put("ca", ca).put("password", password)
+            .put("deviceId", host.optString("deviceId", id))
             .put("profile", profile).put("relaySecret", relaySecret)
             .put("label", previous?.optString("label")?.takeIf { it.isNotBlank() } ?: host.optString("label").trim().take(80).takeIf { it.isNotEmpty() } ?: "PC ${id.take(8)}")
         MetisWifiTrust.verify(url, ca, id)
@@ -118,6 +120,7 @@ internal object MetisPhoneWorkspace {
         val client = client(ca)
         val authorization = "Basic " + Base64.encodeToString("metis:$password".toByteArray(), Base64.NO_WRAP)
         val registration = JSONObject(workspace.toString()).put("relaySecret", relaySecret).put("profile", profile)
+            .put("phoneDeviceId", MetisProfileStorage.wifiDeviceId(context))
         val response = post(client, url, "register", authorization, registration)
         check(response.getString("workspaceId") == workspaceId)
         check(response.getString("encryptKey") == workspace.getString("encryptKey"))
@@ -125,6 +128,7 @@ internal object MetisPhoneWorkspace {
         val canonical = files(context.applicationContext, workspaceId)
         startRelay(id, client, url, relaySecret, canonical)
         return JSObject().put("v", 1).put("id", id).put("url", url).put("ca", ca)
+            .put("deviceId", saved.getString("deviceId"))
             .put("userName", "metis").put("password", password).put("encryptKey", workspace.getString("encryptKey"))
             .put("profile", profile).put("workspaceId", workspaceId).put("hubSupported", true)
     }
@@ -158,6 +162,7 @@ internal object MetisPhoneWorkspace {
         val relaySecret = previous?.getString("relaySecret") ?: token()
         val encryptKey = previous?.optString("encryptKey")?.takeIf { it.isNotEmpty() } ?: token()
         val saved = JSONObject().put("id", id).put("url", url).put("ca", ca).put("profile", profile)
+            .put("deviceId", host.optString("deviceId", id))
             .put("bootstrapPassword", bootstrapPassword).put("relaySecret", relaySecret).put("encryptKey", encryptKey)
             .put("scope", targetScope)
             .put("label", previous?.optString("label")?.takeIf { it.isNotBlank() } ?: host.optString("label").trim().take(80).takeIf { it.isNotEmpty() } ?: targetScope.getString("name"))
@@ -165,6 +170,7 @@ internal object MetisPhoneWorkspace {
         check(store.edit().putString(hostKey(id), saved.toString()).commit())
         val authorization = "Basic " + Base64.encodeToString("metis:$bootstrapPassword".toByteArray(), Base64.NO_WRAP)
         val registration = JSONObject().put("profile", profile).put("workspaceId", targetId).put("scope", targetScope)
+            .put("phoneDeviceId", MetisProfileStorage.wifiDeviceId(context))
             .put("relaySecret", relaySecret).put("encryptKey", encryptKey).put("bootstrapSource", bootstrapSource)
         val response = post(client(ca), url, "register", authorization, registration)
         check(response.getString("workspaceId") == targetId && response.getBoolean("scopeTransportSupported"))
@@ -192,6 +198,7 @@ internal object MetisPhoneWorkspace {
         return JSONArray(hosts.map {
             JSONObject()
                 .put("id", it.getString("id"))
+                .put("deviceId", it.optString("deviceId", it.getString("id")))
                 .put("label", it.optString("label"))
                 .put("scope", it.getJSONObject("scope"))
                 .put("bootstrapSource", it.optString("bootstrapSource", "phone"))
@@ -362,6 +369,15 @@ internal object MetisPhoneWorkspace {
             it.job.cancel()
             it.client.dispatcher.cancelAll()
             it.client.connectionPool.evictAll()
+        }
+    }
+
+    @Synchronized
+    fun pauseDevice(context: Context, deviceId: String) {
+        val store = prefs(context)
+        relayJobs.keys.toList().forEach { id ->
+            val saved = store.getString(hostKey(id), null)?.let(::JSONObject)
+            if (saved?.optString("deviceId", id) == deviceId) stopRelay(id)
         }
     }
 

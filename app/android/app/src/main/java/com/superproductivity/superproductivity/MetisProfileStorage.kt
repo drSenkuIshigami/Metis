@@ -40,8 +40,33 @@ internal object MetisProfileStorage {
             .sortedWith(String.CASE_INSENSITIVE_ORDER)
     }
 
+    @Synchronized
+    fun wifiDeviceId(context: Context): String {
+        val settings = registry(context)
+        settings.getString("wifiDeviceId", null)?.let { return it }
+        val id = java.util.UUID.randomUUID().toString().replace("-", "")
+        check(settings.edit().putString("wifiDeviceId", id).commit())
+        return id
+    }
+
+    @Synchronized
+    fun setWifiProfiles(context: Context, deviceId: String, names: String) {
+        require(deviceId.matches(Regex("[a-f0-9]{32}|[a-f0-9]{64}")))
+        val selected = JSONArray(names)
+        val available = profiles(context)
+        require((0 until selected.length()).all { selected.getString(it) in available })
+        val settings = registry(context)
+        val choices = JSONObject(settings.getString("wifiProfiles", "{}")!!)
+        choices.put(deviceId, selected)
+        check(settings.edit().putString("wifiProfiles", choices.toString()).commit())
+        if (supported && (0 until selected.length()).none { selected.getString(it) == active }) {
+            com.superproductivity.plugins.webdavhttp.MetisPhoneWorkspace.pauseDevice(context, deviceId)
+        }
+    }
+
     fun status(context: Context): String = JSONObject().put("supported", supported)
-        .put("active", active).put("profiles", JSONArray(profiles(context))).toString()
+        .put("active", active).put("profiles", JSONArray(profiles(context)))
+        .put("wifiProfiles", JSONObject(registry(context).getString("wifiProfiles", "{}")!!)).toString()
 
     fun resolve(context: Context, requested: String): String {
         val candidate = requested.trim()

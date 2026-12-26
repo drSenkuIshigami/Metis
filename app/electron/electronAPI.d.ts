@@ -49,7 +49,13 @@ export interface ElectronAPI {
   ): Promise<{ supported: boolean; enabled: boolean }>;
   setMetisNetworkPolicy(restricted: boolean): Promise<boolean>;
   setMetisLocalSecurityLocked(locked: boolean): Promise<void>;
-  getMetisProfiles(): Promise<{ supported: boolean; active: string; profiles: string[] }>;
+  getMetisProfiles(): Promise<{
+    supported: boolean;
+    active: string;
+    profiles: string[];
+    wifiProfiles?: Record<string, string[]>;
+  }>;
+  setMetisWifiProfiles(deviceId: string, profiles: string[]): Promise<void>;
   switchMetisProfile(name: string): Promise<void>;
   on(channel: string, listener: (...args: unknown[]) => void): void;
 
