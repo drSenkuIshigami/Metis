@@ -128,6 +128,32 @@ describe('Windows Wi-Fi pairing', () => {
     expect(list.calls.count()).toBe(calls);
   }));
 
+  it('keeps sync status during polling failures and prompts for a choice between pending pairings', fakeAsync(() => {
+    const { fixture, dialog, list, bootstrap } = setup();
+    dialog.status.set('Previous sync completed');
+    list.and.rejectWith(new Error('Temporary failure'));
+    tick(4000);
+    expect(dialog.status()).toBe('Previous sync completed');
+    expect(dialog.pairingNotice()).toContain('Retrying');
+    const otherId = 'c'.repeat(32);
+    list.and.resolveTo([
+      target,
+      {
+        ...target,
+        workspaceId: otherId,
+        scope: { ...target.scope, targetId: otherId },
+      },
+    ]);
+    tick(2000);
+    expect(dialog.pairingNotice()).toContain('Sync now');
+    expect(bootstrap).not.toHaveBeenCalled();
+    list.and.resolveTo([target]);
+    tick(2000);
+    expect(dialog.pairingNotice()).toBe('');
+    expect(bootstrap).toHaveBeenCalledTimes(1);
+    fixture.destroy();
+  }));
+
   it('honors an empty device selection for automatic and manual sync and saves choices per device', fakeAsync(() => {
     const phone = 'c'.repeat(32);
     const { fixture, dialog, list, bootstrap, save } = setup({ [phone]: [] });

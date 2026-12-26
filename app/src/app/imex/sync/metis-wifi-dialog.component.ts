@@ -809,6 +809,9 @@ const basePluginId = (rawId: string): string => {
       @if (status()) {
         <p role="status">{{ status() }}</p>
       }
+      @if (pairingNotice()) {
+        <p role="status">{{ pairingNotice() }}</p>
+      }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
       @if (desktop) {
@@ -988,6 +991,7 @@ export class MetisWifiDialogComponent implements OnInit {
   readonly host = signal<MetisWifiHost | null>(null);
   readonly busy = signal(false);
   readonly status = signal('');
+  readonly pairingNotice = signal('');
   readonly workspaceHosts = signal<{ id: string; label: string; deviceId?: string }[]>(
     [],
   );
@@ -1488,39 +1492,47 @@ export class MetisWifiDialogComponent implements OnInit {
     const host = this.host();
     if (!host?.scopeTransportSupported || this.busy() || this.editingTargetId()) return;
     if (host.workspaceId && !host.scope) return;
+    let targets: MetisSyncTargetSummary[];
     try {
-      const targets = await window.ea.listMetisWifiTargets();
-      if (this.destroyRef.destroyed || this.busy() || this.host() !== host) return;
-      this.targets.set(targets);
-      const pending = targets.filter(
-        (target) =>
-          !target.revoked &&
-          this.profileAllowed(target.phoneDeviceId ?? target.scope.targetId) &&
-          !target.scopeReady &&
-          target.scope.revision === 1 &&
-          target.bootstrapSource === 'phone',
-      );
-      if (pending.length !== 1) return;
-      const target = pending[0];
-      if (target.scope.targetId === this.failedPairingId) return;
+      targets = await window.ea.listMetisWifiTargets();
+    } catch {
+      if (!this.destroyRef.destroyed && !this.busy() && this.host() === host)
+        this.pairingNotice.set('Unable to check for new pairings. Retrying…');
+      return;
+    }
+    if (this.destroyRef.destroyed || this.busy() || this.host() !== host) return;
+    this.targets.set(targets);
+    const pending = targets.filter(
+      (target) =>
+        !target.revoked &&
+        this.profileAllowed(target.phoneDeviceId ?? target.scope.targetId) &&
+        !target.scopeReady &&
+        target.scope.revision === 1 &&
+        target.bootstrapSource === 'phone',
+    );
+    this.pairingNotice.set(
+      pending.length > 1
+        ? 'Multiple devices are waiting. Choose Sync now beside the device to import.'
+        : '',
+    );
+    if (pending.length !== 1) return;
+    const target = pending[0];
+    if (target.scope.targetId === this.failedPairingId) return;
+    this.busy.set(true);
+    try {
       const connection = this.scopedTransport.desktopTargetConnection(host, target);
-      this.busy.set(true);
-      try {
-        if (await this.scopedSync.bootstrap(connection)) {
-          this.rememberDefaultTarget(target.scope.targetId);
-          this.status.set('Selected projects synchronized.');
-          await this.refreshDesktopTargets();
-        }
-      } catch (error) {
-        this.failedPairingId = target.scope.targetId;
-        throw error;
-      } finally {
-        this.busy.set(false);
+      if (await this.scopedSync.bootstrap(connection)) {
+        this.rememberDefaultTarget(target.scope.targetId);
+        this.status.set('Selected projects synchronized.');
+        await this.refreshDesktopTargets();
       }
     } catch (error) {
+      this.failedPairingId = target.scope.targetId;
       this.status.set(
         error instanceof Error ? error.message : 'Unable to check pairing.',
       );
+    } finally {
+      this.busy.set(false);
     }
   }
 

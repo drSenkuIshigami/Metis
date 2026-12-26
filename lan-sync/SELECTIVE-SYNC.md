@@ -1,6 +1,12 @@
 # Selective synchronization design
 
-Wi-Fi pairing supports full-profile workspaces and fixed-scope, project-selected workspaces. Plugin selection and revision changes are pending.
+Wi-Fi pairing supports full-profile workspaces and selected projects and plugins. Each paired device can have its own profile selection and scope revisions.
+
+Select a device under **Profiles to sync** on each endpoint. Each profile must be paired separately. Unchecked profiles are skipped during reconnect and sync. The installation ID groups preferences across profiles. Each profile retains its own certificate and credentials. Existing pairings without an installation ID use their saved connection identity.
+
+For a phone-initiated selection, keep the Windows Wi-Fi dialog open while pairing. Windows checks for new transfers every two seconds and imports a single pending selection automatically. If several devices are waiting, choose **Sync now** next to the intended device.
+
+The phone queues incoming scoped changes for full-profile delivery, including initial PC imports and archive transfers. A scoped acknowledgement does not clear this queue. The full workspace can be paired later.
 
 ## Target model
 
@@ -8,7 +14,7 @@ Keep user/profile isolation independent of synchronization. Each target has a st
 
 Each target needs its own encrypted sync data and key. A restricted target must never obtain the encryption key or unrestricted workspace files for the complete profile. A different folder on the same unrestricted server is insufficient access control unless every request is authorized against that target.
 
-The relay provisions independent DAV passwords, encryption keys and relay tokens for restricted registrations. Registration retries preserve these credentials. The pairing and status responses expose only the target DAV password and encryption key, while the authenticated registration response also returns the relay token. A restricted credential cannot register a workspace or access legacy DAV paths. The phone stores workspace files in separate profile and workspace directories. Restricted data requests remain unavailable until the scoped operation and reconciliation paths are ready.
+The relay provisions independent target passwords, encryption keys and relay tokens for restricted registrations. Registration retries preserve these credentials. The PC uses the target password for scoped mailbox requests. The authenticated registration response supplies the phone's relay token. A restricted credential cannot register a workspace or access legacy DAV paths. The phone stores workspace files in separate profile and workspace directories.
 
 ## Data projection
 
@@ -27,7 +33,7 @@ Scoped field reconciliation derives batches from projected snapshots, validates 
 
 The device-local delivery journal persists separate inbound and outbound sequences per target and revision. Pending messages and their outbound baseline checkpoints are encrypted with the target key before writing and retained until the matching acknowledgement commits. Receiving the latest committed message again is idempotent, and a scope revision cannot advance while a delivery is pending.
 
-Scoped task-tree reconciliation now prepares native create, delete, reparent, project-move and ordering operations. Both graph endpoints must have valid project/root/parent membership. Deleting a task requires its current content to match the sender's baseline, and structural conflicts in an affected project stop the batch. Independent changes in other selected projects and shared tag members from excluded projects are preserved. Single-task cross-scope moves, incremental archive transitions, legacy TASK reminder migration during bootstrap, and verified tracked parent-time rollups on reparenting are implemented. Multi-task cross-scope tree moves, legacy NOTE reminders, tracked subtask deletions, and newly created tasks with unsupported dependent metadata remain guarded. These require explicit ownership or dependency policies before scoped transports can be enabled.
+Scoped task-tree reconciliation prepares native create, delete, reparent, project-move and ordering operations. Both graph endpoints must have valid project/root/parent membership. Deleting a task requires its current content to match the sender's baseline, and structural conflicts in an affected project stop the batch. Independent changes in other selected projects and shared tag members from excluded projects are preserved. Single-task cross-scope moves, incremental archive transitions, legacy TASK reminder migration during bootstrap, and verified tracked parent-time rollups on reparenting are implemented. Multi-task cross-scope tree moves, legacy NOTE reminders, tracked subtask deletions, and newly created tasks with unsupported dependent metadata remain guarded.
 
 Scoped Wi-Fi delivery uses a dedicated HTTPS mailbox route for each target, revision and direction. A PC's target password and the phone's native relay token authorize opposite directions. The relay persists encrypted deliveries until the matching receiver acknowledgement, and cannot route the scoped request into legacy or full-profile DAV. The client coordinates the delivery journal, scoped projection and existing crash-safe operation apply path under target and operation-log locks. Accepted inbound changes rebase the encrypted outbound checkpoints to avoid echoing them, while independent unsent edits remain available for delivery.
 
