@@ -1785,8 +1785,12 @@ export class MetisWifiDialogComponent implements OnInit {
       } else {
         await this.configureAndSync(host);
       }
-    } catch {
-      this.status.set('Sync could not start. Check the existing sync status and retry.');
+    } catch (error) {
+      this.status.set(
+        error instanceof Error
+          ? error.message
+          : 'Sync could not start. Check the existing sync status and retry.',
+      );
     } finally {
       this.busy.set(false);
     }
@@ -2114,7 +2118,11 @@ export class MetisWifiDialogComponent implements OnInit {
         ? `Kept local changes for ${result.conflictKeptLocal} conflicting field(s) and sent updates back.`
         : result.awaitingAcknowledgement
           ? 'Changes sent. Synchronize the other device to acknowledge them.'
-          : 'Selected projects synchronized.',
+          : result.received
+            ? 'Selected project changes received.'
+            : result.sent
+              ? 'Selected project changes sent.'
+              : 'No changes exchanged for the selected projects.',
     );
   }
 

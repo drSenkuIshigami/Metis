@@ -1,12 +1,14 @@
+import { IN_PROGRESS_TAG } from '../../features/tag/tag.const';
 import { deepEqual } from '@sp/sync-core';
 import { AppStateSnapshot } from '../core/types/backup.types';
 import { Operation, VectorClock } from '../core/operation.types';
 import { projectSnapshotForScope } from '../backup/project-snapshot-projection';
 import { createLWWUpdateOp } from './lww-update-op.util';
 import { incrementVectorClock } from '../../core/util/vector-clock';
-import { withDefaultModelSlices } from '../model/model-config';
+import { AppDataComplete, withDefaultModelSlices } from '../model/model-config';
 import {
   buildScopedTaskStructure,
+  isScopedTaskTimestamp,
   normalizeScopedTaskStructure,
   planScopedTaskStructure,
   ScopedTaskStructureChange,
@@ -39,7 +41,7 @@ export interface ProjectSyncScope {
 }
 
 type ScopedEntity = 'task' | 'project' | 'note';
-type FieldValue = string | number | null;
+type FieldValue = string | number | boolean | null;
 type ScopedValue = FieldValue;
 type EntityFields = Record<string, unknown>;
 
@@ -72,6 +74,11 @@ export interface ScopedProjectCursor {
 // Structural changes need an atomic project/task/reference reconciliation policy.
 const FIELDS = {
   task: {
+    isDone: (value: FieldValue): boolean => typeof value === 'boolean',
+    doneOn: isScopedTaskTimestamp,
+    wontDoOn: isScopedTaskTimestamp,
+    remindAt: isScopedTaskTimestamp,
+    deadlineRemindAt: isScopedTaskTimestamp,
     title: (value: FieldValue): boolean => typeof value === 'string',
     notes: (value: FieldValue): boolean => value === null || typeof value === 'string',
     timeEstimate: (value: FieldValue): boolean =>
@@ -101,8 +108,30 @@ const isValidField = (
 
 const fieldValue = (value: unknown): FieldValue => {
   if (value === undefined || value === null) return null;
-  if (typeof value === 'string' || typeof value === 'number') return value;
+  if (
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+  )
+    return value;
   throw new Error('Unsupported scoped field value');
+};
+
+// Completing a task removes only the system in-progress tag. Keep all other
+// memberships local and account for the tag's reverse index in the checkpoint.
+const removeInProgress = (data: AppDataComplete, id: string): void => {
+  const task = data.task.entities[id]!;
+  if (!task.tagIds.includes(IN_PROGRESS_TAG.id)) return;
+  data.task.entities[id] = {
+    ...task,
+    tagIds: task.tagIds.filter((tagId) => tagId !== IN_PROGRESS_TAG.id),
+  };
+  const tag = data.tag.entities[IN_PROGRESS_TAG.id];
+  if (tag)
+    data.tag.entities[IN_PROGRESS_TAG.id] = {
+      ...tag,
+      taskIds: tag.taskIds.filter((taskId) => taskId !== id),
+    };
 };
 
 /** Produce a change batch solely from already-projected state. Unsupported changes
@@ -129,7 +158,17 @@ export const createScopedProjectChangeBatch = (
     withDefaultModelSlices(after),
     scope.projectIds,
   );
-  if (archiveTransition) normalizeScopedArchiveTransition(base, next, archiveTransition);
+  if (archiveTransition) {
+    normalizeScopedArchiveTransition(base, next, archiveTransition);
+    // Compare membership after removing the tasks handled by the archive transition.
+    for (const data of [base, next]) {
+      const remaining = projectSnapshotForScope(data, scope.projectIds, pluginIds);
+      data.project = remaining.project;
+      data.tag = remaining.tag;
+      data.section = remaining.section;
+      data.planner = remaining.planner;
+    }
+  }
   const pluginChanges = buildScopedPluginChanges(
     withDefaultModelSlices(before),
     withDefaultModelSlices(after),
@@ -217,6 +256,27 @@ export const createScopedProjectChangeBatch = (
         scope.projectIds,
       );
   if (taskStructure) normalizeScopedTaskStructure(base, next, taskStructure);
+  let removedInProgress = false;
+  for (const id of next.task.ids) {
+    const previous = base.task.entities[id];
+    const current = next.task.entities[id];
+    if (
+      previous &&
+      current?.isDone &&
+      !previous.isDone &&
+      previous.tagIds.includes(IN_PROGRESS_TAG.id) &&
+      !current.tagIds.includes(IN_PROGRESS_TAG.id)
+    ) {
+      removeInProgress(base, id);
+      removedInProgress = true;
+    }
+  }
+  if (removedInProgress) {
+    // The last active task can also remove the tag from the projection.
+    const membership = projectSnapshotForScope(base, scope.projectIds, pluginIds);
+    base.tag = membership.tag;
+    base.section = membership.section;
+  }
   const changes: ScopedFieldChange[] = [];
   const entities = Object.keys(FIELDS) as ScopedEntity[];
   for (const entity of entities) {
@@ -411,8 +471,13 @@ export const planScopedProjectReconciliation = (
     if (seen.has(fieldKey)) throw new Error('Duplicate scoped change');
     seen.add(fieldKey);
     const actual = fieldValue(entity[change.field]);
-    if (actual === change.after) continue; // Retry after a durable write but before cursor commit.
-    if (actual !== change.before) {
+    const clearProgress =
+      change.entity === 'task' &&
+      change.field === 'isDone' &&
+      change.after === true &&
+      projected.task.entities[change.id]!.tagIds.includes(IN_PROGRESS_TAG.id);
+    if (actual === change.after && !clearProgress) continue; // Retry after a durable write but before cursor commit.
+    if (actual !== change.before && actual !== change.after) {
       if (conflictResolution === 'USE_LOCAL') continue;
       if (conflictResolution !== 'USE_REMOTE') {
         conflicts.push({
@@ -432,6 +497,11 @@ export const planScopedProjectReconciliation = (
       changes: {},
     };
     patch.changes[change.field] = change.after === null ? undefined : change.after;
+    if (clearProgress) {
+      patch.changes['tagIds'] = projected.task.entities[change.id]!.tagIds.filter(
+        (tagId) => tagId !== IN_PROGRESS_TAG.id,
+      );
+    }
     patches.set(key, patch);
   }
   if (conflicts.length) throw new ScopedConflictError(conflicts);
@@ -500,6 +570,13 @@ export const rebaseScopedProjection = (
       if (!data.task.entities[task.id]) {
         data.task.entities[task.id] = task;
         data.task.ids.push(task.id);
+        const project = data.project.entities[task.projectId];
+        if (project && !task.parentId && !project.taskIds.includes(task.id)) {
+          data.project.entities[task.projectId] = {
+            ...project,
+            taskIds: [...project.taskIds, task.id],
+          };
+        }
       }
     }
   }
@@ -594,6 +671,8 @@ export const rebaseScopedProjection = (
     const entity = data[change.entity].entities[change.id] as EntityFields;
     if (change.after === null) delete entity[change.field];
     else entity[change.field] = change.after;
+    if (change.entity === 'task' && change.field === 'isDone' && change.after === true)
+      removeInProgress(data, change.id);
   }
   return projectSnapshotForScope(data, scope.projectIds, pluginIds);
 };

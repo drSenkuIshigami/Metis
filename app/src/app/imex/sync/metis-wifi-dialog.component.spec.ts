@@ -146,6 +146,26 @@ describe('Windows Wi-Fi pairing', () => {
     fixture.destroy();
   }));
 
+  it('reports an empty scoped exchange and shows the actual delivery error', fakeAsync(() => {
+    const { fixture, dialog, list, bootstrap } = setup();
+    list.and.resolveTo([{ ...target, scopeReady: true }]);
+    bootstrap.and.resolveTo(true);
+    const sync = jasmine.createSpy('sync').and.resolveTo({
+      received: false,
+      sent: false,
+      awaitingAcknowledgement: false,
+    });
+    TestBed.inject(ScopedWifiSyncService).sync = sync;
+    void dialog.syncDesktop();
+    flushMicrotasks();
+    expect(dialog.status()).toContain('No changes exchanged');
+    sync.and.rejectWith(new Error('Unsupported scoped state change'));
+    void dialog.syncDesktop();
+    flushMicrotasks();
+    expect(dialog.status()).toBe('Unsupported scoped state change');
+    fixture.destroy();
+  }));
+
   it('reports successful downloads and uploads as full sync successes', fakeAsync(() => {
     const { fixture, dialog } = setup();
     spyOn(window.ea, 'startMetisWifiHost').and.resolveTo({

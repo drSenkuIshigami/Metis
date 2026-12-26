@@ -133,7 +133,7 @@ describe('Scoped structural task reconciliation', () => {
     const after = snapshot();
     put(after, makeTask('newRoot', 'work', undefined, ['newChild']));
     put(after, makeTask('newChild', 'work', 'newRoot', ['newLeaf']));
-    put(after, makeTask('newLeaf', 'work', 'newChild'));
+    put(after, { ...makeTask('newLeaf', 'work', 'newChild'), isDone: true, doneOn: 123 });
     after.project.entities['work'] = {
       ...after.project.entities['work']!,
       backlogTaskIds: ['newRoot'],
@@ -146,6 +146,8 @@ describe('Scoped structural task reconciliation', () => {
     expect(applied.task.entities['newChild']?.parentId).toBe('newRoot');
     expect(applied.task.entities['newChild']?.subTaskIds).toEqual(['newLeaf']);
     expect(applied.task.entities['newLeaf']?.parentId).toBe('newChild');
+    expect(applied.task.entities['newLeaf']?.isDone).toBeTrue();
+    expect(applied.task.entities['newLeaf']?.doneOn).toBe(123);
     expect(applied.project.entities['work']?.backlogTaskIds).toEqual(['newRoot']);
     expect(applied.task.entities['privateTask']).toEqual(
       before.task.entities['privateTask'],

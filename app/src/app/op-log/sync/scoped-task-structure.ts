@@ -158,6 +158,10 @@ const content = (task: Task): Record<string, unknown> => {
   return result;
 };
 
+export const isScopedTaskTimestamp = (value: unknown): boolean =>
+  value == null ||
+  (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0);
+
 // Reconstruct new entities from explicitly supported fields. New tasks with
 // recurrence, tags, scheduling or issue metadata need their dependent records
 // reconciled before they can safely use this path.
@@ -166,6 +170,11 @@ const newTaskFrom = (task: Task, node: TaskPlacement): Task => {
     !task ||
     task.id !== node.id ||
     typeof task.title !== 'string' ||
+    typeof task.isDone !== 'boolean' ||
+    !isScopedTaskTimestamp(task.doneOn) ||
+    !isScopedTaskTimestamp(task.wontDoOn) ||
+    !isScopedTaskTimestamp(task.remindAt) ||
+    !isScopedTaskTimestamp(task.deadlineRemindAt) ||
     (task.notes !== undefined && typeof task.notes !== 'string') ||
     !Number.isFinite(task.timeEstimate) ||
     task.timeEstimate < 0 ||
@@ -179,6 +188,11 @@ const newTaskFrom = (task: Task, node: TaskPlacement): Task => {
     projectId: node.projectId,
     title: task.title,
     created: task.created,
+    isDone: task.isDone,
+    doneOn: task.doneOn,
+    wontDoOn: task.wontDoOn,
+    remindAt: task.remindAt,
+    deadlineRemindAt: task.deadlineRemindAt,
     timeEstimate: task.timeEstimate,
     ...(task.notes !== undefined ? { notes: task.notes } : {}),
     ...(node.parentId ? { parentId: node.parentId } : {}),

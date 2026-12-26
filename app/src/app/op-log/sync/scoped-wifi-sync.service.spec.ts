@@ -237,6 +237,43 @@ describe('ScopedWifiSyncService', () => {
     expect(remoteOps.applyNonConflictingOps).toHaveBeenCalledTimes(1);
   });
 
+  it('does not repeat the bootstrap archive upload after a failed journal commit', async () => {
+    const phone: ScopedWifiConnection = {
+      ...connection,
+      hostId: 'work-pc',
+      role: 'phone',
+      bootstrapSource: 'pc',
+    };
+    const archived = { ...DEFAULT_TASK, id: 'archived', projectId: 'work', created: 1 };
+    current.archiveYoung.task.ids.push(archived.id);
+    current.archiveYoung.task.entities[archived.id] = archived;
+    const source = projectSnapshotForScope(current, scope.projectIds);
+    current = withDefaultModelSlices({});
+    transport.receive.and.resolveTo(
+      await incomingEnvelope({
+        targetId: scope.targetId,
+        revision: 1,
+        sequence: 1,
+        snapshot: source,
+      }),
+    );
+    remoteOps.applyNonConflictingOps.and.callFake(async () => {
+      current = withDefaultModelSlices(structuredClone(source));
+      return [];
+    });
+    const commit = journal.commitBootstrap.bind(journal);
+    const commitSpy = spyOn(journal, 'commitBootstrap').and.rejectWith(
+      new Error('journal write failed'),
+    );
+    await expectAsync(service.bootstrap(phone)).toBeRejectedWithError(
+      'journal write failed',
+    );
+    expect(remoteOps.applyNonConflictingOps).toHaveBeenCalledTimes(2);
+    commitSpy.and.callFake(commit);
+    expect(await service.bootstrap(phone)).toBeTrue();
+    expect(remoteOps.applyNonConflictingOps).toHaveBeenCalledTimes(2);
+  });
+
   it('creates a full-workspace delivery for a tier-only archive change', async () => {
     const phone: ScopedWifiConnection = {
       role: 'phone',
@@ -260,6 +297,9 @@ describe('ScopedWifiSyncService', () => {
       after,
     );
     transport.receive.and.resolveTo(await incomingEnvelope(batch));
+    remoteOps.applyNonConflictingOps.and.resolveTo([]);
+    await expectAsync(service.sync(phone)).toBeRejectedWithError(/archive delivery/);
+    expect(transport.acknowledge).not.toHaveBeenCalled();
     remoteOps.applyNonConflictingOps.and.callFake(async () => {
       current = after;
       return [];
@@ -270,6 +310,68 @@ describe('ScopedWifiSyncService', () => {
     expect(options?.uploadAfterApply).toBeTrue();
     expect(transport.publish).not.toHaveBeenCalled();
   });
+
+  it('keeps the PC archive intact on a failed live update and verifies storage before ack', async () => {
+    await service.establishBaseline(connection, current);
+    const after = snapshot();
+    const task = after.task.entities['workTask']!;
+    after.archiveYoung.task.ids.push(task.id);
+    after.archiveYoung.task.entities[task.id] = task;
+    delete after.task.entities[task.id];
+    after.task.ids = ['privateTask'];
+    after.project.entities['work'] = { ...after.project.entities['work']!, taskIds: [] };
+    const batch = createScopedProjectChangeBatch(
+      scope,
+      { ...scope, sequence: 0 },
+      current,
+      after,
+    );
+    transport.receive.and.resolveTo(await incomingEnvelope(batch));
+    const save = spyOn(
+      TestBed.inject(ArchiveDbAdapter),
+      'saveArchivesAtomic',
+    ).and.resolveTo();
+    remoteOps.applyNonConflictingOps.and.rejectWith(new Error('live write failed'));
+    await expectAsync(service.sync(connection)).toBeRejectedWithError(
+      'live write failed',
+    );
+    expect(save).not.toHaveBeenCalled();
+    remoteOps.applyNonConflictingOps.and.callFake(async () => {
+      current.task = after.task;
+      current.project = after.project;
+      return [];
+    });
+    await expectAsync(service.sync(connection)).toBeRejectedWithError(/archive delivery/);
+    expect(transport.acknowledge).not.toHaveBeenCalled();
+    save.and.callFake(async (young, old) => {
+      current.archiveYoung = young;
+      current.archiveOld = old;
+    });
+    expect((await service.sync(connection)).received).toBeTrue();
+    expect(transport.acknowledge).toHaveBeenCalledTimes(1);
+  });
+
+  for (const role of ['pc', 'phone'] as const) {
+    it('applies a completed task without echoing it on the ' + role, async () => {
+      const receiver: ScopedWifiConnection =
+        role === 'pc' ? connection : { scope, targetKey, role, hostId: 'work-pc' };
+      await service.establishBaseline(receiver, current);
+      const after = snapshot();
+      Object.assign(after.task.entities['workTask']!, { isDone: true, doneOn: 123 });
+      const batch = createScopedProjectChangeBatch(
+        scope,
+        { ...scope, sequence: 0 },
+        current,
+        after,
+      );
+      transport.receive.and.resolveTo(await incomingEnvelope(batch));
+      expect((await service.sync(receiver)).received).toBeTrue();
+      expect(current.task.entities['workTask']!.isDone).toBeTrue();
+      expect(current.task.entities['workTask']!.doneOn).toBe(123);
+      expect((await service.sync(receiver)).received).toBeFalse();
+      expect(transport.publish).not.toHaveBeenCalled();
+    });
+  }
 
   it('retries the same encrypted delivery and advances its checkpoint only on acknowledgement', async () => {
     await service.establishBaseline(connection, current);

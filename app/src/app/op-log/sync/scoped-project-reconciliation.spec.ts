@@ -1,4 +1,5 @@
 import { DEFAULT_PROJECT } from '../../features/project/project.const';
+import { IN_PROGRESS_TAG } from '../../features/tag/tag.const';
 import { DEFAULT_TASK } from '../../features/tasks/task.model';
 import { TASK_FEATURE_NAME } from '../../features/tasks/store/task.reducer';
 import { PROJECT_FEATURE_NAME } from '../../features/project/store/project.reducer';
@@ -108,6 +109,73 @@ describe('Scoped project reconciliation', () => {
     const replayed = { ...receiver, task: applied[TASK_FEATURE_NAME] };
     const reverse = createScopedProjectChangeBatch(scope, cursor, receiver, replayed);
     expect(reverse.changes).toEqual(batch.changes);
+  });
+
+  it('replays completion and reopening without echoing completion or removing unrelated tags', () => {
+    const active = snapshot();
+    active.task.entities['workTask'] = {
+      ...active.task.entities['workTask']!,
+      tagIds: [IN_PROGRESS_TAG.id],
+      remindAt: 100,
+      deadlineRemindAt: 101,
+    };
+    active.tag.ids = [...new Set([...active.tag.ids.map(String), IN_PROGRESS_TAG.id])];
+    active.tag.entities[IN_PROGRESS_TAG.id] = {
+      ...IN_PROGRESS_TAG,
+      taskIds: ['workTask'],
+    };
+    const completed = snapshot();
+    Object.assign(completed.task.entities['workTask']!, {
+      isDone: true,
+      doneOn: 123,
+      wontDoOn: 123,
+    });
+    const receiver = structuredClone(active);
+    receiver.task.entities['workTask']!.tagIds.push('local');
+    const replay = lwwUpdateMetaReducer((state) => state);
+    const apply = (
+      before: AppDataComplete,
+      after: AppDataComplete,
+      local: AppDataComplete,
+    ): AppDataComplete => {
+      const batch = JSON.parse(
+        JSON.stringify(createScopedProjectChangeBatch(scope, cursor, before, after)),
+      );
+      const plan = planScopedProjectReconciliation(
+        scope,
+        cursor,
+        batch,
+        local,
+        'receiver',
+        {},
+        1,
+      );
+      expect(plan.operations.length).toBe(1);
+      const root = {
+        [TASK_FEATURE_NAME]: local.task,
+        [PROJECT_FEATURE_NAME]: local.project,
+        tag: local.tag,
+      };
+      const applied = replay(root, convertOpToAction(plan.operations[0])) as typeof root;
+      const result = { ...local, task: applied[TASK_FEATURE_NAME], tag: applied.tag };
+      expect(
+        planScopedProjectReconciliation(scope, cursor, batch, result, 'receiver', {}, 1)
+          .operations,
+      ).toEqual([]);
+      return result;
+    };
+    const checked = apply(active, completed, receiver);
+    expect(checked.task.entities['workTask']!.isDone).toBeTrue();
+    expect(checked.task.entities['workTask']!.doneOn).toBe(123);
+    expect(checked.task.entities['workTask']!.wontDoOn).toBe(123);
+    expect(checked.task.entities['workTask']!.remindAt).toBeUndefined();
+    expect(checked.task.entities['workTask']!.deadlineRemindAt).toBeUndefined();
+    expect(checked.task.entities['workTask']!.tagIds).toEqual(['local']);
+    expect(checked.tag.entities[IN_PROGRESS_TAG.id]!.taskIds).toEqual([]);
+    const reopened = apply(completed, snapshot(), checked);
+    expect(reopened.task.entities['workTask']!.isDone).toBeFalse();
+    expect(reopened.task.entities['workTask']!.doneOn).toBeUndefined();
+    expect(reopened.task.entities['workTask']!.wontDoOn).toBeUndefined();
   });
 
   it('rejects an excluded entity, structural fields, stale scope and mismatched cursors', () => {

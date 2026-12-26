@@ -1,3 +1,4 @@
+import { deepEqual } from '@sp/sync-core';
 import { inject, Injectable, Injector } from '@angular/core';
 import { StateSnapshotService } from '../backup/state-snapshot.service';
 import { AppStateSnapshot } from '../core/types/backup.types';
@@ -128,32 +129,32 @@ export class ScopedWifiSyncService {
     await this._locks.request(LOCK_NAMES.OPERATION_LOG, async () => {
       const release = this._hydration.acquireApplyingRemoteOpsHold();
       try {
-        await this._locks.request(LOCK_NAMES.TASK_ARCHIVE, async () => {
+        const imported = await this._locks.request(LOCK_NAMES.TASK_ARCHIVE, async () => {
           const clock = (await this._opLog.getVectorClock()) ?? {};
           const current = await this._snapshots.getStateSnapshotForOperationLogAsync();
-          if (!initialProjectionMatches(scope, current, snapshot)) {
-            const plan = planScopedProjectBootstrap(
-              scope,
-              snapshot,
-              current,
-              clientId,
-              clock,
-              Date.now(),
+          if (initialProjectionMatches(scope, current, snapshot)) return false;
+          const plan = planScopedProjectBootstrap(
+            scope,
+            snapshot,
+            current,
+            clientId,
+            clock,
+            Date.now(),
+          );
+          if (plan.operations.length)
+            await this._remoteOps.applyNonConflictingOps(plan.operations, true, {
+              skipDeferredActionDrain: true,
+              uploadAfterApply: connection.role === 'phone',
+            });
+          await this._archives.saveArchivesAtomic(plan.archiveYoung, plan.archiveOld);
+          const after = await this._snapshots.getStateSnapshotForOperationLogAsync();
+          if (!initialProjectionMatches(scope, after, snapshot))
+            throw new Error(
+              'Initial project import did not fully match the selected snapshot',
             );
-            if (plan.operations.length)
-              await this._remoteOps.applyNonConflictingOps(plan.operations, true, {
-                skipDeferredActionDrain: true,
-                uploadAfterApply: connection.role === 'phone',
-              });
-            await this._archives.saveArchivesAtomic(plan.archiveYoung, plan.archiveOld);
-            const after = await this._snapshots.getStateSnapshotForOperationLogAsync();
-            if (!initialProjectionMatches(scope, after, snapshot))
-              throw new Error(
-                'Initial project import did not fully match the selected snapshot',
-              );
-          }
+          return true;
         });
-        if (connection.role === 'phone') {
+        if (imported && connection.role === 'phone') {
           const source = withDefaultModelSlices(snapshot);
           const archived = (['archiveYoung', 'archiveOld'] as const).flatMap((tier) =>
             Object.values(source[tier].task.entities).map((task) => ({
@@ -397,28 +398,21 @@ export class ScopedWifiSyncService {
           batch,
           connection.targetKey,
         );
-        if (batch.archiveTransition && connection.role === 'phone') {
+        const transition = batch.archiveTransition;
+        if (
+          transition &&
+          connection.role === 'phone' &&
+          !this._archivesMatch(current, scope.projectIds, transition)
+        ) {
           plan.operations.push(
             scopedArchiveOperation(
               scope.projectIds,
-              batch.archiveTransition,
+              transition,
               clientId,
               plan.operations.at(-1)?.vectorClock ?? clock,
               Date.now(),
             ),
           );
-        } else if (batch.archiveTransition) {
-          await this._locks.request(LOCK_NAMES.TASK_ARCHIVE, async () => {
-            const merged = applyScopedArchiveTransition(
-              withDefaultModelSlices(current),
-              scope.projectIds,
-              batch.archiveTransition!,
-            );
-            await this._archives.saveArchivesAtomic(
-              merged.archiveYoung,
-              merged.archiveOld,
-            );
-          });
         }
         if (plan.operations.length) {
           await this._remoteOps.applyNonConflictingOps(plan.operations, true, {
@@ -439,6 +433,29 @@ export class ScopedWifiSyncService {
           if (remaining.operations.length)
             throw new Error('Scoped delivery did not fully apply');
         }
+        if (transition) {
+          await this._locks.request(LOCK_NAMES.TASK_ARCHIVE, async () => {
+            let stored = await this._snapshots.getStateSnapshotForOperationLogAsync();
+            if (
+              connection.role === 'pc' &&
+              !this._archivesMatch(stored, scope.projectIds, transition)
+            ) {
+              const merged = applyScopedArchiveTransition(
+                withDefaultModelSlices(stored),
+                scope.projectIds,
+                transition,
+              );
+              await this._archives.saveArchivesAtomic(
+                merged.archiveYoung,
+                merged.archiveOld,
+              );
+              stored = await this._snapshots.getStateSnapshotForOperationLogAsync();
+            }
+            if (!this._archivesMatch(stored, scope.projectIds, transition)) {
+              throw new Error('Scoped archive delivery did not fully apply');
+            }
+          });
+        }
         await this._journal.acknowledge(scope, 'inbound', envelope, baselineUpdate);
         return { conflictKeptLocal };
       } finally {
@@ -446,6 +463,19 @@ export class ScopedWifiSyncService {
         await processDeferredActionsAfterRemoteApply(this._injector, true);
       }
     });
+  }
+
+  private _archivesMatch(
+    snapshot: AppStateSnapshot,
+    projectIds: readonly string[],
+    transition: NonNullable<ScopedProjectChangeBatch['archiveTransition']>,
+  ): boolean {
+    const current = withDefaultModelSlices(snapshot);
+    const expected = applyScopedArchiveTransition(current, projectIds, transition);
+    return (
+      deepEqual(expected.archiveYoung, current.archiveYoung) &&
+      deepEqual(expected.archiveOld, current.archiveOld)
+    );
   }
 
   private _lockName(connection: ScopedWifiConnection): string {
