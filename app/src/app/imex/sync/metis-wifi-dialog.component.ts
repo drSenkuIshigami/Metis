@@ -37,7 +37,9 @@ import { DialogConflictResolutionResult } from './sync.model';
 
 const wifi = registerPlugin<{
   scan(): Promise<{ text?: string }>;
-  redeem(options: { code: string }): Promise<MetisWifiPairing>;
+  redeem(options: {
+    code: string;
+  }): Promise<MetisWifiPairing | { id: string; url: string; requiresScopeOffer: true }>;
   pair(options: { url: string; ca: string; id: string }): Promise<void>;
   discover(): Promise<{ url?: string }>;
   listWorkspaceHosts(): Promise<{
@@ -1708,6 +1710,16 @@ export class MetisWifiDialogComponent implements OnInit {
       const pairing = text.startsWith('M2:')
         ? await wifi.redeem({ code: text })
         : (JSON.parse(text) as MetisWifiPairing);
+      if ('requiresScopeOffer' in pairing) {
+        if (this.scopedHosts().some((host) => host.id === pairing.id)) {
+          await this.connectScopedSaved(pairing.id);
+        } else {
+          this.status.set(
+            'Create a new project offer on Windows, then scan its QR code again.',
+          );
+        }
+        return;
+      }
       if (
         pairing.v !== 1 ||
         pairing.userName !== 'metis' ||

@@ -59,6 +59,10 @@ class PairingEndpoint:
                     if key in info
                 }
                 payload = {**self.pairing, **pair_info}
+            elif "scope" in info:
+                # The QR identifies this host, not the phone that already paired.
+                payload = {"id": self.pairing["id"], "url": self.pairing["url"],
+                           "requiresScopeOffer": True}
             else:
                 payload = {**self.pairing, **info}
             body = json.dumps(payload, separators=(",", ":")).encode()

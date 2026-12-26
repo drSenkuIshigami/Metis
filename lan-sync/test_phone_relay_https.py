@@ -66,11 +66,12 @@ class PhoneRelayHttpsTest(unittest.TestCase):
                 server.stop()
                 thread.join(5)
 
-    def test_scoped_pairing_only_returns_target_credentials(self):
+    def test_scoped_qr_requires_a_fresh_offer_without_leaking_existing_target(self):
         with tempfile.TemporaryDirectory() as directory:
             relay = PhoneRelay(Path(directory), "legacy-password", "Work")
             endpoint = PairingEndpoint(relay)
-            endpoint.pairing = {"password": "legacy-password", "encryptKey": "legacy-key"}
+            endpoint.pairing = {"id": "d" * 64, "url": "https://127.0.0.1:2347/",
+                                "password": "legacy-password", "encryptKey": "legacy-key"}
             app = endpoint.wrap(lambda *_: self.fail("Scoped request fell through to legacy DAV"))
 
             def request(path, method, auth, payload=b""):
@@ -90,12 +91,23 @@ class PhoneRelayHttpsTest(unittest.TestCase):
             status, body = request("/metis-pair", "GET", "Bearer " + endpoint.token)
             self.assertEqual(status, "200 OK")
             info = json.loads(body)
-            self.assertNotEqual(info["password"], endpoint.pairing["password"])
-            self.assertNotEqual(info["encryptKey"], endpoint.pairing["encryptKey"])
-            self.assertNotIn("relaySecret", info)
-            self.assertEqual(info["encryptKey"], relay.info()["encryptKey"])
-            target = "Basic " + base64.b64encode(("metis:" + info["password"]).encode()).decode()
+            self.assertEqual(set(info), {"id", "url", "requiresScopeOffer"})
+            self.assertTrue(info["requiresScopeOffer"])
+            self.assertNotIn(target_id.encode(), body)
+            target = "Basic " + base64.b64encode(("metis:" + relay.info()["password"]).encode()).decode()
             self.assertEqual(request("/super-productivity/sync-data.json", "GET", target)[0], "403 Forbidden")
+            offer = {"scope": {**registration["scope"], "targetId": "b" * 32},
+                     "projects": [{"id": "work", "title": "Work"}]}
+            self.assertEqual(request("/metis-scoped-setup", "POST", owner, json.dumps(offer).encode())[0], "200 OK")
+            status, body = request("/metis-pair", "GET", "Bearer " + endpoint.token)
+            self.assertEqual(status, "200 OK")
+            offered = json.loads(body)
+            self.assertEqual(offered["scopeOffer"], offer)
+            for key in ("workspaceId", "scope", "relaySecret", "phoneDeviceId"):
+                self.assertNotIn(key, offered)
+            self.assertNotIn(target_id.encode(), body)
+            self.assertNotEqual(offered["password"], relay.info()["password"])
+            self.assertNotEqual(offered["encryptKey"], relay.info()["encryptKey"])
 
     def test_shared_workspace_and_legacy_store(self):
         with tempfile.TemporaryDirectory() as directory:
