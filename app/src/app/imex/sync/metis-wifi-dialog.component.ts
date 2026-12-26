@@ -16,7 +16,7 @@ import type {
 } from '../../../../electron/shared-with-frontend/metis-wifi-sync.model';
 import { GlobalConfigService } from '../../features/config/global-config.service';
 import { SyncProviderManager } from '../../op-log/sync-providers/provider-manager.service';
-import { SyncProviderId } from '../../op-log/sync-exports';
+import { SyncProviderId, SyncStatus } from '../../op-log/sync-exports';
 import { SyncWrapperService } from './sync-wrapper.service';
 import { IS_ELECTRON } from '../../app.constants';
 import { androidInterface } from '../../features/android/android-interface';
@@ -1493,14 +1493,38 @@ export class MetisWifiDialogComponent implements OnInit {
     if (!host?.scopeTransportSupported || this.busy() || this.editingTargetId()) return;
     if (host.workspaceId && !host.scope) return;
     let targets: MetisSyncTargetSummary[];
+    let updated = host;
     try {
-      targets = await window.ea.listMetisWifiTargets();
+      if (!host.workspaceId && !host.scopeOffer) {
+        updated = await window.ea.startMetisWifiHost();
+      }
+      targets =
+        updated.workspaceId && !updated.scope
+          ? []
+          : await window.ea.listMetisWifiTargets();
     } catch {
       if (!this.destroyRef.destroyed && !this.busy() && this.host() === host)
         this.pairingNotice.set('Unable to check for new pairings. Retrying…');
       return;
     }
     if (this.destroyRef.destroyed || this.busy() || this.host() !== host) return;
+    if (updated.id !== host.id) return;
+    if (updated.workspaceId && !updated.scope) {
+      this.host.set(updated);
+      this.desktopDeviceNameDraft.set(this.deviceNameFor(updated.workspaceId));
+      this.pairingNotice.set('');
+      this.busy.set(true);
+      try {
+        await this.configureAndSync(updated);
+      } catch {
+        this.status.set(
+          'Full sync could not start. Keep Android open and retry Sync now.',
+        );
+      } finally {
+        this.busy.set(false);
+      }
+      return;
+    }
     this.targets.set(targets);
     const pending = targets.filter(
       (target) =>
@@ -2197,8 +2221,12 @@ export class MetisWifiDialogComponent implements OnInit {
         timeout(10000),
       ),
     );
-    await this.syncWrapper.sync(true);
-    this.status.set('Sync requested. Check the sync status in the main app.');
+    const result = await this.syncWrapper.sync(true);
+    this.status.set(
+      result === SyncStatus.InSync || result === SyncStatus.UpdateRemote
+        ? 'Full profile synchronized.'
+        : 'Full sync did not complete. Check the sync status in the main app.',
+    );
   }
 
   private async isCurrentPairing(): Promise<boolean> {

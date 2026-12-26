@@ -7,6 +7,8 @@ import {
 } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { provideMockStore } from '@ngrx/store/testing';
+import { of } from 'rxjs';
+import { SyncProviderId, SyncStatus } from '../../op-log/sync-exports';
 import type {
   MetisSyncTargetSummary,
   MetisWifiHost,
@@ -49,7 +51,13 @@ describe('Windows Wi-Fi pairing', () => {
     encryptKey: 'e'.repeat(43),
   };
   const original = window.ea;
-  const keys = ['metis-wifi-default-target', 'metis-wifi-last-kind'];
+  const keys = [
+    'metis-wifi-default-target',
+    'metis-wifi-last-kind',
+    'metis-wifi-paired-id',
+    'metis-wifi-paired-url',
+    'metis-wifi-workspace-id',
+  ];
   const saved = keys.map((key) => localStorage.getItem(key));
 
   afterEach(() => {
@@ -89,9 +97,26 @@ describe('Windows Wi-Fi pairing', () => {
         provideMockStore({ selectors: [{ selector: selectAllProjects, value: [] }] }),
         { provide: MatDialog, useValue: {} },
         { provide: PluginService, useValue: null },
-        { provide: GlobalConfigService, useValue: {} },
-        { provide: SyncProviderManager, useValue: {} },
-        { provide: SyncWrapperService, useValue: {} },
+        {
+          provide: GlobalConfigService,
+          useValue: {
+            sync: () => undefined,
+            updateSection: jasmine.createSpy('updateSection'),
+          },
+        },
+        {
+          provide: SyncProviderManager,
+          useValue: {
+            getProviderConfig: async () => undefined,
+            setProviderConfig: jasmine.createSpy('setProviderConfig').and.resolveTo(),
+            isProviderReady$: of(true),
+            getActiveProvider: () => ({ id: SyncProviderId.WebDAV }),
+          },
+        },
+        {
+          provide: SyncWrapperService,
+          useValue: { sync: jasmine.createSpy('sync').and.resolveTo(SyncStatus.InSync) },
+        },
         { provide: ScopedWifiSyncService, useValue: { bootstrap } },
         ScopedWifiTransportService,
       ],
@@ -103,6 +128,39 @@ describe('Windows Wi-Fi pairing', () => {
     flushMicrotasks();
     return { fixture, dialog, list, bootstrap, save };
   };
+
+  it('recognizes full pairing after QR display and synchronizes the confirmed phone workspace once', fakeAsync(() => {
+    const { fixture, dialog } = setup();
+    const full = { ...host, workspaceId: 'c'.repeat(32) };
+    spyOn(window.ea, 'startMetisWifiHost').and.resolveTo(full);
+    (window.confirm as jasmine.Spy).and.returnValue(true);
+    tick(4000);
+    expect(dialog.host()?.workspaceId).toBe(full.workspaceId);
+    expect(TestBed.inject(SyncProviderManager).setProviderConfig).toHaveBeenCalledWith(
+      SyncProviderId.WebDAV,
+      jasmine.objectContaining({
+        syncFolderPath: `/metis-hub/${full.workspaceId}/super-productivity`,
+      }),
+    );
+    expect(TestBed.inject(SyncWrapperService).sync).toHaveBeenCalledOnceWith(true);
+    fixture.destroy();
+  }));
+
+  it('reports an unsuccessful full sync instead of a generic request message', fakeAsync(() => {
+    const { fixture, dialog } = setup();
+    spyOn(window.ea, 'startMetisWifiHost').and.resolveTo({
+      ...host,
+      workspaceId: 'c'.repeat(32),
+    });
+    (window.confirm as jasmine.Spy).and.returnValue(true);
+    (TestBed.inject(SyncWrapperService).sync as jasmine.Spy).and.resolveTo(
+      'HANDLED_ERROR',
+    );
+    void dialog.syncDesktop();
+    flushMicrotasks();
+    expect(dialog.status()).toContain('did not complete');
+    fixture.destroy();
+  }));
 
   it('imports a phone pairing that arrives after the QR opens and stops checking on close', fakeAsync(() => {
     const { fixture, dialog, list, bootstrap } = setup();

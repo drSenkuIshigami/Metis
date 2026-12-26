@@ -39,6 +39,8 @@ class PhoneRelay:
         self.pending = {}
         self.lock = threading.RLock()
         self.last_poll = 0.0
+        self.poll_started = threading.Event()
+        self.poll_deadline = 0.0
         # Existing restricted registrations predate independent DAV credentials.
         if self.registration and "scope" in self.registration and "targetPassword" not in self.registration:
             self.registration = {**self.registration, "targetPassword": secrets.token_urlsafe(32),
@@ -271,6 +273,10 @@ class PhoneRelay:
             if self.registration is None:
                 self.save_registration(registration)
                 self.registration = registration
+            # Registration completes before Android starts its polling coroutine.
+            if time.monotonic() - self.last_poll > 8:
+                self.poll_started.clear()
+                self.poll_deadline = time.monotonic() + 3
         return self.response(start_response, "200 OK", self.info())
 
     def revise(self, environ, start_response):
@@ -352,6 +358,7 @@ class PhoneRelay:
         if not self.relay_auth(environ):
             return self.response(start_response, "403 Forbidden")
         self.last_poll = time.monotonic()
+        self.poll_started.set()
         try:
             request = self.requests.get(timeout=1.5)
         except queue.Empty:
@@ -381,6 +388,9 @@ class PhoneRelay:
             return self.response(start_response, "401 Unauthorized", headers=[("WWW-Authenticate", 'Basic realm="Metis"')])
         if environ.get("REQUEST_METHOD") not in METHODS:
             return self.response(start_response, "405 Method Not Allowed")
+        now = time.monotonic()
+        if now - self.last_poll > 8 and now < self.poll_deadline:
+            self.poll_started.wait(self.poll_deadline - now)
         if time.monotonic() - self.last_poll > 8:
             return self.response(start_response, "503 Service Unavailable")
         request_id = secrets.token_hex(16)

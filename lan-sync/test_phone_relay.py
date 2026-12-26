@@ -435,6 +435,25 @@ class PhoneRelayTest(unittest.TestCase):
         # Scoped offers now succeed
         self.assertEqual(self.call(relay, "/metis-scoped-setup", body=json.dumps(offer).encode())[0], "200 OK")
 
+    def test_first_full_sync_can_arrive_before_android_starts_polling(self):
+        relay = self.register("first-sync")
+        path = f"/metis-hub/{self.workspace}/super-productivity/sync-data.json"
+        result = []
+        worker = threading.Thread(target=lambda: result.append(self.call(relay, path, "GET")))
+        worker.start()
+        # Reproduce the delay between the registration response and Android's first poll.
+        worker.join(0.1)
+        self.assertTrue(worker.is_alive(), "The first DAV request returned before Android started polling")
+        auth = "Bearer " + self.secret
+        request = json.loads(self.call(relay, "/metis-relay/poll", auth=auth)[2])
+        self.assertEqual(request["path"], path)
+        self.call(relay, "/metis-relay/complete", body=json.dumps({"id": request["id"], "status": 404}).encode(), auth=auth)
+        worker.join(3)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(result[0][0], "404 Not Found")
+        relay.last_poll -= 10
+        self.assertEqual(self.call(relay, path, "GET")[0], "503 Service Unavailable")
+
     def test_two_hosts_forward_to_one_workspace_with_conditional_writes(self):
         home, office = self.register("home"), self.register("office")
         store = {}
