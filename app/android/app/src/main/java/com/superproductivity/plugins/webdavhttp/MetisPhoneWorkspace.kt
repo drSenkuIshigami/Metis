@@ -16,8 +16,50 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
+
+/** Keep only explicitly connected PCs in memory. Backgrounding stops all network
+ * work, while a return to the same process resumes the previously active relays. */
+internal class ForegroundRelaySessions {
+    private class Session(val start: () -> (() -> Unit)) {
+        var stop: (() -> Unit)? = null
+    }
+
+    private val sessions = mutableMapOf<String, Session>()
+    private var foreground = false
+
+    @Synchronized
+    fun connect(id: String, start: () -> (() -> Unit)) {
+        check(foreground) { "Keep Metis open while connecting the phone workspace." }
+        remove(id)
+        sessions[id] = Session(start).also { it.stop = it.start() }
+    }
+
+    @Synchronized
+    fun remove(id: String) {
+        sessions.remove(id)?.stop?.invoke()
+    }
+
+    @Synchronized
+    fun ids(): List<String> = sessions.keys.toList()
+
+    @Synchronized
+    fun pause() {
+        foreground = false
+        sessions.values.forEach {
+            it.stop?.invoke()
+            it.stop = null
+        }
+    }
+
+    @Synchronized
+    fun resume() {
+        foreground = true
+        sessions.values.forEach { if (it.stop == null) it.stop = it.start() }
+    }
+}
 
 /** One canonical encrypted sync-file workspace per local Android profile. */
 internal object MetisPhoneWorkspace {
@@ -26,9 +68,7 @@ internal object MetisPhoneWorkspace {
     private val jsonType = "application/json".toMediaType()
     private var preferences: SharedPreferences? = null
     private val workspaceFiles = mutableMapOf<File, PhoneWorkspaceFiles>()
-    @Volatile private var foreground = false
-    private data class RelaySession(val job: Job, val client: OkHttpClient)
-    private val relayJobs = mutableMapOf<String, RelaySession>()
+    private val relays = ForegroundRelaySessions()
 
     @Synchronized
     private fun prefs(context: Context): SharedPreferences {
@@ -82,6 +122,7 @@ internal object MetisPhoneWorkspace {
         val request = Request.Builder().url(MetisWifiTrust.checkedUrl(url) + "metis-relay/$endpoint")
             .header("Authorization", authorization).post(payload.toString().toRequestBody(jsonType)).build()
         client.newCall(request).execute().use { response ->
+            if (response.code >= 500) throw IOException("Windows workspace unavailable (${response.code}).")
             check(response.isSuccessful) { "The Windows workspace connection was rejected (${response.code})." }
             return JSONObject(response.body?.string() ?: "{}")
         }
@@ -361,47 +402,40 @@ internal object MetisPhoneWorkspace {
         // Retain the encrypted registration token for a deliberate future QR re-pair.
         saved.put("disabled", true)
         check(store.edit().putString(hostKey(id), saved.toString()).commit())
-        stopRelay(id)
-    }
-
-    private fun stopRelay(id: String) {
-        relayJobs.remove(id)?.let {
-            it.job.cancel()
-            it.client.dispatcher.cancelAll()
-            it.client.connectionPool.evictAll()
-        }
+        relays.remove(id)
     }
 
     @Synchronized
     fun pauseDevice(context: Context, deviceId: String) {
         val store = prefs(context)
-        relayJobs.keys.toList().forEach { id ->
+        relays.ids().forEach { id ->
             val saved = store.getString(hostKey(id), null)?.let(::JSONObject)
-            if (saved?.optString("deviceId", id) == deviceId) stopRelay(id)
+            if (saved?.optString("deviceId", id) == deviceId) relays.remove(id)
         }
     }
 
     @Synchronized
     fun stopAllRelays() {
-        foreground = false
-        relayJobs.keys.toList().forEach(::stopRelay)
+        relays.pause()
     }
 
     fun onForeground() {
-        foreground = true
+        if (!MetisProfileStorage.switching) relays.resume()
     }
 
     @Synchronized
     private fun startRelay(id: String, client: OkHttpClient, url: String, secret: String, files: PhoneWorkspaceFiles) {
-        stopRelay(id)
-        check(foreground) { "Keep Metis open while connecting the phone workspace." }
+        relays.connect(id) { launchRelay(client, url, secret, files) }
+    }
+
+    private fun launchRelay(client: OkHttpClient, url: String, secret: String, files: PhoneWorkspaceFiles): () -> Unit {
         val job = scope.launch {
             val auth = "Bearer $secret"
-            var failures = 0
-            while (isActive && failures < 5 && !MetisProfileStorage.switching) {
+            var retryDelay = 1000L
+            while (isActive && !MetisProfileStorage.switching) {
                 try {
                     val request = post(client, url, "poll", auth, JSONObject())
-                    failures = 0
+                    retryDelay = 1000L
                     if (!request.has("id")) continue
                     ensureActive()
                     val result = try {
@@ -417,12 +451,19 @@ internal object MetisPhoneWorkspace {
                     post(client, url, "complete", auth, completion)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
+                } catch (_: IOException) {
+                    delay(retryDelay)
+                    retryDelay = (retryDelay * 2).coerceAtMost(15000L)
                 } catch (_: Exception) {
-                    failures++
-                    delay(1000)
+                    // A rejected registration or invalid protocol response needs an explicit reconnect.
+                    break
                 }
             }
         }
-        relayJobs[id] = RelaySession(job, client)
+        return {
+            job.cancel()
+            client.dispatcher.cancelAll()
+            client.connectionPool.evictAll()
+        }
     }
 }

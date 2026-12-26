@@ -7,6 +7,28 @@ import org.junit.rules.TemporaryFolder
 import java.util.concurrent.CountDownLatch
 
 class PhoneWorkspaceFilesTest {
+    @Test fun `paused relays resume once and removed devices stay disconnected`() {
+        val sessions = ForegroundRelaySessions()
+        val events = mutableListOf<String>()
+        fun start(id: String): () -> Unit {
+            events.add("start $id")
+            return { events.add("stop $id") }
+        }
+        sessions.resume()
+        sessions.connect("home") { start("home") }
+        sessions.connect("office") { start("office") }
+        sessions.pause()
+        sessions.pause()
+        sessions.remove("office")
+        sessions.resume()
+        sessions.resume()
+        assertEquals(listOf("start home", "start office", "stop home", "stop office", "start home"), events)
+        sessions.remove("home")
+        sessions.pause()
+        sessions.resume()
+        assertTrue(sessions.ids().isEmpty())
+        assertEquals("stop home", events.last())
+    }
     @get:Rule val temporary = TemporaryFolder()
     private val workspace = "a".repeat(32)
     private val prefix = "/metis-hub/$workspace"
