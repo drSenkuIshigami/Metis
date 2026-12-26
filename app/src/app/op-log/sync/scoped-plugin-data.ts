@@ -163,32 +163,20 @@ export const planScopedPluginOperations = (
     );
   }
   for (const id of batch.userDataDeletes) {
-    push(
-      'PLUGIN_USER_DATA',
-      ActionType.PLUGIN_DELETE_USER_DATA,
-      OpType.Delete,
-      id,
-      { pluginId: id },
-    );
+    push('PLUGIN_USER_DATA', ActionType.PLUGIN_DELETE_USER_DATA, OpType.Delete, id, {
+      pluginId: id,
+    });
   }
   for (const entry of batch.metadataUpserts) {
     validateMetadata(entry);
-    push(
-      'PLUGIN_METADATA',
-      ActionType.PLUGIN_UPSERT_METADATA,
-      OpType.Update,
-      entry.id,
-      { pluginMetadata: structuredClone(entry) },
-    );
+    push('PLUGIN_METADATA', ActionType.PLUGIN_UPSERT_METADATA, OpType.Update, entry.id, {
+      pluginMetadata: structuredClone(entry),
+    });
   }
   for (const id of batch.metadataDeletes) {
-    push(
-      'PLUGIN_METADATA',
-      ActionType.PLUGIN_DELETE_METADATA,
-      OpType.Delete,
-      id,
-      { pluginId: id },
-    );
+    push('PLUGIN_METADATA', ActionType.PLUGIN_DELETE_METADATA, OpType.Delete, id, {
+      pluginId: id,
+    });
   }
   return { operations, vectorClock: clock };
 };

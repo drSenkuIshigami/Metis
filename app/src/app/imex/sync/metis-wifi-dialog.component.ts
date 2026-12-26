@@ -78,7 +78,9 @@ const readStringArray = (key: string): string[] => {
     const raw = localStorage.getItem(key);
     const parsed = raw ? (JSON.parse(raw) as unknown) : null;
     return Array.isArray(parsed)
-      ? parsed.filter((item): item is string => typeof item === 'string' && item.length > 0)
+      ? parsed.filter(
+          (item): item is string => typeof item === 'string' && item.length > 0,
+        )
       : [];
   } catch {
     return [];
@@ -115,14 +117,18 @@ const basePluginId = (rawId: string): string => {
       @if (host(); as pairing) {
         <p>Active profile: {{ pairing.profile || 'Default' }}</p>
         @if (pairing.workspaceId && !pairing.scope) {
-          <section style="border: 1px solid currentColor; border-radius: 6px; padding: 10px; margin-bottom: 12px;">
+          <section
+            style="border: 1px solid currentColor; border-radius: 6px; padding: 10px; margin-bottom: 12px;"
+          >
             <p style="margin: 0 0 6px 0;">
               <strong>Full-profile workspace is active</strong>
               @if (deviceNameFor(pairing.workspaceId)) {
                 · {{ deviceNameFor(pairing.workspaceId) }}
               }
             </p>
-            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px;">
+            <div
+              style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px;"
+            >
               <label
                 >Paired device name
                 <input
@@ -163,11 +169,15 @@ const basePluginId = (rawId: string): string => {
           <section>
             <h3>Sync targets in this profile</h3>
             @for (target of targets(); track target.scope.targetId) {
-              <div style="border: 1px solid currentColor; border-radius: 6px; padding: 8px; margin-bottom: 8px;">
+              <div
+                style="border: 1px solid currentColor; border-radius: 6px; padding: 8px; margin-bottom: 8px;"
+              >
                 <p style="margin: 0 0 4px 0;">
                   <strong>{{ target.scope.name }}</strong>
                   @if (defaultTargetId() === target.scope.targetId) {
-                    <span style="margin-left: 6px; font-size: 0.85em; opacity: 0.8;">(Default)</span>
+                    <span style="margin-left: 6px; font-size: 0.85em; opacity: 0.8;"
+                      >(Default)</span
+                    >
                   }
                   · rev {{ target.scope.revision }} ·
                   @if (target.revoked) {
@@ -278,7 +288,8 @@ const basePluginId = (rawId: string): string => {
                 }
                 @if (diff.removedProjectIds.length) {
                   <p style="margin: 2px 0;">
-                    − Removed projects (target only): {{ formatProjectList(diff.removedProjectIds) }}
+                    − Removed projects (target only):
+                    {{ formatProjectList(diff.removedProjectIds) }}
                   </p>
                 }
                 @if (diff.addedPluginIds.length) {
@@ -288,7 +299,8 @@ const basePluginId = (rawId: string): string => {
                 }
                 @if (diff.removedPluginIds.length) {
                   <p style="margin: 2px 0;">
-                    − Removed plugins (target only): {{ diff.removedPluginIds.join(', ') }}
+                    − Removed plugins (target only):
+                    {{ diff.removedPluginIds.join(', ') }}
                   </p>
                 }
                 @if (
@@ -550,12 +562,16 @@ const basePluginId = (rawId: string): string => {
       @if (!desktop && scopedHosts().length) {
         <h3>Selected-project connections</h3>
         @for (connection of scopedHosts(); track connection.id) {
-          <div style="border: 1px solid currentColor; border-radius: 6px; padding: 8px; margin-bottom: 8px;">
+          <div
+            style="border: 1px solid currentColor; border-radius: 6px; padding: 8px; margin-bottom: 8px;"
+          >
             <p style="margin: 0 0 4px 0;">
               <strong>{{ connection.label }}</strong>
               @if (connection.scope; as cScope) {
                 @if (defaultTargetId() === cScope.targetId) {
-                  <span style="margin-left: 6px; font-size: 0.85em; opacity: 0.8;">(Default)</span>
+                  <span style="margin-left: 6px; font-size: 0.85em; opacity: 0.8;"
+                    >(Default)</span
+                  >
                 }
                 · rev {{ cScope.revision }} · {{ cScope.projectIds.length }} projects ·
                 {{ cScope.pluginIds.length }} plugins
@@ -654,16 +670,26 @@ const basePluginId = (rawId: string): string => {
               @if (editPhoneDiff(); as diff) {
                 <div style="margin: 8px 0; font-size: 0.9em;">
                   @if (diff.addedProjectIds.length) {
-                    <p style="margin: 2px 0;">+ Added projects: {{ formatProjectList(diff.addedProjectIds) }}</p>
+                    <p style="margin: 2px 0;">
+                      + Added projects: {{ formatProjectList(diff.addedProjectIds) }}
+                    </p>
                   }
                   @if (diff.removedProjectIds.length) {
-                    <p style="margin: 2px 0;">− Removed projects (target only): {{ formatProjectList(diff.removedProjectIds) }}</p>
+                    <p style="margin: 2px 0;">
+                      − Removed projects (target only):
+                      {{ formatProjectList(diff.removedProjectIds) }}
+                    </p>
                   }
                   @if (diff.addedPluginIds.length) {
-                    <p style="margin: 2px 0;">+ Added plugins: {{ formatPluginList(diff.addedPluginIds) }}</p>
+                    <p style="margin: 2px 0;">
+                      + Added plugins: {{ formatPluginList(diff.addedPluginIds) }}
+                    </p>
                   }
                   @if (diff.removedPluginIds.length) {
-                    <p style="margin: 2px 0;">− Removed plugins (target only): {{ formatPluginList(diff.removedPluginIds) }}</p>
+                    <p style="margin: 2px 0;">
+                      − Removed plugins (target only):
+                      {{ formatPluginList(diff.removedPluginIds) }}
+                    </p>
                   }
                 </div>
               }
@@ -693,11 +719,15 @@ const basePluginId = (rawId: string): string => {
           selective sync, then scan its new QR code.
         </p>
         @for (connection of workspaceHosts(); track connection.id) {
-          <div style="border: 1px solid currentColor; border-radius: 6px; padding: 8px; margin-bottom: 8px;">
+          <div
+            style="border: 1px solid currentColor; border-radius: 6px; padding: 8px; margin-bottom: 8px;"
+          >
             <p style="margin: 0 0 4px 0;">
               <strong>{{ connection.label }}</strong>
               @if (lastSyncKind() === 'full' && defaultFullHostId() === connection.id) {
-                <span style="margin-left: 6px; font-size: 0.85em; opacity: 0.8;">(Default)</span>
+                <span style="margin-left: 6px; font-size: 0.85em; opacity: 0.8;"
+                  >(Default)</span
+                >
               }
               · Full sync
             </p>
@@ -726,14 +756,18 @@ const basePluginId = (rawId: string): string => {
         }
       }
       @if (availableProfiles().length) {
-        <section style="border-top: 1px solid currentColor; padding-top: 10px; margin-top: 12px;">
+        <section
+          style="border-top: 1px solid currentColor; padding-top: 10px; margin-top: 12px;"
+        >
           <h3 style="margin: 0 0 4px 0;">Profiles to sync</h3>
           <p style="margin: 0 0 8px 0; font-size: 0.9em; opacity: 0.85;">
-            Choose which local profiles participate in Wi-Fi sync. Each profile keeps
-            its own isolated encrypted workspace — profiles are never mixed together.
+            Choose which local profiles participate in Wi-Fi sync. Each profile keeps its
+            own isolated encrypted workspace — profiles are never mixed together.
           </p>
           @for (profileName of availableProfiles(); track profileName) {
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px;">
+            <div
+              style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px;"
+            >
               <label
                 ><input
                   type="checkbox"
@@ -742,7 +776,9 @@ const basePluginId = (rawId: string): string => {
                 />
                 <strong>{{ profileName }}</strong>
                 @if (profileName.toLowerCase() === activeProfile().toLowerCase()) {
-                  <span style="margin-left: 6px; font-size: 0.85em; opacity: 0.8;">(Active)</span>
+                  <span style="margin-left: 6px; font-size: 0.85em; opacity: 0.8;"
+                    >(Active)</span
+                  >
                 }
               </label>
               @if (profileName.toLowerCase() !== activeProfile().toLowerCase()) {
@@ -825,8 +861,7 @@ export class MetisWifiDialogComponent implements OnInit {
   readonly targets = signal<MetisSyncTargetSummary[]>([]);
   readonly editingTargetId = signal<string | null>(null);
   readonly editingTarget = computed(
-    () =>
-      this.targets().find((t) => t.scope.targetId === this.editingTargetId()) ?? null,
+    () => this.targets().find((t) => t.scope.targetId === this.editingTargetId()) ?? null,
   );
   readonly editName = signal('');
   readonly editProjectIds = signal<string[]>([]);
@@ -973,15 +1008,16 @@ export class MetisWifiDialogComponent implements OnInit {
 
   private async loadProfiles(): Promise<void> {
     try {
-      const info = this.desktop && window.ea
-        ? await window.ea.getMetisProfiles()
-        : !this.desktop && androidInterface.getMetisProfiles
-          ? (JSON.parse(androidInterface.getMetisProfiles()) as {
-              supported: boolean;
-              active: string;
-              profiles: string[];
-            })
-          : null;
+      const info =
+        this.desktop && window.ea
+          ? await window.ea.getMetisProfiles()
+          : !this.desktop && androidInterface.getMetisProfiles
+            ? (JSON.parse(androidInterface.getMetisProfiles()) as {
+                supported: boolean;
+                active: string;
+                profiles: string[];
+              })
+            : null;
       if (!info || !Array.isArray(info.profiles)) return;
       this.activeProfile.set(info.active || 'Default');
       this.availableProfiles.set(info.profiles);
@@ -1135,7 +1171,11 @@ export class MetisWifiDialogComponent implements OnInit {
       const connection = await this.scopedTransport.reconnectPhone(phoneHost.id);
       await this.scopedSync.assertCanReviseScope(connection);
       await this.scopedTransport.revisePhoneTargetOnHost(phoneHost.id, nextScope);
-      await this.scopedSync.reviseScope(connection, nextScope, connection.bootstrapSource === 'pc');
+      await this.scopedSync.reviseScope(
+        connection,
+        nextScope,
+        connection.bootstrapSource === 'pc',
+      );
       const updated = await this.scopedTransport.acceptPhoneRevision(
         phoneHost.id,
         nextScope,
@@ -1177,7 +1217,9 @@ export class MetisWifiDialogComponent implements OnInit {
         'Switched to selective sync. Select projects and plugins below to offer a target.',
       );
     } catch {
-      this.status.set('Could not switch to selective sync. Retry after closing active sync.');
+      this.status.set(
+        'Could not switch to selective sync. Retry after closing active sync.',
+      );
     } finally {
       this.busy.set(false);
     }
@@ -1240,7 +1282,8 @@ export class MetisWifiDialogComponent implements OnInit {
     this.busy.set(true);
     try {
       await window.ea.revokeMetisWifiTarget(target.scope.targetId);
-      if (this.editingTargetId() === target.scope.targetId) this.editingTargetId.set(null);
+      if (this.editingTargetId() === target.scope.targetId)
+        this.editingTargetId.set(null);
       await this.refreshDesktopTargets();
       this.host.set(await window.ea.startMetisWifiHost());
       this.status.set(`Target "${target.scope.name}" revoked.`);
@@ -1455,11 +1498,11 @@ export class MetisWifiDialogComponent implements OnInit {
       const chosen = remembered ?? (activeTargets.length === 1 ? activeTargets[0] : null);
       if (chosen) {
         this.rememberDefaultTarget(chosen.scope.targetId);
-        await this.runScoped(
-          this.scopedTransport.desktopTargetConnection(host, chosen),
-        );
+        await this.runScoped(this.scopedTransport.desktopTargetConnection(host, chosen));
       } else if (activeTargets.length > 1) {
-        this.status.set('Choose Sync now on a target above to set your default and synchronize it.');
+        this.status.set(
+          'Choose Sync now on a target above to set your default and synchronize it.',
+        );
       } else if (host.scope && !host.revoked) {
         await this.runScoped(this.scopedTransport.desktopConnection(host));
       } else if (host.scopeOffer) {
@@ -1514,7 +1557,9 @@ export class MetisWifiDialogComponent implements OnInit {
       if (pairing.scope && !pairing.scopeOffer) {
         this.phonePairing.set(pairing);
         this.pairMode.set('scoped');
-        this.targetName.set(existingName || pairing.scope.name || `PC ${pairing.id.slice(0, 8)}`);
+        this.targetName.set(
+          existingName || pairing.scope.name || `PC ${pairing.id.slice(0, 8)}`,
+        );
         this.selectedIds.set([...pairing.scope.projectIds]);
         this.selectedPluginIds.set([...pairing.scope.pluginIds]);
         this.status.set('Name this PC and confirm the selected-project connection.');
@@ -1527,7 +1572,9 @@ export class MetisWifiDialogComponent implements OnInit {
           localStorage.getItem(`metis-scoped-pending-${pairing.id}`) ?? '',
         );
         this.targetName.set(
-          existingName || pairing.scopeOffer?.scope.name || `PC ${pairing.id.slice(0, 8)}`,
+          existingName ||
+            pairing.scopeOffer?.scope.name ||
+            `PC ${pairing.id.slice(0, 8)}`,
         );
         this.selectedIds.set(pairing.scopeOffer?.scope.projectIds ?? []);
         this.selectedPluginIds.set(pairing.scopeOffer?.scope.pluginIds ?? []);
@@ -1708,7 +1755,11 @@ export class MetisWifiDialogComponent implements OnInit {
         return;
       }
       await this.scopedSync.assertCanReviseScope(connection);
-      await this.scopedSync.reviseScope(connection, connection.pendingScope, connection.bootstrapSource === 'pc');
+      await this.scopedSync.reviseScope(
+        connection,
+        connection.pendingScope,
+        connection.bootstrapSource === 'pc',
+      );
       connection = await this.scopedTransport.acceptPhoneRevision(
         connection.hostId,
         connection.pendingScope,

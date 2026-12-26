@@ -21,10 +21,7 @@ describe('Scoped plugin data', () => {
       ],
     };
     const projected = projectSnapshotForScope(snapshot, [], ['habits']);
-    expect(projected.pluginUserData?.map((e) => e.id)).toEqual([
-      'habits',
-      'habits:work',
-    ]);
+    expect(projected.pluginUserData?.map((e) => e.id)).toEqual(['habits', 'habits:work']);
     expect(projected.pluginMetadata?.map((e) => e.id)).toEqual(['habits']);
   });
 
@@ -40,7 +37,7 @@ describe('Scoped plugin data', () => {
       pluginMetadata: [{ id: 'habits', isEnabled: false }],
     };
     const batch = buildScopedPluginChanges(before, after, ['habits'])!;
-    const plan = planScopedPluginOperations(batch, ['habits'], 'c1', {}, 1);
+    const plan = planScopedPluginOperations(batch, ['habits'], 'client1', {}, 1);
     expect(plan.operations.map((op) => op.actionType)).toEqual([
       ActionType.PLUGIN_UPSERT_USER_DATA,
       ActionType.PLUGIN_DELETE_USER_DATA,
@@ -50,7 +47,7 @@ describe('Scoped plugin data', () => {
       planScopedPluginOperations(
         { ...batch, userDataDeletes: ['private-plugin'] },
         ['habits'],
-        'c1',
+        'client1',
         {},
         1,
       ),

@@ -185,8 +185,15 @@ export const validateScopedArchiveTransition = (
   const selected = new Set(projectIds);
   const seen = new Set<string>();
   const check = (task: Task): void => {
-    if (!task || !safeId(task.id) || !safeId(task.projectId) || !selected.has(task.projectId)) {
-      throw new Error('Archive transition references a task outside the authorized scope');
+    if (
+      !task ||
+      !safeId(task.id) ||
+      !safeId(task.projectId) ||
+      !selected.has(task.projectId)
+    ) {
+      throw new Error(
+        'Archive transition references a task outside the authorized scope',
+      );
     }
     if (seen.has(task.id)) {
       throw new Error('Duplicate task in scoped archive transition');
@@ -215,7 +222,12 @@ export const applyScopedArchiveTransition = (
   current: Pick<AppDataComplete, 'archiveYoung' | 'archiveOld' | 'task'>,
   projectIds: readonly string[],
   transition: ScopedArchiveTransition,
-): { archiveYoung: ArchiveModel; archiveOld: ArchiveModel; taskIdsRemoved: string[]; tasksRestored: Task[] } => {
+): {
+  archiveYoung: ArchiveModel;
+  archiveOld: ArchiveModel;
+  taskIdsRemoved: string[];
+  tasksRestored: Task[];
+} => {
   validateScopedArchiveTransition(transition, projectIds);
   const archiveYoung = structuredClone(current.archiveYoung);
   const archiveOld = structuredClone(current.archiveOld);
@@ -225,7 +237,9 @@ export const applyScopedArchiveTransition = (
 
   const upsert = (model: ArchiveModel, task: Task): void => {
     if (model.task.entities[task.id]) {
-      if (!deepEqual(comparableTask(model.task.entities[task.id]!), comparableTask(task))) {
+      if (
+        !deepEqual(comparableTask(model.task.entities[task.id]!), comparableTask(task))
+      ) {
         throw new Error('Concurrent scoped archive conflict');
       }
       return;

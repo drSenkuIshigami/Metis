@@ -79,8 +79,20 @@ describe('Scoped scope revision transitions', () => {
         task: {
           ids: ['archA', 'archB'],
           entities: {
-            archA: { ...DEFAULT_TASK, id: 'archA', projectId: 'projA', title: 'A', created: 1 },
-            archB: { ...DEFAULT_TASK, id: 'archB', projectId: 'projB', title: 'B', created: 1 },
+            archA: {
+              ...DEFAULT_TASK,
+              id: 'archA',
+              projectId: 'projA',
+              title: 'A',
+              created: 1,
+            },
+            archB: {
+              ...DEFAULT_TASK,
+              id: 'archB',
+              projectId: 'projB',
+              title: 'B',
+              created: 1,
+            },
           },
         },
       },

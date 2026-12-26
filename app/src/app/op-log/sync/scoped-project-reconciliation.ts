@@ -149,12 +149,15 @@ export const createScopedProjectChangeBatch = (
   // Keep multi-task parent/subtask tree crossings on the strict structural guard.
   const crossScopeMoves =
     rawMoves &&
-    [...rawMoves.exportedOut.map(({ id }) => id), ...rawMoves.importedIn.map(({ id }) => id)].every(
+    [
+      ...rawMoves.exportedOut.map(({ id }) => id),
+      ...rawMoves.importedIn.map(({ id }) => id),
+    ].every(
       (id) =>
         !beforeFull.task.entities[id]?.parentId &&
-        !(beforeFull.task.entities[id]?.subTaskIds?.length) &&
+        !beforeFull.task.entities[id]?.subTaskIds?.length &&
         !afterFull.task.entities[id]?.parentId &&
-        !(afterFull.task.entities[id]?.subTaskIds?.length),
+        !afterFull.task.entities[id]?.subTaskIds?.length,
     )
       ? rawMoves
       : undefined;
@@ -167,13 +170,17 @@ export const createScopedProjectChangeBatch = (
       delete moveNormalizedBefore.task.entities[id];
       delete base.task.entities[id];
     }
-    moveNormalizedBefore.task.ids = moveNormalizedBefore.task.ids.filter((id) => !exportedIds.has(id));
+    moveNormalizedBefore.task.ids = moveNormalizedBefore.task.ids.filter(
+      (id) => !exportedIds.has(id),
+    );
     base.task.ids = base.task.ids.filter((id) => !exportedIds.has(id));
     for (const id of importedIds) {
       delete moveNormalizedAfter.task.entities[id];
       delete next.task.entities[id];
     }
-    moveNormalizedAfter.task.ids = moveNormalizedAfter.task.ids.filter((id) => !importedIds.has(id));
+    moveNormalizedAfter.task.ids = moveNormalizedAfter.task.ids.filter(
+      (id) => !importedIds.has(id),
+    );
     next.task.ids = next.task.ids.filter((id) => !importedIds.has(id));
     for (const state of [moveNormalizedBefore, base]) {
       for (const project of Object.values(state.project.entities)) {

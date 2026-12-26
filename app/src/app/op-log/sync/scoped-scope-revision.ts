@@ -60,9 +60,13 @@ export const computeScopeRevisionDiff = (
     fromRevision: previous.revision,
     toRevision: next.revision,
     addedProjectIds: sortUnique(next.projectIds.filter((id) => !prevProjects.has(id))),
-    removedProjectIds: sortUnique(previous.projectIds.filter((id) => !nextProjects.has(id))),
+    removedProjectIds: sortUnique(
+      previous.projectIds.filter((id) => !nextProjects.has(id)),
+    ),
     retainedProjectIds: sortUnique(next.projectIds.filter((id) => prevProjects.has(id))),
-    addedPluginIds: sortUnique((next.pluginIds ?? []).filter((id) => !prevPlugins.has(id))),
+    addedPluginIds: sortUnique(
+      (next.pluginIds ?? []).filter((id) => !prevPlugins.has(id)),
+    ),
     removedPluginIds: sortUnique(
       (previous.pluginIds ?? []).filter((id) => !nextPlugins.has(id)),
     ),
@@ -162,17 +166,11 @@ export const planTargetScopeRemoval = (
         });
       }
     }
-    push(
-      'PROJECT',
-      ActionType.TASK_SHARED_DELETE_PROJECT,
-      OpType.Delete,
+    push('PROJECT', ActionType.TASK_SHARED_DELETE_PROJECT, OpType.Delete, projectId, {
       projectId,
-      {
-        projectId,
-        noteIds,
-        allTaskIds,
-      },
-    );
+      noteIds,
+      allTaskIds,
+    });
   }
 
   // Only remove plugin records that match a dropped plugin ID and do NOT match a retained one.

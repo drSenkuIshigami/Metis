@@ -57,7 +57,9 @@ export const buildCrossScopeMoves = (
     const prev = before.task.entities[id];
     if (prev && !selected.has(prev.projectId)) {
       if (next.issueProviderId || next.issueId || next.issueType || next.reminderId) {
-        throw new Error('Cross-scope import with external issue or reminder data is unsupported');
+        throw new Error(
+          'Cross-scope import with external issue or reminder data is unsupported',
+        );
       }
       importedIn.push({
         id,

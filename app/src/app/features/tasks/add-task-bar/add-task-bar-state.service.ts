@@ -230,7 +230,7 @@ export class AddTaskBarStateService {
     }
   }
 
-  resetAfterAdd(keepBatchOptions: boolean = true): void {
+  resetAfterAdd(keepBatchOptions: boolean = false): void {
     // Always clear one-off title/note/attachments and inline #tags typed in text.
     // When adding multiple tasks in a batch, keep all explicitly picked option chips.
     this._taskInputState.update((state) =>

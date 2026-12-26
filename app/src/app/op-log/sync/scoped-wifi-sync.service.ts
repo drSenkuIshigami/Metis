@@ -198,11 +198,9 @@ export class ScopedWifiSyncService {
                 Date.now(),
               );
               if (removal.operations.length) {
-                await this._remoteOps.applyNonConflictingOps(
-                  removal.operations,
-                  true,
-                  { skipDeferredActionDrain: true },
-                );
+                await this._remoteOps.applyNonConflictingOps(removal.operations, true, {
+                  skipDeferredActionDrain: true,
+                });
               }
               await this._archives.saveArchivesAtomic(
                 removal.archiveYoung,

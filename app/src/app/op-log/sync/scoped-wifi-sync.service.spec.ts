@@ -327,9 +327,9 @@ describe('ScopedWifiSyncService', () => {
     await expectAsync(service.assertCanReviseScope(connection)).toBeRejectedWithError(
       /pending/,
     );
-    await expectAsync(
-      service.reviseScope(connection, nextScope),
-    ).toBeRejectedWithError(/pending/);
+    await expectAsync(service.reviseScope(connection, nextScope)).toBeRejectedWithError(
+      /pending/,
+    );
     expect((await journal.getState(scope)).revision).toBe(1);
 
     transport.readAcknowledgement.and.resolveTo(pending);

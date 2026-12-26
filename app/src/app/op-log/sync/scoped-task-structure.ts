@@ -315,12 +315,15 @@ const buildParentTimeUpdates = (
   }
   const hasAnyTime =
     [...affectedParents].some(
-      (id) => hasNonZeroTime(before.task.entities[id]) || hasNonZeroTime(after.task.entities[id]),
+      (id) =>
+        hasNonZeroTime(before.task.entities[id]) ||
+        hasNonZeroTime(after.task.entities[id]),
     ) ||
     [...new Set([...previous.keys(), ...next.keys()])].some(
       (id) =>
         previous.get(id)?.parentId !== next.get(id)?.parentId &&
-        (hasNonZeroTime(before.task.entities[id]) || hasNonZeroTime(after.task.entities[id])),
+        (hasNonZeroTime(before.task.entities[id]) ||
+          hasNonZeroTime(after.task.entities[id])),
     );
   if (!hasAnyTime) return undefined;
 

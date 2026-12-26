@@ -503,8 +503,7 @@ export class AddTaskBarComponent implements AfterViewInit, OnInit, OnDestroy {
       this.stateService.updateEstimate(tasksCfg.defaultTaskEstimateMs);
     }
     if (
-      (tasksCfg.defaultTaskDue === 'today' ||
-        tasksCfg.defaultTaskDue === 'tomorrow') &&
+      (tasksCfg.defaultTaskDue === 'today' || tasksCfg.defaultTaskDue === 'tomorrow') &&
       !this.stateService.state().date &&
       !this.stateService.state().isDateExplicitlyCleared
     ) {

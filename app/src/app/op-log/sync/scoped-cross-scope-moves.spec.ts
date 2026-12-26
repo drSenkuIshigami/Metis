@@ -1,6 +1,7 @@
 import { DEFAULT_TASK, Task } from '../../features/tasks/task.model';
 import { DEFAULT_PROJECT } from '../../features/project/project.const';
 import { AppDataComplete, withDefaultModelSlices } from '../model/model-config';
+import { projectSnapshotForScope } from '../backup/project-snapshot-projection';
 import {
   createScopedProjectChangeBatch,
   planScopedProjectReconciliation,
@@ -62,7 +63,18 @@ describe('Scoped cross-scope moves', () => {
     const before = state([task('t1', 'work'), task('t2', 'personal')]);
     const after = state([task('t1', 'personal'), task('t2', 'work')]);
     const moves = buildCrossScopeMoves(before, after, ['work'])!;
-    const plan = planCrossScopeMoveOperations(before, ['work'], moves, 'c1', {}, 1);
+    const receiver = state([task('t1', 'work')]);
+    const plan = planCrossScopeMoveOperations(
+      receiver,
+      ['work'],
+      moves,
+      'client1',
+      {},
+      1,
+    );
+    expect(() =>
+      planCrossScopeMoveOperations(before, ['work'], moves, 'client1', {}, 1),
+    ).toThrowError(/collides with an existing task/);
     expect(plan.operations.length).toBe(2);
     expect(plan.operations[0].entityIds).toEqual(['t1']);
     expect(plan.operations[1].entityId).toBe('t2');
@@ -116,9 +128,20 @@ describe('Scoped cross-scope moves', () => {
     expect(batch.crossScopeMoves?.exportedOut.map(({ id }) => id)).toEqual(['t1']);
     expect(batch.crossScopeMoves?.importedIn.map(({ id }) => id)).toEqual(['t2']);
     expect(JSON.stringify(batch)).not.toContain('personal');
-    const planned = planScopedProjectReconciliation(scope, cursor, batch, before, 'c1', {}, 1);
+    const receiver = withDefaultModelSlices(
+      projectSnapshotForScope(before, scope.projectIds),
+    );
+    const planned = planScopedProjectReconciliation(
+      scope,
+      cursor,
+      batch,
+      receiver,
+      'client1',
+      {},
+      1,
+    );
     expect(planned.operations.length).toBeGreaterThanOrEqual(2);
-    const rebased = rebaseScopedProjection(scope, before, batch) as AppDataComplete;
+    const rebased = rebaseScopedProjection(scope, receiver, batch) as AppDataComplete;
     expect(rebased.task.entities['t1']).toBeUndefined();
     expect(rebased.task.entities['t2']?.projectId).toBe('work');
     expect(rebased.project.entities['work']?.taskIds).toEqual(['t2']);

@@ -171,12 +171,18 @@ export const projectSnapshotForScope = (
     timeTracking: projectTime(source.timeTracking),
     pluginUserData: Array.isArray(source.pluginUserData)
       ? source.pluginUserData.filter(
-          (entry) => entry && typeof entry.id === 'string' && matchesSelectedPlugin(entry.id, selectedPlugins),
+          (entry) =>
+            entry &&
+            typeof entry.id === 'string' &&
+            matchesSelectedPlugin(entry.id, selectedPlugins),
         )
       : [],
     pluginMetadata: Array.isArray(source.pluginMetadata)
       ? source.pluginMetadata.filter(
-          (entry) => entry && typeof entry.id === 'string' && matchesSelectedPlugin(entry.id, selectedPlugins),
+          (entry) =>
+            entry &&
+            typeof entry.id === 'string' &&
+            matchesSelectedPlugin(entry.id, selectedPlugins),
         )
       : [],
     archiveYoung: archive(source.archiveYoung, youngTasks),

@@ -337,13 +337,13 @@ describe('Scoped structural task reconciliation', () => {
       ...before.task.entities['child']!,
       timeSpent: 3600000,
       timeEstimate: 7200000,
-      timeSpentOnDay: { '2026-12-25': 3600000 },
+      timeSpentOnDay: { ['2026-12-25']: 3600000 },
     });
     put(before, {
       ...before.task.entities['root']!,
       timeSpent: 3600000,
       timeEstimate: 3600000,
-      timeSpentOnDay: { '2026-12-25': 3600000 },
+      timeSpentOnDay: { ['2026-12-25']: 3600000 },
     });
     const after = structuredClone(before);
     put(after, {
@@ -358,7 +358,7 @@ describe('Scoped structural task reconciliation', () => {
       subTaskIds: ['child'],
       timeSpent: 3600000,
       timeEstimate: 3600000,
-      timeSpentOnDay: { '2026-12-25': 3600000 },
+      timeSpentOnDay: { ['2026-12-25']: 3600000 },
     });
     put(after, {
       ...after.task.entities['child']!,
@@ -383,13 +383,13 @@ describe('Scoped structural task reconciliation', () => {
       ...before.task.entities['child']!,
       timeSpent: 1000,
       timeEstimate: 2000,
-      timeSpentOnDay: { '2026-12-25': 1000 },
+      timeSpentOnDay: { ['2026-12-25']: 1000 },
     });
     put(before, {
       ...before.task.entities['root']!,
       timeSpent: 1000,
       timeEstimate: 1000,
-      timeSpentOnDay: { '2026-12-25': 1000 },
+      timeSpentOnDay: { ['2026-12-25']: 1000 },
     });
     const badParent = structuredClone(before);
     put(badParent, { ...badParent.task.entities['root']!, subTaskIds: [] });

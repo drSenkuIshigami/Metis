@@ -266,8 +266,8 @@ const postMasterJson = async <T>(
         timeout: 10000,
         headers: {
           Authorization: `Basic ${Buffer.from(`metis:${masterPassword}`).toString('base64')}`,
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(payload),
+          ['Content-Type']: 'application/json',
+          ['Content-Length']: Buffer.byteLength(payload),
         },
       },
       (response) => {
@@ -330,9 +330,7 @@ const reviseScope = async (
   return updated;
 };
 
-const listTargets = async (
-  pairing: MetisWifiHost,
-): Promise<MetisSyncTargetSummary[]> => {
+const listTargets = async (pairing: MetisWifiHost): Promise<MetisSyncTargetSummary[]> => {
   if (!pairing.hubSupported) return [];
   const data = await postMasterJson<{ targets?: MetisSyncTargetSummary[] }>(
     pairing,
@@ -370,9 +368,9 @@ export const initMetisWifiHost = (): void => {
         | MetisSyncTargetScope
         | { targetId: string; scope: MetisSyncTargetScope },
     ) => {
-      if (event.senderFrame !== event.sender.mainFrame) throw new Error('Invalid sender.');
-      const nextScope =
-        'scope' in requestPayload ? requestPayload.scope : requestPayload;
+      if (event.senderFrame !== event.sender.mainFrame)
+        throw new Error('Invalid sender.');
+      const nextScope = 'scope' in requestPayload ? requestPayload.scope : requestPayload;
       if (
         'targetId' in requestPayload &&
         'scope' in requestPayload &&

@@ -54,12 +54,16 @@ describe('Scoped archive transitions', () => {
     after.archiveYoung.task.entities['w1'] = task('w1', 'work');
 
     const transition = buildScopedArchiveTransition(before, after, ['work']);
-    expect(transition?.archived).toEqual([{ tier: 'archiveYoung', task: task('w1', 'work') }]);
+    expect(transition?.archived).toEqual([
+      { tier: 'archiveYoung', task: task('w1', 'work') },
+    ]);
 
     const applied = applyScopedArchiveTransition(before, ['work'], transition!);
     expect(applied.taskIdsRemoved).toEqual(['w1']);
     expect(applied.archiveYoung.task.entities['w1']).toBeDefined();
-    expect(applied.archiveYoung.task.entities['pArch']).toEqual(task('pArch', 'personal'));
+    expect(applied.archiveYoung.task.entities['pArch']).toEqual(
+      task('pArch', 'personal'),
+    );
 
     const normBase = structuredClone(before);
     const normNext = structuredClone(after);
@@ -99,9 +103,9 @@ describe('Scoped archive transitions', () => {
 
     const diverged = structuredClone(before);
     diverged.task.entities['w1'] = { ...task('w1', 'work'), title: 'Local edit' };
-    expect(() => applyScopedArchiveTransition(diverged, ['work'], transition)).toThrowError(
-      /conflict/,
-    );
+    expect(() =>
+      applyScopedArchiveTransition(diverged, ['work'], transition),
+    ).toThrowError(/conflict/);
   });
   it('emits live delete and add operations for archived and restored tasks', () => {
     const before = base();
@@ -111,7 +115,14 @@ describe('Scoped archive transitions', () => {
     after.archiveYoung.task.ids.push('w1');
     after.archiveYoung.task.entities['w1'] = task('w1', 'work');
     const transition = buildScopedArchiveTransition(before, after, ['work'])!;
-    const ops = planScopedArchiveOperations(before, ['work'], transition, 'c1', {}, 1);
+    const ops = planScopedArchiveOperations(
+      before,
+      ['work'],
+      transition,
+      'client1',
+      {},
+      1,
+    );
     expect(ops.operations.length).toBe(1);
     expect(ops.operations[0].entityIds).toEqual(['w1']);
   });
