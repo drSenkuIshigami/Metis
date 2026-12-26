@@ -67,6 +67,7 @@ export interface MetisScopeOffer {
 }
 
 export interface MetisWifiHost extends MetisWifiPairing {
+  adapters?: { name: string; address: string }[];
   qr: string;
   leafFingerprint: string;
 }

@@ -35,7 +35,7 @@ import {
 } from './shared-with-frontend/metis-wifi-sync.model';
 
 export interface ElectronAPI {
-  startMetisWifiHost(): Promise<MetisWifiHost>;
+  startMetisWifiHost(address?: string): Promise<MetisWifiHost>;
   reviseMetisWifiScope(scope: MetisSyncTargetScope): Promise<MetisWifiHost>;
   listMetisWifiTargets(): Promise<MetisSyncTargetSummary[]>;
   revokeMetisWifiTarget(

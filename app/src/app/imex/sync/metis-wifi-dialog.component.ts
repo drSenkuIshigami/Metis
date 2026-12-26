@@ -423,6 +423,20 @@ const basePluginId = (rawId: string): string => {
             }
           </fieldset>
         }
+        <label>
+          Windows network
+          <select
+            [disabled]="busy()"
+            [value]="pairing.url"
+            (change)="changeAdapter($event)"
+          >
+            @for (adapter of pairing.adapters ?? []; track adapter.address) {
+              <option [value]="'https://' + adapter.address + ':2347/'">
+                {{ adapter.name }} · {{ adapter.address }}
+              </option>
+            }
+          </select>
+        </label>
         <p>Open Wi-Fi Sync on Android and scan this code.</p>
         <p>
           On Windows, allow Metis Wi-Fi Host through Windows Firewall for your current
@@ -1686,6 +1700,23 @@ export class MetisWifiDialogComponent implements OnInit {
       this.status.set('Selected-project connection removed.');
     } catch {
       this.status.set('Unable to remove the selected-project connection.');
+    }
+  }
+
+  async changeAdapter(event: Event): Promise<void> {
+    const url = (event.target as HTMLSelectElement).value;
+    const adapter = this.host()?.adapters?.find(
+      (item) => url === `https://${item.address}:2347/`,
+    );
+    if (!adapter || this.busy()) return;
+    this.busy.set(true);
+    try {
+      this.host.set(await window.ea.startMetisWifiHost(adapter.address));
+      this.status.set('Network changed. Reconnect on Android or scan the new QR code.');
+    } catch {
+      this.status.set('Could not start the host on the selected network.');
+    } finally {
+      this.busy.set(false);
     }
   }
 

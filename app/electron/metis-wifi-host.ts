@@ -1,6 +1,8 @@
 import { app, ipcMain } from 'electron';
 import { log } from 'electron-log/main';
-import { ChildProcess, spawn } from 'node:child_process';
+import { ChildProcess, execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import { defaultRouteAddresses, lanAddresses } from './metis-wifi-address';
 import { createHash, X509Certificate } from 'node:crypto';
 import { request } from 'node:https';
 import { access, cp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -20,23 +22,14 @@ let host: MetisWifiHost | undefined;
 let masterPassword: string | undefined;
 let lastOrigin: string | undefined;
 
-const selectAddress = (): string => {
-  const interfaces = Object.entries(networkInterfaces()).filter(
-    ([name]) => !/virtual|vmware|vethernet|loopback|tun|vpn|bluetooth/i.test(name),
-  );
-  interfaces.sort(
-    ([a], [b]) => Number(/wifi|wi-fi|wlan/i.test(b)) - Number(/wifi|wi-fi|wlan/i.test(a)),
-  );
-  for (const [, entries] of interfaces) {
-    const usable = entries?.find(
-      (entry) =>
-        entry.family === 'IPv4' &&
-        !entry.internal &&
-        /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(entry.address),
-    );
-    if (usable) return usable.address;
-  }
-  throw new Error('Connect Windows to the same Wi-Fi or phone hotspot first.');
+const readDefaultRoutes = async (): Promise<string[]> => {
+  if (process.platform !== 'win32' || !process.env.SystemRoot) return [];
+  const result = await promisify(execFile)(
+    join(process.env.SystemRoot, 'System32', 'route.exe'),
+    ['print', '-4', '0.0.0.0'],
+    { windowsHide: true, timeout: 2000, encoding: 'utf8' },
+  ).catch(() => undefined);
+  return defaultRouteAddresses(result?.stdout ?? '');
 };
 
 export const matchesMetisWifiHost = (url: string): boolean => {
@@ -177,11 +170,22 @@ const spawnHost = async (nextAddress: string): Promise<MetisWifiHost> => {
   });
 };
 
-const startHost = (): Promise<MetisWifiHost> => {
+const startHost = (requested?: string): Promise<MetisWifiHost> => {
   if (pending) return pending;
-  const nextAddress = selectAddress();
-  if (child && host && address === nextAddress) return Promise.resolve(host);
-  pending = spawnHost(nextAddress).finally(() => {
+  pending = (async () => {
+    const interfaces = networkInterfaces();
+    const candidates = lanAddresses(interfaces, []);
+    const current = candidates.find((candidate) => candidate.address === address);
+    const adapters = current
+      ? candidates
+      : lanAddresses(interfaces, await readDefaultRoutes());
+    const nextAddress = requested ?? current?.address ?? adapters[0]?.address;
+    if (!nextAddress || !adapters.some((adapter) => adapter.address === nextAddress))
+      throw new Error('Choose an available local IPv4 address.');
+    const active =
+      child && host && address === nextAddress ? host : await spawnHost(nextAddress);
+    return { ...active, adapters };
+  })().finally(() => {
     pending = undefined;
   });
   return pending;
@@ -373,9 +377,9 @@ const revokeTarget = async (
 };
 
 export const initMetisWifiHost = (): void => {
-  ipcMain.handle('METIS_WIFI_HOST', async (event) => {
+  ipcMain.handle('METIS_WIFI_HOST', async (event, requested?: string) => {
     if (event.senderFrame !== event.sender.mainFrame) throw new Error('Invalid sender.');
-    return refreshWorkspace(await startHost());
+    return refreshWorkspace(await startHost(requested));
   });
   ipcMain.handle(
     'METIS_WIFI_REVISE_SCOPE',

@@ -48,7 +48,7 @@ const ea: ElectronAPI = {
   setMetisWifiProfiles: (deviceId, profiles) =>
     ipcRenderer.invoke('METIS_WIFI_PROFILES_SET', deviceId, profiles),
   switchMetisProfile: (name) => ipcRenderer.invoke('METIS_PROFILE_SWITCH', name),
-  startMetisWifiHost: () => ipcRenderer.invoke('METIS_WIFI_HOST'),
+  startMetisWifiHost: (address) => ipcRenderer.invoke('METIS_WIFI_HOST', address),
   reviseMetisWifiScope: (scope) => ipcRenderer.invoke('METIS_WIFI_REVISE_SCOPE', scope),
   listMetisWifiTargets: () => ipcRenderer.invoke('METIS_WIFI_LIST_TARGETS'),
   revokeMetisWifiTarget: (targetId) =>
