@@ -229,6 +229,7 @@ export class ScopedWifiSyncService {
   async sync(
     connection: ScopedWifiConnection,
     onConflict?: ScopedConflictResolver,
+    hasFullProfileWorkspace = false,
   ): Promise<ScopedWifiSyncResult> {
     return this._locks.request(this._lockName(connection), async () => {
       const { scope, targetKey } = connection;
@@ -255,6 +256,7 @@ export class ScopedWifiSyncService {
             staged.batch,
             state.inbound.sequence,
             onConflict,
+            connection.role === 'phone' && hasFullProfileWorkspace,
           );
           conflictKeptLocal = applied.conflictKeptLocal;
           received = true;
@@ -324,6 +326,7 @@ export class ScopedWifiSyncService {
     batch: ScopedProjectChangeBatch,
     sequence: number,
     onConflict?: ScopedConflictResolver,
+    uploadAfterApply = false,
   ): Promise<{ conflictKeptLocal: number }> {
     const { scope } = connection;
     const cursor = { targetId: scope.targetId, revision: scope.revision, sequence };
@@ -387,6 +390,7 @@ export class ScopedWifiSyncService {
         if (plan.operations.length) {
           await this._remoteOps.applyNonConflictingOps(plan.operations, true, {
             skipDeferredActionDrain: true,
+            uploadAfterApply,
           });
           const after = await this._snapshots.getStateSnapshotForOperationLogAsync();
           const remaining = planScopedProjectReconciliation(

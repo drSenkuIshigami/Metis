@@ -263,6 +263,9 @@ describe('ScopedWifiSyncService', () => {
     expect((await service.sync(connection)).received).toBeTrue();
     expect(current.task.entities['privateTask']?.title).toBe('Private task');
     expect(remoteOps.applyNonConflictingOps).toHaveBeenCalledTimes(1);
+    expect(
+      remoteOps.applyNonConflictingOps.calls.first().args[2]?.uploadAfterApply,
+    ).toBeFalse();
     expect(transport.acknowledge).toHaveBeenCalledWith(connection, incoming);
     expect(transport.publish).not.toHaveBeenCalled();
     expect(
@@ -273,6 +276,26 @@ describe('ScopedWifiSyncService', () => {
     expect((await service.sync(connection)).received).toBeFalse();
     expect(remoteOps.applyNonConflictingOps).toHaveBeenCalledTimes(1);
     expect(transport.acknowledge).toHaveBeenCalledTimes(2);
+  });
+
+  it('queues only the incoming Work edit for Home on a phone with a full workspace', async () => {
+    const phone: ScopedWifiConnection = {
+      role: 'phone',
+      hostId: 'work-pc',
+      scope,
+      targetKey,
+    };
+    await service.establishBaseline(phone, current);
+    current = snapshot('Initial', 'Private change');
+    transport.receive.and.resolveTo(await incomingEnvelope());
+    await service.sync(phone, undefined, true);
+    const [ops, , options] = remoteOps.applyNonConflictingOps.calls.first().args;
+    expect(options?.uploadAfterApply).toBeTrue();
+    expect(ops.map((op) => op.entityId)).toEqual(['workTask']);
+    expect(transport.publish).not.toHaveBeenCalled();
+    expect((await journal.getState(scope)).inbound.sequence).toBe(1);
+    await service.sync(phone, undefined, true);
+    expect(remoteOps.applyNonConflictingOps).toHaveBeenCalledTimes(1);
   });
 
   it('rebases a pending local checkpoint on a disjoint incoming edit without echoing it', async () => {

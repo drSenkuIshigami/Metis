@@ -80,6 +80,7 @@ import {
   decodeStoredEntry,
   getOpId,
   getStoredOpType,
+  markAppliedRows,
 } from './operation-log-store-rows';
 import { LockService } from '../sync/lock.service';
 import { rebaseLocalClockOnDurable } from './operation-log-clock.util';
@@ -381,13 +382,16 @@ export class OperationLogStoreService implements RemoteOperationApplyStorePort<O
   private _buildStoredEntry(
     op: Operation,
     source: 'local' | 'remote',
-    options?: { pendingApply?: boolean },
+    options?: { pendingApply?: boolean; uploadAfterApply?: boolean },
   ): Omit<StoredOperationLogEntry, 'seq'> {
     return {
       op: encodeOperation(op),
       appliedAt: Date.now(),
       source,
       syncedAt: source === 'remote' ? Date.now() : undefined,
+      ...(source === 'remote' && options?.pendingApply && options.uploadAfterApply
+        ? { uploadAfterApply: true as const }
+        : {}),
       applicationStatus:
         source === 'remote' ? (options?.pendingApply ? 'pending' : 'applied') : undefined,
     };
@@ -768,7 +772,7 @@ export class OperationLogStoreService implements RemoteOperationApplyStorePort<O
   async appendBatchSkipDuplicates(
     ops: Operation[],
     source: 'local' | 'remote' = 'local',
-    options?: { pendingApply?: boolean },
+    options?: { pendingApply?: boolean; uploadAfterApply?: boolean },
   ): Promise<{ seqs: number[]; writtenOps: Operation[]; skippedCount: number }> {
     return this._appendBatchSkipDuplicates(ops, source, options, false);
   }
@@ -944,7 +948,7 @@ export class OperationLogStoreService implements RemoteOperationApplyStorePort<O
   private async _appendBatchSkipDuplicates(
     ops: Operation[],
     source: 'local' | 'remote',
-    options: { pendingApply?: boolean } | undefined,
+    options: { pendingApply?: boolean; uploadAfterApply?: boolean } | undefined,
     advanceSnapshotFrontier: boolean,
   ): Promise<{ seqs: number[]; writtenOps: Operation[]; skippedCount: number }> {
     if (ops.length === 0) {
@@ -1366,21 +1370,12 @@ export class OperationLogStoreService implements RemoteOperationApplyStorePort<O
    */
   async markApplied(seqs: number[]): Promise<void> {
     await this._ensureInit();
-    await this._adapter.transaction([STORE_NAMES.OPS], 'readwrite', async (tx) => {
-      for (const seq of seqs) {
-        const entry = await tx.get<StoredOperationLogEntry>(STORE_NAMES.OPS, seq);
-        // Reducer-committed/failed ops can be retried and cleared when successful.
-        if (
-          entry &&
-          (entry.applicationStatus === 'pending' ||
-            entry.applicationStatus === 'archive_pending' ||
-            entry.applicationStatus === 'failed')
-        ) {
-          entry.applicationStatus = 'applied';
-          await tx.put(STORE_NAMES.OPS, entry);
-        }
-      }
-    });
+    const queuedForUpload = await this._adapter.transaction(
+      [STORE_NAMES.OPS],
+      'readwrite',
+      (tx) => markAppliedRows(tx, seqs),
+    );
+    if (queuedForUpload) this._invalidateUnsyncedCache();
   }
 
   /**

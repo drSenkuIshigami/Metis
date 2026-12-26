@@ -525,6 +525,24 @@ describe('OperationLogStoreService', () => {
   });
 
   describe('getUnsynced', () => {
+    it('queues an applied scoped edit for the full workspace once, independently of remote receipts', async () => {
+      const work = createTestOperation();
+      const home = createTestOperation();
+      const options = { pendingApply: true, uploadAfterApply: true };
+      const { seqs } = await service.appendBatchSkipDuplicates([work], 'remote', options);
+      const ordinary = await service.append(home, 'remote', { pendingApply: true });
+      expect(await service.getUnsynced()).toEqual([]);
+      await service.markFailed([work.id]);
+      expect(await service.getUnsynced()).toEqual([]);
+      await service.markApplied([ordinary, ...seqs]);
+      expect((await service.getUnsynced()).map(({ op }) => op.id)).toEqual([work.id]);
+      expect(await service.getPendingRemoteOps()).toEqual([]);
+      await service.markSynced(seqs);
+      await service.markApplied(seqs);
+      await service.appendBatchSkipDuplicates([work], 'remote', options);
+      expect(await service.getUnsynced()).toEqual([]);
+    });
+
     it('should return only unsynced local operations', async () => {
       const localOp = createTestOperation({ entityId: 'localTask' });
       const remoteOp = createTestOperation({ entityId: 'remoteTask' });

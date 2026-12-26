@@ -1821,8 +1821,10 @@ export class MetisWifiDialogComponent implements OnInit {
       );
       return;
     }
-    const result = await this.scopedSync.sync(connection, (conflicts) =>
-      this.resolveScopedConflict(connection.scope.name, conflicts),
+    const result = await this.scopedSync.sync(
+      connection,
+      (conflicts) => this.resolveScopedConflict(connection.scope.name, conflicts),
+      !!localStorage.getItem(PAIR_WORKSPACE),
     );
     this.status.set(
       result.conflictKeptLocal

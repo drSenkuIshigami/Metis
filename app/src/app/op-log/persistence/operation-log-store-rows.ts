@@ -7,6 +7,8 @@ import { CompactOperation } from './compact/compact-operation.types';
 import type { FullStateOpsMetaEntry } from './full-state-ops-meta';
 import type { ImportBackupRef } from './import-backup-ring.util';
 import { decodeOperation, isCompactOperation } from './compact/operation-codec.service';
+import { STORE_NAMES } from './db-keys.const';
+import type { OpLogTx } from './op-log-db-adapter';
 
 /**
  * Stored operation log entry that can hold either compact or full operation format.
@@ -18,6 +20,8 @@ export interface StoredOperationLogEntry {
   appliedAt: number;
   source: 'local' | 'remote';
   syncedAt?: number;
+  /** A scoped edit awaiting reducer and archive completion before full-profile upload. */
+  uploadAfterApply?: true;
   rejectedAt?: number;
   reducerRejectedAt?: number;
   applicationStatus?: 'pending' | 'archive_pending' | 'applied' | 'failed';
@@ -49,6 +53,31 @@ export const decodeStoredEntry = (stored: StoredOperationLogEntry): OperationLog
  */
 export const getOpId = (op: Operation | CompactOperation): string => {
   return op.id;
+};
+
+/** Complete remote replay and, when requested, queue the locally authored scoped
+ * operation for the full workspace in the same transaction. */
+export const markAppliedRows = async (tx: OpLogTx, seqs: number[]): Promise<boolean> => {
+  let queuedForUpload = false;
+  for (const seq of seqs) {
+    const entry = await tx.get<StoredOperationLogEntry>(STORE_NAMES.OPS, seq);
+    if (
+      !entry ||
+      (entry.applicationStatus !== 'pending' &&
+        entry.applicationStatus !== 'archive_pending' &&
+        entry.applicationStatus !== 'failed')
+    )
+      continue;
+    entry.applicationStatus = 'applied';
+    if (entry.uploadAfterApply) {
+      entry.source = 'local';
+      delete entry.syncedAt;
+      delete entry.uploadAfterApply;
+      queuedForUpload = true;
+    }
+    await tx.put(STORE_NAMES.OPS, entry);
+  }
+  return queuedForUpload;
 };
 
 /** A local row of `clientId` that is still pending: not synced, rejected or quarantined. */

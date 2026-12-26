@@ -633,6 +633,7 @@ export class RemoteOpsProcessingService {
       skipDeferredActionDrain?: boolean;
       isReplayFromEmptyBaseline?: boolean;
       isRowlessCatchUpAllowed?: boolean;
+      uploadAfterApply?: boolean;
     } = {},
   ): Promise<string[]> {
     const locallyReplayableOps =
@@ -656,6 +657,7 @@ export class RemoteOpsProcessingService {
           applyRemoteOperations({
             ops: locallyReplayableOps,
             store,
+            uploadAfterApply: options.uploadAfterApply,
             applier: {
               applyOperations: (opsToApply, applyOptions) =>
                 this.operationApplier.applyOperations(opsToApply, {
@@ -674,7 +676,7 @@ export class RemoteOpsProcessingService {
               canDrainDeferredActions = true;
             },
           }),
-        options.isRowlessCatchUpAllowed ?? false,
+        !!options.isRowlessCatchUpAllowed && !options.uploadAfterApply,
       );
 
       committedFullStateOpIds = result.appliedOps

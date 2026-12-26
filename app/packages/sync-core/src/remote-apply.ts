@@ -22,7 +22,7 @@ export interface RemoteOperationApplyStorePort<
   appendBatchSkipDuplicates(
     ops: TOperation[],
     source: 'remote',
-    options: { pendingApply: true },
+    options: { pendingApply: true; uploadAfterApply?: boolean },
   ): Promise<RemoteOperationAppendResult<TOperation>>;
   mergeRemoteOpClocks(ops: TOperation[]): Promise<void>;
   markReducersCommittedAndMergeClocks(
@@ -41,6 +41,8 @@ export interface ApplyRemoteOperationsOptions<
   ops: TOperation[];
   store: RemoteOperationApplyStorePort<TOperation>;
   applier: ReducerCommitAwareOperationApplyPort<TOperation>;
+  /** Queue locally authored translations for a separate provider after successful apply. */
+  uploadAfterApply?: boolean;
   isFullStateOperation?: (op: TOperation) => boolean;
   /** Runs after incoming clocks are durable, before reducer application starts. */
   onRemoteClocksDurable?: (ops: TOperation[]) => void;
@@ -97,6 +99,7 @@ export const applyRemoteOperations = async <
   ops,
   store,
   applier,
+  uploadAfterApply,
   isFullStateOperation = () => false,
   onRemoteClocksDurable,
 }: ApplyRemoteOperationsOptions<TOperation>): Promise<
@@ -108,6 +111,7 @@ export const applyRemoteOperations = async <
 
   const appendResult = await store.appendBatchSkipDuplicates(ops, 'remote', {
     pendingApply: true,
+    ...(uploadAfterApply ? { uploadAfterApply: true } : {}),
   });
 
   if (appendResult.writtenOps.length === 0) {
