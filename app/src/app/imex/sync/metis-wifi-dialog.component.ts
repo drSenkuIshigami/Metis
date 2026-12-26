@@ -60,6 +60,17 @@ const DEFAULT_FULL_HOST = 'metis-wifi-default-host';
 const LAST_SYNC_KIND = 'metis-wifi-last-kind';
 const DEVICE_NAMES_KEY = 'metis-wifi-device-names';
 const SYNC_PROFILES_KEY = 'metis-wifi-sync-profiles';
+const RELAY_FAILURES: Partial<
+  Record<NonNullable<MetisWifiHost['phoneRelayStatus']>, string>
+> = {
+  offline:
+    'Phone relay offline (503). Open Wi-Fi Sync on Android and reconnect to this PC.',
+  busy: 'Phone relay busy (503). Wait for the current transfer to finish and retry.',
+  timeout:
+    'Android did not answer the relay within 35 seconds (503). Keep Metis open and retry.',
+  ['invalid-response']:
+    'The phone returned an invalid relay response (503). Reconnect and retry.',
+};
 
 const readJsonMap = (key: string): Record<string, string> => {
   try {
@@ -2155,6 +2166,7 @@ export class MetisWifiDialogComponent implements OnInit {
       | 'id'
       | 'deviceId'
       | 'phoneDeviceId'
+      | 'phoneRelayStatus'
       | 'url'
       | 'userName'
       | 'password'
@@ -2173,6 +2185,10 @@ export class MetisWifiDialogComponent implements OnInit {
       ? (pairing.phoneDeviceId ?? pairing.workspaceId ?? pairing.id)
       : (pairing.deviceId ?? this.pcDeviceId(pairing.id));
     if (!this.checkProfile(deviceId)) return;
+    if (this.desktop && pairing.phoneRelayStatus === 'offline') {
+      this.status.set(RELAY_FAILURES.offline!);
+      return;
+    }
     const current = this.config.sync();
     if (
       !confirmed &&
@@ -2234,11 +2250,24 @@ export class MetisWifiDialogComponent implements OnInit {
       ),
     );
     const result = await this.syncWrapper.sync(true);
-    this.status.set(
-      result === SyncStatus.InSync || result === SyncStatus.UpdateRemote
-        ? 'Full profile synchronized.'
-        : 'Full sync did not complete. Check the sync status in the main app.',
-    );
+    if (
+      result === SyncStatus.InSync ||
+      result === SyncStatus.UpdateRemote ||
+      result === SyncStatus.UpdateRemoteAll ||
+      result === SyncStatus.UpdateLocal ||
+      result === SyncStatus.UpdateLocalAll
+    ) {
+      this.status.set('Full profile synchronized.');
+      return;
+    }
+    this.status.set('Full sync did not complete. Check the sync status in the main app.');
+    if (this.desktop && pairing.workspaceId && result === 'HANDLED_ERROR') {
+      const currentHost = await window.ea.startMetisWifiHost().catch(() => undefined);
+      if (currentHost?.workspaceId !== pairing.workspaceId) return;
+      const status = currentHost.phoneRelayStatus;
+      const message = status && RELAY_FAILURES[status];
+      if (message) this.status.set(message);
+    }
   }
 
   private async isCurrentPairing(): Promise<boolean> {

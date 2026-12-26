@@ -449,6 +449,8 @@ class PhoneRelayTest(unittest.TestCase):
 
     def test_first_full_sync_can_arrive_before_android_starts_polling(self):
         relay = self.register("first-sync")
+        status_path = "/metis-relay/status"
+        self.assertEqual(json.loads(self.call(relay, status_path, "GET")[2])["phoneRelayStatus"], "starting")
         path = f"/metis-hub/{self.workspace}/super-productivity/sync-data.json"
         result = []
         worker = threading.Thread(target=lambda: result.append(self.call(relay, path, "GET")))
@@ -463,8 +465,14 @@ class PhoneRelayTest(unittest.TestCase):
         worker.join(3)
         self.assertFalse(worker.is_alive())
         self.assertEqual(result[0][0], "404 Not Found")
+        self.assertEqual(json.loads(self.call(relay, status_path, "GET")[2])["phoneRelayStatus"], "ready")
         relay.last_poll -= 10
-        self.assertEqual(self.call(relay, path, "GET")[0], "503 Service Unavailable")
+        status, _, error = self.call(relay, path, "GET")
+        self.assertEqual(status, "503 Service Unavailable")
+        self.assertEqual(json.loads(error), {"reason": "offline"})
+        self.assertEqual(json.loads(self.call(relay, status_path, "GET")[2])["phoneRelayStatus"], "offline")
+        relay.last_poll += 10
+        self.assertEqual(json.loads(self.call(relay, status_path, "GET")[2])["phoneRelayStatus"], "ready")
 
     def test_two_hosts_forward_to_one_workspace_with_conditional_writes(self):
         home, office = self.register("home"), self.register("office")

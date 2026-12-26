@@ -1,4 +1,5 @@
 import { app, ipcMain } from 'electron';
+import { log } from 'electron-log/main';
 import { ChildProcess, spawn } from 'node:child_process';
 import { createHash, X509Certificate } from 'node:crypto';
 import { request } from 'node:https';
@@ -217,6 +218,7 @@ const refreshWorkspace = async (pairing: MetisWifiHost): Promise<MetisWifiHost> 
               MetisWifiHost,
               | 'workspaceId'
               | 'phoneDeviceId'
+              | 'phoneRelayStatus'
               | 'encryptKey'
               | 'password'
               | 'scope'
@@ -236,6 +238,12 @@ const refreshWorkspace = async (pairing: MetisWifiHost): Promise<MetisWifiHost> 
             )
               throw new Error('Invalid workspace response.');
             const updated = { ...pairing, ...status };
+            if (
+              status.phoneRelayStatus &&
+              status.phoneRelayStatus !== pairing.phoneRelayStatus
+            ) {
+              log('Metis Wi-Fi phone relay status', status.phoneRelayStatus);
+            }
             if (host?.id === pairing.id) host = updated;
             resolve(updated);
           } catch (error) {

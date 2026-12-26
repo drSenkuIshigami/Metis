@@ -146,6 +146,45 @@ describe('Windows Wi-Fi pairing', () => {
     fixture.destroy();
   }));
 
+  it('reports successful downloads and uploads as full sync successes', fakeAsync(() => {
+    const { fixture, dialog } = setup();
+    spyOn(window.ea, 'startMetisWifiHost').and.resolveTo({
+      ...host,
+      workspaceId: 'c'.repeat(32),
+    });
+    (window.confirm as jasmine.Spy).and.returnValue(true);
+    for (const result of [
+      SyncStatus.UpdateLocal,
+      SyncStatus.UpdateLocalAll,
+      SyncStatus.UpdateRemoteAll,
+    ]) {
+      (TestBed.inject(SyncWrapperService).sync as jasmine.Spy).and.resolveTo(result);
+      void dialog.syncDesktop();
+      flushMicrotasks();
+      expect(dialog.status()).toBe('Full profile synchronized.');
+    }
+    fixture.destroy();
+  }));
+
+  it('explains a disconnected relay and waits for Android to reconnect before syncing', fakeAsync(() => {
+    const { fixture, dialog } = setup();
+    const full = { ...host, workspaceId: 'c'.repeat(32) };
+    const refresh = spyOn(window.ea, 'startMetisWifiHost').and.resolveTo({
+      ...full,
+      phoneRelayStatus: 'offline',
+    });
+    void dialog.syncDesktop();
+    flushMicrotasks();
+    expect(dialog.status()).toContain('Phone relay offline (503)');
+    expect(TestBed.inject(SyncWrapperService).sync).not.toHaveBeenCalled();
+    refresh.and.resolveTo({ ...full, phoneRelayStatus: 'ready' });
+    (window.confirm as jasmine.Spy).and.returnValue(true);
+    void dialog.syncDesktop();
+    flushMicrotasks();
+    expect(dialog.status()).toBe('Full profile synchronized.');
+    fixture.destroy();
+  }));
+
   it('reports an unsuccessful full sync instead of a generic request message', fakeAsync(() => {
     const { fixture, dialog } = setup();
     spyOn(window.ea, 'startMetisWifiHost').and.resolveTo({

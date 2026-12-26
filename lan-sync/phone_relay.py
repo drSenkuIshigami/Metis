@@ -41,6 +41,7 @@ class PhoneRelay:
         self.last_poll = 0.0
         self.poll_started = threading.Event()
         self.poll_deadline = 0.0
+        self.last_forward_error = None
         # Existing restricted registrations predate independent DAV credentials.
         if self.registration and "scope" in self.registration and "targetPassword" not in self.registration:
             self.registration = {**self.registration, "targetPassword": secrets.token_urlsafe(32),
@@ -358,6 +359,7 @@ class PhoneRelay:
         if not self.relay_auth(environ):
             return self.response(start_response, "403 Forbidden")
         self.last_poll = time.monotonic()
+        self.poll_deadline = 0.0
         self.poll_started.set()
         try:
             request = self.requests.get(timeout=1.5)
@@ -381,6 +383,18 @@ class PhoneRelay:
                 pending[0].set()
         return self.response(start_response, "200 OK", {})
 
+    def relay_status(self):
+        now = time.monotonic()
+        if now - self.last_poll > 8:
+            return "starting" if now < self.poll_deadline else "offline"
+        if self.last_forward_error and self.last_forward_error[1] != "offline" and now - self.last_forward_error[0] < 30:
+            return self.last_forward_error[1]
+        return "ready"
+
+    def unavailable(self, start_response, reason):
+        self.last_forward_error = (time.monotonic(), reason)
+        return self.response(start_response, "503 Service Unavailable", {"reason": reason})
+
     def forward(self, environ, start_response):
         if environ.get("REQUEST_METHOD") == "OPTIONS":
             return self.response(start_response, "200 OK")
@@ -392,7 +406,7 @@ class PhoneRelay:
         if now - self.last_poll > 8 and now < self.poll_deadline:
             self.poll_started.wait(self.poll_deadline - now)
         if time.monotonic() - self.last_poll > 8:
-            return self.response(start_response, "503 Service Unavailable")
+            return self.unavailable(start_response, "offline")
         request_id = secrets.token_hex(16)
         request = {"id": request_id, "method": environ["REQUEST_METHOD"], "path": environ["PATH_INFO"],
                    "headers": {key.lower().replace("_", "-"): environ.get("HTTP_" + key, "")
@@ -401,12 +415,12 @@ class PhoneRelay:
         event, results = threading.Event(), []
         with self.lock:
             if len(self.pending) >= 8:
-                return self.response(start_response, "503 Service Unavailable")
+                return self.unavailable(start_response, "busy")
             self.pending[request_id] = (event, results)
         try:
             self.requests.put_nowait(request)
             if not event.wait(timeout=35):
-                return self.response(start_response, "503 Service Unavailable")
+                return self.unavailable(start_response, "timeout")
             result = results[0]
             status = int(result["status"])
             statuses = {200: "OK", 201: "Created", 204: "No Content", 207: "Multi-Status", 400: "Bad Request",
@@ -416,9 +430,12 @@ class PhoneRelay:
                        if key.lower() in {"etag", "content-type", "last-modified", "dav"}
                        and isinstance(value, str) and "\r" not in value and "\n" not in value]
             body = base64.b64decode(result.get("body", ""), validate=True)
+            self.last_forward_error = None
             return self.response(start_response, f"{status} {statuses[status]}", headers=headers, body=body)
-        except (queue.Full, ValueError, KeyError, TypeError):
-            return self.response(start_response, "503 Service Unavailable")
+        except queue.Full:
+            return self.unavailable(start_response, "busy")
+        except (ValueError, KeyError, TypeError):
+            return self.unavailable(start_response, "invalid-response")
         finally:
             with self.lock:
                 self.pending.pop(request_id, None)
@@ -433,7 +450,10 @@ class PhoneRelay:
             if path.startswith("/metis-relay/"):
                 if path == "/metis-relay/status":
                     if self.basic_auth(environ):
-                        return self.response(start_response, "200 OK", self.info())
+                        info = self.info()
+                        if self.registration and "scope" not in self.registration:
+                            info["phoneRelayStatus"] = self.relay_status()
+                        return self.response(start_response, "200 OK", info)
                     target_by_pw = self._find_target_by_password(environ)
                     if target_by_pw:
                         return self.response(start_response, "200 OK", self._target_info(target_by_pw, include_secrets=True))
