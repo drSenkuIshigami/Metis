@@ -407,6 +407,18 @@ class PhoneRelayTest(unittest.TestCase):
         self.assertEqual(parsed["scope"], sa2)
         self.assertNotIn("password", parsed)
         self.assertNotIn("relaySecret", parsed)
+        # A retry must expose exactly the same fields as the original response.
+        retry = json.dumps({"scope": sa2}).encode()
+        status, _, repeated = self.call(relay, "/metis-relay/revise", body=retry, auth=bearer_a)
+        self.assertEqual(status, "200 OK")
+        self.assertEqual(set(json.loads(repeated)), set(parsed))
+        self.assertNotIn("password", json.loads(repeated))
+        self.assertNotIn("encryptKey", json.loads(repeated))
+        self.assertNotIn("encryptKey", parsed)
+        status, _, owner = self.call(relay, "/metis-relay/revise", body=retry)
+        self.assertEqual(status, "200 OK")
+        self.assertEqual(json.loads(owner)["password"], json.loads(ba)["password"])
+        self.assertEqual(json.loads(owner)["encryptKey"], json.loads(ba)["encryptKey"])
         # Target A cannot revise Target B
         sb2 = {**sb, "revision": 2, "projectIds": ["work"]}
         self.assertEqual(self.call(relay, "/metis-relay/revise", body=json.dumps({"scope": sb2}).encode(), auth=bearer_a)[0], "403 Forbidden")

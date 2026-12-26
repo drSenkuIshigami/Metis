@@ -77,7 +77,6 @@ class PhoneRelay:
         info = {
             "hubSupported": True,
             "workspaceId": record["workspaceId"],
-            "encryptKey": record["encryptKey"],
             "scope": scope,
             "scopeReady": (
                 not record.get("revoked", False)
@@ -93,6 +92,7 @@ class PhoneRelay:
             info["previousScope"] = record["previousScope"]
         if include_secrets and not record.get("revoked", False):
             info["password"] = record["targetPassword"]
+            info["encryptKey"] = record["encryptKey"]
         if include_relay_secret and not record.get("revoked", False):
             info["relaySecret"] = record["relaySecret"]
         return info
@@ -300,7 +300,7 @@ class PhoneRelay:
                 return self.response(start_response, "409 Conflict")
             current = record["scope"]
             if next_scope == current:
-                return self.response(start_response, "200 OK", self._target_info(record, include_secrets=True))
+                return self.response(start_response, "200 OK", self._target_info(record, include_secrets=is_master))
             if next_scope["revision"] != current["revision"] + 1:
                 return self.response(start_response, "409 Conflict")
             for direction in ("bootstrap", "pc-to-phone", "phone-to-pc"):
