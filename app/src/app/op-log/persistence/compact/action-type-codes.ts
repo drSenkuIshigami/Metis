@@ -36,6 +36,7 @@ export const ACTION_TYPE_TO_CODE: Record<ActionType, string> = {
   // Archive actions (A)
   [ActionType.ARCHIVE_COMPRESS]: 'AC',
   [ActionType.ARCHIVE_FLUSH_YOUNG_TO_OLD]: 'AF',
+  [ActionType.ARCHIVE_SCOPED_TRANSFER]: 'AS',
   [ActionType.ARCHIVE_REMOTE_DATA_APPLIED]: 'AR',
 
   // Board actions (B)

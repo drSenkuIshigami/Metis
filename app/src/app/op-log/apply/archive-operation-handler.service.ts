@@ -22,7 +22,11 @@ import { ArchiveCompressionService } from '../../features/archive/archive-compre
 import { loadAllData } from '../../root-store/meta/load-all-data.action';
 import { ArchiveModel } from '../../features/archive/archive.model';
 import { ArchiveDbAdapter } from '../../core/persistence/archive-db-adapter.service';
-import { OpType } from '../core/operation.types';
+import { ActionType, OpType } from '../core/operation.types';
+import {
+  applyScopedArchiveTransition,
+  ScopedArchiveTransition,
+} from '../sync/scoped-archive-transitions';
 import { LockService } from '../sync/lock.service';
 import { LOCK_NAMES } from '../core/operation-log.const';
 import { selectAllTagIds } from '../../features/tag/store/tag.reducer';
@@ -56,6 +60,7 @@ const ARCHIVE_AFFECTING_ACTION_TYPES: string[] = [
   TaskSharedActions.updateTask.type,
   TaskSharedActions.updateTasks.type,
   flushYoungToOld.type,
+  ActionType.ARCHIVE_SCOPED_TRANSFER,
   compressArchive.type,
   TaskSharedActions.deleteProject.type,
   deleteTag.type,
@@ -208,6 +213,15 @@ export class ArchiveOperationHandler implements ArchiveSideEffectPort<Persistent
         await this._handleFlushYoungToOld(action);
         break;
 
+      case ActionType.ARCHIVE_SCOPED_TRANSFER:
+        await this._handleScopedTransfer(
+          action as PersistentAction & {
+            projectIds: string[];
+            transition: ScopedArchiveTransition;
+          },
+        );
+        break;
+
       case compressArchive.type:
         await this._handleCompressArchive(action);
         break;
@@ -248,6 +262,30 @@ export class ArchiveOperationHandler implements ArchiveSideEffectPort<Persistent
    *   a concurrent rename can bring the tag back afterwards (#11489); see
    *   dropDeletedTagsFromArchivedTasks for what this does and does not settle.
    */
+  private async _handleScopedTransfer(
+    action: PersistentAction & {
+      projectIds: string[];
+      transition: ScopedArchiveTransition;
+    },
+  ): Promise<void> {
+    if (!action.meta?.isRemote) return;
+    await this._lockService.request(LOCK_NAMES.TASK_ARCHIVE, async () => {
+      const archiveYoung =
+        (await this._archiveDbAdapter.loadArchiveYoung()) ?? createEmptyArchiveModel();
+      const archiveOld =
+        (await this._archiveDbAdapter.loadArchiveOld()) ?? createEmptyArchiveModel();
+      const merged = applyScopedArchiveTransition(
+        { archiveYoung, archiveOld, task: { entities: {} } },
+        action.projectIds,
+        action.transition,
+      );
+      await this._archiveDbAdapter.saveArchivesAtomic(
+        merged.archiveYoung,
+        merged.archiveOld,
+      );
+    });
+  }
+
   private async _handleMoveToArchive(action: PersistentAction): Promise<void> {
     if (!action.meta?.isRemote) {
       return; // Local: already written by ArchiveService before dispatch

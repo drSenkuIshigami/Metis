@@ -35,7 +35,10 @@ import {
 } from './scoped-project-bootstrap';
 import { projectSnapshotForScope } from '../backup/project-snapshot-projection';
 import { planTargetScopeRemoval } from './scoped-scope-revision';
-import { applyScopedArchiveTransition } from './scoped-archive-transitions';
+import {
+  applyScopedArchiveTransition,
+  scopedArchiveOperation,
+} from './scoped-archive-transitions';
 
 export type ScopedConflictResolver = (
   conflicts: ScopedConflictItem[],
@@ -140,6 +143,7 @@ export class ScopedWifiSyncService {
             if (plan.operations.length)
               await this._remoteOps.applyNonConflictingOps(plan.operations, true, {
                 skipDeferredActionDrain: true,
+                uploadAfterApply: connection.role === 'phone',
               });
             await this._archives.saveArchivesAtomic(plan.archiveYoung, plan.archiveOld);
             const after = await this._snapshots.getStateSnapshotForOperationLogAsync();
@@ -148,8 +152,30 @@ export class ScopedWifiSyncService {
                 'Initial project import did not fully match the selected snapshot',
               );
           }
-          await this._journal.commitBootstrap(scope, envelope, snapshot, targetKey);
         });
+        if (connection.role === 'phone') {
+          const source = withDefaultModelSlices(snapshot);
+          const archived = (['archiveYoung', 'archiveOld'] as const).flatMap((tier) =>
+            Object.values(source[tier].task.entities).map((task) => ({
+              tier,
+              task: task!,
+            })),
+          );
+          if (archived.length) {
+            const op = scopedArchiveOperation(
+              scope.projectIds,
+              { archived, restored: [], movedBetweenTiers: [] },
+              clientId,
+              (await this._opLog.getVectorClock()) ?? {},
+              Date.now(),
+            );
+            await this._remoteOps.applyNonConflictingOps([op], true, {
+              skipDeferredActionDrain: true,
+              uploadAfterApply: true,
+            });
+          }
+        }
+        await this._journal.commitBootstrap(scope, envelope, snapshot, targetKey);
       } finally {
         release();
         await processDeferredActionsAfterRemoteApply(this._injector, true);
@@ -229,7 +255,6 @@ export class ScopedWifiSyncService {
   async sync(
     connection: ScopedWifiConnection,
     onConflict?: ScopedConflictResolver,
-    hasFullProfileWorkspace = false,
   ): Promise<ScopedWifiSyncResult> {
     return this._locks.request(this._lockName(connection), async () => {
       const { scope, targetKey } = connection;
@@ -256,7 +281,6 @@ export class ScopedWifiSyncService {
             staged.batch,
             state.inbound.sequence,
             onConflict,
-            connection.role === 'phone' && hasFullProfileWorkspace,
           );
           conflictKeptLocal = applied.conflictKeptLocal;
           received = true;
@@ -326,7 +350,6 @@ export class ScopedWifiSyncService {
     batch: ScopedProjectChangeBatch,
     sequence: number,
     onConflict?: ScopedConflictResolver,
-    uploadAfterApply = false,
   ): Promise<{ conflictKeptLocal: number }> {
     const { scope } = connection;
     const cursor = { targetId: scope.targetId, revision: scope.revision, sequence };
@@ -374,7 +397,17 @@ export class ScopedWifiSyncService {
           batch,
           connection.targetKey,
         );
-        if (batch.archiveTransition) {
+        if (batch.archiveTransition && connection.role === 'phone') {
+          plan.operations.push(
+            scopedArchiveOperation(
+              scope.projectIds,
+              batch.archiveTransition,
+              clientId,
+              plan.operations.at(-1)?.vectorClock ?? clock,
+              Date.now(),
+            ),
+          );
+        } else if (batch.archiveTransition) {
           await this._locks.request(LOCK_NAMES.TASK_ARCHIVE, async () => {
             const merged = applyScopedArchiveTransition(
               withDefaultModelSlices(current),
@@ -390,7 +423,7 @@ export class ScopedWifiSyncService {
         if (plan.operations.length) {
           await this._remoteOps.applyNonConflictingOps(plan.operations, true, {
             skipDeferredActionDrain: true,
-            uploadAfterApply,
+            uploadAfterApply: connection.role === 'phone',
           });
           const after = await this._snapshots.getStateSnapshotForOperationLogAsync();
           const remaining = planScopedProjectReconciliation(

@@ -16,6 +16,7 @@ export enum ActionType {
   // Archive actions (A)
   ARCHIVE_COMPRESS = '[Archive] Compress Archive',
   ARCHIVE_FLUSH_YOUNG_TO_OLD = '[Archive] Flush Young to Old',
+  ARCHIVE_SCOPED_TRANSFER = '[Archive] Apply Scoped Transfer',
   ARCHIVE_REMOTE_DATA_APPLIED = '[Archive] Remote Archive Data Applied',
 
   // Board actions (B)

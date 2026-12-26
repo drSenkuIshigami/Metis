@@ -28,6 +28,29 @@ export interface ScopedArchiveTransition {
   movedBetweenTiers: ScopedArchiveTierMove[];
 }
 
+export const scopedArchiveOperation = (
+  projectIds: readonly string[],
+  transition: ScopedArchiveTransition,
+  clientId: string,
+  clock: VectorClock,
+  timestamp: number,
+): Operation => ({
+  id: uuidv7(),
+  actionType: ActionType.ARCHIVE_SCOPED_TRANSFER,
+  opType: OpType.Batch,
+  entityType: 'TASK',
+  entityIds: [
+    ...transition.archived,
+    ...transition.restored,
+    ...transition.movedBetweenTiers,
+  ].map(({ task }) => task.id),
+  payload: { projectIds: [...projectIds], transition },
+  clientId,
+  vectorClock: incrementVectorClock(clock, clientId),
+  timestamp,
+  schemaVersion: CURRENT_SCHEMA_VERSION,
+});
+
 const TIERS: readonly ArchiveTier[] = ['archiveYoung', 'archiveOld'];
 
 const safeId = (id: unknown): id is string =>
@@ -219,7 +242,9 @@ export const validateScopedArchiveTransition = (
 /** Apply a validated archive transition to current local archives without modifying
  * excluded projects' archived records or time-tracking slices. */
 export const applyScopedArchiveTransition = (
-  current: Pick<AppDataComplete, 'archiveYoung' | 'archiveOld' | 'task'>,
+  current: Pick<AppDataComplete, 'archiveYoung' | 'archiveOld'> & {
+    task: Pick<AppDataComplete['task'], 'entities'>;
+  },
   projectIds: readonly string[],
   transition: ScopedArchiveTransition,
 ): {

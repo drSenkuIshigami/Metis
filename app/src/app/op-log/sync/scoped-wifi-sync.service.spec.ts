@@ -24,7 +24,8 @@ import {
   createScopedProjectChangeBatch,
   ScopedProjectChangeBatch,
 } from './scoped-project-reconciliation';
-import { extractActionPayload } from '../core/operation.types';
+import { ActionType, extractActionPayload } from '../core/operation.types';
+import { projectSnapshotForScope } from '../backup/project-snapshot-projection';
 
 describe('ScopedWifiSyncService', () => {
   const connection: ScopedWifiConnection = {
@@ -86,13 +87,14 @@ describe('ScopedWifiSyncService', () => {
     },
   });
 
-  const incomingEnvelope = async (): Promise<ScopedDeliveryEnvelope> => {
-    const batch = createScopedProjectChangeBatch(
+  const incomingEnvelope = async (
+    batch: unknown = createScopedProjectChangeBatch(
       scope,
       { targetId: scope.targetId, revision: scope.revision, sequence: 0 },
       snapshot(),
       snapshot('Remote edit'),
-    );
+    ),
+  ): Promise<ScopedDeliveryEnvelope> => {
     const ciphertext = await TestBed.inject(OperationEncryptionService).encryptPayload(
       batch,
       targetKey,
@@ -205,6 +207,70 @@ describe('ScopedWifiSyncService', () => {
     expect(baseline.task.entities['privateTask']).toBeUndefined();
   });
 
+  it('queues a PC bootstrap import on the phone before Home is paired', async () => {
+    const phone: ScopedWifiConnection = {
+      role: 'phone',
+      hostId: 'work-pc',
+      scope,
+      targetKey,
+      bootstrapSource: 'pc',
+    };
+    const source = projectSnapshotForScope(current, scope.projectIds);
+    current = withDefaultModelSlices({});
+    transport.receive.and.resolveTo(
+      await incomingEnvelope({
+        targetId: scope.targetId,
+        revision: 1,
+        sequence: 1,
+        snapshot: source,
+      }),
+    );
+    remoteOps.applyNonConflictingOps.and.callFake(async () => {
+      current = withDefaultModelSlices(structuredClone(source));
+      return [];
+    });
+    expect(await service.bootstrap(phone)).toBeTrue();
+    expect(
+      remoteOps.applyNonConflictingOps.calls.first().args[2]?.uploadAfterApply,
+    ).toBeTrue();
+    expect(await service.bootstrap(phone)).toBeTrue();
+    expect(remoteOps.applyNonConflictingOps).toHaveBeenCalledTimes(1);
+  });
+
+  it('creates a full-workspace delivery for a tier-only archive change', async () => {
+    const phone: ScopedWifiConnection = {
+      role: 'phone',
+      hostId: 'work-pc',
+      scope,
+      targetKey,
+    };
+    const archived = { ...DEFAULT_TASK, id: 'archived', projectId: 'work', created: 1 };
+    current.archiveYoung.task.ids.push(archived.id);
+    current.archiveYoung.task.entities[archived.id] = archived;
+    await service.establishBaseline(phone, current);
+    const after = structuredClone(current);
+    after.archiveYoung.task.ids = [];
+    delete after.archiveYoung.task.entities[archived.id];
+    after.archiveOld.task.ids.push(archived.id);
+    after.archiveOld.task.entities[archived.id] = archived;
+    const batch = createScopedProjectChangeBatch(
+      scope,
+      { targetId: scope.targetId, revision: 1, sequence: 0 },
+      current,
+      after,
+    );
+    transport.receive.and.resolveTo(await incomingEnvelope(batch));
+    remoteOps.applyNonConflictingOps.and.callFake(async () => {
+      current = after;
+      return [];
+    });
+    await service.sync(phone);
+    const [ops, , options] = remoteOps.applyNonConflictingOps.calls.first().args;
+    expect(ops.map((op) => op.actionType)).toEqual([ActionType.ARCHIVE_SCOPED_TRANSFER]);
+    expect(options?.uploadAfterApply).toBeTrue();
+    expect(transport.publish).not.toHaveBeenCalled();
+  });
+
   it('retries the same encrypted delivery and advances its checkpoint only on acknowledgement', async () => {
     await service.establishBaseline(connection, current);
     current = snapshot('First work edit', 'Private edit');
@@ -278,7 +344,7 @@ describe('ScopedWifiSyncService', () => {
     expect(transport.acknowledge).toHaveBeenCalledTimes(2);
   });
 
-  it('queues only the incoming Work edit for Home on a phone with a full workspace', async () => {
+  it('queues only the incoming Work edit even before the phone pairs with Home', async () => {
     const phone: ScopedWifiConnection = {
       role: 'phone',
       hostId: 'work-pc',
@@ -288,13 +354,13 @@ describe('ScopedWifiSyncService', () => {
     await service.establishBaseline(phone, current);
     current = snapshot('Initial', 'Private change');
     transport.receive.and.resolveTo(await incomingEnvelope());
-    await service.sync(phone, undefined, true);
+    await service.sync(phone);
     const [ops, , options] = remoteOps.applyNonConflictingOps.calls.first().args;
     expect(options?.uploadAfterApply).toBeTrue();
     expect(ops.map((op) => op.entityId)).toEqual(['workTask']);
     expect(transport.publish).not.toHaveBeenCalled();
     expect((await journal.getState(scope)).inbound.sequence).toBe(1);
-    await service.sync(phone, undefined, true);
+    await service.sync(phone);
     expect(remoteOps.applyNonConflictingOps).toHaveBeenCalledTimes(1);
   });
 

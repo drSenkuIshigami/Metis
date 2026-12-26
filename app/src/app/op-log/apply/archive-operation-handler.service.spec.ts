@@ -15,7 +15,9 @@ import { deleteTag, deleteTags } from '../../features/tag/store/tag.actions';
 import { TimeTrackingService } from '../../features/time-tracking/time-tracking.service';
 import { loadAllData } from '../../root-store/meta/load-all-data.action';
 import { ArchiveDbAdapter } from '../../core/persistence/archive-db-adapter.service';
-import { OpType } from '../core/operation.types';
+import { ActionType, OpType } from '../core/operation.types';
+import { scopedArchiveOperation } from '../sync/scoped-archive-transitions';
+import { convertOpToAction } from './operation-converter.util';
 import { LockService } from '../sync/lock.service';
 import { LOCK_NAMES } from '../core/operation-log.const';
 import { MockStore, provideMockStore } from '@ngrx/store/testing';
@@ -287,6 +289,44 @@ describe('ArchiveOperationHandler', () => {
   });
 
   describe('handleOperation', () => {
+    it('replays a scoped archive transfer without moving unrelated tasks or duplicating retries', async () => {
+      const work = { ...createMockTaskWithSubTasks('work-task'), projectId: 'work' };
+      const personal = {
+        ...createMockTaskWithSubTasks('private-task'),
+        projectId: 'personal',
+      };
+      const young = createEmptyArchiveModel();
+      young.task.ids.push(work.id, personal.id);
+      young.task.entities[work.id] = work;
+      young.task.entities[personal.id] = personal;
+      mockArchiveDbAdapter.loadArchiveYoung.and.resolveTo(young);
+      const op = scopedArchiveOperation(
+        ['work'],
+        {
+          archived: [],
+          restored: [],
+          movedBetweenTiers: [{ from: 'archiveYoung', to: 'archiveOld', task: work }],
+        },
+        'phone-client',
+        {},
+        123,
+      );
+      const action = convertOpToAction(op);
+      expect(action.type).toBe(ActionType.ARCHIVE_SCOPED_TRANSFER);
+      expect(isArchiveAffectingAction(action)).toBeTrue();
+      await service.handleOperation(action);
+      const [nextYoung, nextOld] =
+        mockArchiveDbAdapter.saveArchivesAtomic.calls.mostRecent().args;
+      expect(nextYoung.task.ids).toEqual([personal.id]);
+      expect(nextOld.task.ids).toEqual([work.id]);
+      mockArchiveDbAdapter.loadArchiveYoung.and.resolveTo(nextYoung);
+      mockArchiveDbAdapter.loadArchiveOld.and.resolveTo(nextOld);
+      await service.handleOperation(action);
+      expect(mockArchiveDbAdapter.saveArchivesAtomic).toHaveBeenCalledWith(
+        nextYoung,
+        nextOld,
+      );
+    });
     it('should expose archive side effects through ArchiveSideEffectPort without mutating action meta', async () => {
       const port: ArchiveSideEffectPort<PersistentAction> = service;
       const tasks = [createMockTaskWithSubTasks('task-1')];
