@@ -1,10 +1,11 @@
-import { Component, computed, inject, OnInit, signal } from '@angular/core';
+import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Store } from '@ngrx/store';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { registerPlugin } from '@capacitor/core';
-import { filter, firstValueFrom, timeout } from 'rxjs';
+import { exhaustMap, filter, firstValueFrom, timeout, timer } from 'rxjs';
 import { clearSessionKeyCache } from '@sp/sync-core';
 import type {
   MetisWifiHost,
@@ -843,6 +844,8 @@ const basePluginId = (rawId: string): string => {
   `,
 })
 export class MetisWifiDialogComponent implements OnInit {
+  private readonly destroyRef = inject(DestroyRef);
+  private failedPairingId?: string;
   private readonly manager = inject(SyncProviderManager);
   private readonly config = inject(GlobalConfigService);
   private readonly syncWrapper = inject(SyncWrapperService);
@@ -1374,8 +1377,53 @@ export class MetisWifiDialogComponent implements OnInit {
     void this.loadProfiles();
     if (this.desktop) {
       void this.openHost();
+      timer(2000, 2000)
+        .pipe(
+          exhaustMap(() => this.checkDesktopPairing()),
+          takeUntilDestroyed(this.destroyRef),
+        )
+        .subscribe();
     } else {
       void this.initializePhone();
+    }
+  }
+
+  private async checkDesktopPairing(): Promise<void> {
+    const host = this.host();
+    if (!host?.scopeTransportSupported || this.busy() || this.editingTargetId()) return;
+    if (host.workspaceId && !host.scope) return;
+    try {
+      const targets = await window.ea.listMetisWifiTargets();
+      if (this.destroyRef.destroyed || this.busy() || this.host() !== host) return;
+      this.targets.set(targets);
+      const pending = targets.filter(
+        (target) =>
+          !target.revoked &&
+          !target.scopeReady &&
+          target.scope.revision === 1 &&
+          target.bootstrapSource === 'phone',
+      );
+      if (pending.length !== 1) return;
+      const target = pending[0];
+      if (target.scope.targetId === this.failedPairingId) return;
+      const connection = this.scopedTransport.desktopTargetConnection(host, target);
+      this.busy.set(true);
+      try {
+        if (await this.scopedSync.bootstrap(connection)) {
+          this.rememberDefaultTarget(target.scope.targetId);
+          this.status.set('Selected projects synchronized.');
+          await this.refreshDesktopTargets();
+        }
+      } catch (error) {
+        this.failedPairingId = target.scope.targetId;
+        throw error;
+      } finally {
+        this.busy.set(false);
+      }
+    } catch (error) {
+      this.status.set(
+        error instanceof Error ? error.message : 'Unable to check pairing.',
+      );
     }
   }
 
