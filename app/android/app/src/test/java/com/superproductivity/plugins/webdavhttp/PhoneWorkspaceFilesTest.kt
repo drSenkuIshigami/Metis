@@ -3,10 +3,21 @@ package com.superproductivity.plugins.webdavhttp
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import org.json.JSONObject
 import org.junit.rules.TemporaryFolder
 import java.util.concurrent.CountDownLatch
 
 class PhoneWorkspaceFilesTest {
+    @Test fun `removed full PC reuses its relay token but can pair selectively after detach`() {
+        val record = JSONObject().put("relaySecret", "saved-token").put("disabled", true)
+        assertEquals("saved-token", previousWifiPairing(record, scoped = false)?.getString("relaySecret"))
+        assertNull(previousWifiPairing(record, scoped = true))
+        record.put("disabled", false)
+        assertThrows(IllegalArgumentException::class.java) { previousWifiPairing(record, scoped = true) }
+        val scoped = JSONObject().put("scope", JSONObject()).put("disabled", true)
+        assertThrows(IllegalArgumentException::class.java) { previousWifiPairing(scoped, scoped = false) }
+        assertSame(scoped, previousWifiPairing(scoped, scoped = true))
+    }
     @Test fun `paused relays resume once and removed devices stay disconnected`() {
         val sessions = ForegroundRelaySessions()
         val events = mutableListOf<String>()

@@ -61,6 +61,19 @@ internal class ForegroundRelaySessions {
     }
 }
 
+/** A removed full pairing keeps its token for QR re-pairing, but does not reserve
+ * the PC for full sync after Windows has detached the old workspace. */
+internal fun previousWifiPairing(record: JSONObject?, scoped: Boolean): JSONObject? {
+    if (record == null) return null
+    val wasScoped = record.has("scope")
+    if (scoped && !wasScoped && record.optBoolean("disabled")) return null
+    require(scoped == wasScoped) {
+        if (scoped) "This host already belongs to the full workspace."
+        else "This PC belongs to a selective sync target."
+    }
+    return record
+}
+
 /** One canonical encrypted sync-file workspace per local Android profile. */
 internal object MetisPhoneWorkspace {
     private val random = SecureRandom()
@@ -138,8 +151,7 @@ internal object MetisPhoneWorkspace {
         require(!host.has("scope")) { "This selective sync target is not ready." }
         val id = host.getString("id")
         val store = prefs(context)
-        val previous = store.getString(hostKey(id), null)?.let(::JSONObject)?.takeUnless { !it.has("scope") && it.optBoolean("disabled") }
-        require(previous?.has("scope") != true) { "This PC belongs to a selective sync target." }
+        val previous = previousWifiPairing(store.getString(hostKey(id), null)?.let(::JSONObject), scoped = false)
         val profile = host.getString("profile")
         require(profile.equals(MetisProfileStorage.active, ignoreCase = true))
         val url = MetisWifiTrust.checkedUrl(host.getString("url"))
@@ -185,8 +197,7 @@ internal object MetisPhoneWorkspace {
         val profile = host.getString("profile")
         require(profile.equals(MetisProfileStorage.active, ignoreCase = true))
         val store = prefs(context)
-        val previous = store.getString(hostKey(id), null)?.let(::JSONObject)
-        require(previous == null || previous.has("scope")) { "This host already belongs to the full workspace." }
+        val previous = previousWifiPairing(store.getString(hostKey(id), null)?.let(::JSONObject), scoped = true)
         if (previous != null) {
             val old = previous.getJSONObject("scope")
             require(sameTargetScope(old, targetScope))
