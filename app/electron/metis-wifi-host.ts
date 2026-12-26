@@ -218,6 +218,7 @@ const refreshWorkspace = async (pairing: MetisWifiHost): Promise<MetisWifiHost> 
               MetisWifiHost,
               | 'workspaceId'
               | 'phoneDeviceId'
+              | 'lastPhonePollAgeSeconds'
               | 'phoneRelayStatus'
               | 'encryptKey'
               | 'password'
@@ -242,7 +243,12 @@ const refreshWorkspace = async (pairing: MetisWifiHost): Promise<MetisWifiHost> 
               status.phoneRelayStatus &&
               status.phoneRelayStatus !== pairing.phoneRelayStatus
             ) {
-              log('Metis Wi-Fi phone relay status', status.phoneRelayStatus);
+              log(
+                'Metis Wi-Fi phone relay status',
+                status.phoneRelayStatus,
+                'last poll age (seconds)',
+                status.lastPhonePollAgeSeconds,
+              );
             }
             if (host?.id === pairing.id) host = updated;
             resolve(updated);

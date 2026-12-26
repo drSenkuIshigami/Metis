@@ -467,11 +467,13 @@ class PhoneRelayTest(unittest.TestCase):
         self.assertEqual(result[0][0], "404 Not Found")
         self.assertEqual(json.loads(self.call(relay, status_path, "GET")[2])["phoneRelayStatus"], "ready")
         relay.last_poll -= 10
+        self.assertEqual(json.loads(self.call(relay, status_path, "GET")[2])["phoneRelayStatus"], "ready")
+        relay.last_poll -= 15
         status, _, error = self.call(relay, path, "GET")
         self.assertEqual(status, "503 Service Unavailable")
         self.assertEqual(json.loads(error), {"reason": "offline"})
         self.assertEqual(json.loads(self.call(relay, status_path, "GET")[2])["phoneRelayStatus"], "offline")
-        relay.last_poll += 10
+        relay.last_poll += 25
         self.assertEqual(json.loads(self.call(relay, status_path, "GET")[2])["phoneRelayStatus"], "ready")
 
     def test_two_hosts_forward_to_one_workspace_with_conditional_writes(self):

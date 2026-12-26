@@ -449,7 +449,7 @@ internal object MetisPhoneWorkspace {
                     throw cancelled
                 } catch (_: IOException) {
                     delay(retryDelay)
-                    retryDelay = (retryDelay * 2).coerceAtMost(15000L)
+                    retryDelay = (retryDelay * 2).coerceAtMost(5000L)
                 } catch (_: Exception) {
                     // A rejected registration or invalid protocol response needs an explicit reconnect.
                     break

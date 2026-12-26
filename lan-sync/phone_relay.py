@@ -21,6 +21,7 @@ from scoped_mailbox import ScopedMailbox, MailboxConflict
 MAX_BODY = 110 * 1024 * 1024
 MAX_MESSAGE = 150 * 1024 * 1024
 METHODS = {"GET", "HEAD", "PUT", "DELETE", "MKCOL", "PROPFIND"}
+POLL_STALE_SECONDS = 20
 
 
 class PhoneRelay:
@@ -275,7 +276,7 @@ class PhoneRelay:
                 self.save_registration(registration)
                 self.registration = registration
             # Registration completes before Android starts its polling coroutine.
-            if time.monotonic() - self.last_poll > 8:
+            if self.poll_is_stale(time.monotonic()):
                 self.poll_started.clear()
                 self.poll_deadline = time.monotonic() + 3
         return self.response(start_response, "200 OK", self.info())
@@ -383,9 +384,12 @@ class PhoneRelay:
                 pending[0].set()
         return self.response(start_response, "200 OK", {})
 
+    def poll_is_stale(self, now):
+        return not self.last_poll or now - self.last_poll > POLL_STALE_SECONDS
+
     def relay_status(self):
         now = time.monotonic()
-        if now - self.last_poll > 8:
+        if self.poll_is_stale(now):
             return "starting" if now < self.poll_deadline else "offline"
         if self.last_forward_error and self.last_forward_error[1] != "offline" and now - self.last_forward_error[0] < 30:
             return self.last_forward_error[1]
@@ -403,9 +407,9 @@ class PhoneRelay:
         if environ.get("REQUEST_METHOD") not in METHODS:
             return self.response(start_response, "405 Method Not Allowed")
         now = time.monotonic()
-        if now - self.last_poll > 8 and now < self.poll_deadline:
+        if self.poll_is_stale(now) and now < self.poll_deadline:
             self.poll_started.wait(self.poll_deadline - now)
-        if time.monotonic() - self.last_poll > 8:
+        if self.poll_is_stale(time.monotonic()):
             return self.unavailable(start_response, "offline")
         request_id = secrets.token_hex(16)
         request = {"id": request_id, "method": environ["REQUEST_METHOD"], "path": environ["PATH_INFO"],
@@ -453,6 +457,7 @@ class PhoneRelay:
                         info = self.info()
                         if self.registration and "scope" not in self.registration:
                             info["phoneRelayStatus"] = self.relay_status()
+                            info["lastPhonePollAgeSeconds"] = int(time.monotonic() - self.last_poll) if self.last_poll else None
                         return self.response(start_response, "200 OK", info)
                     target_by_pw = self._find_target_by_password(environ)
                     if target_by_pw:

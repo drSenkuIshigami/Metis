@@ -2,6 +2,7 @@ export interface MetisWifiPairing {
   /** Local installation identity for preferences only. The profile certificate remains the trust anchor. */
   deviceId?: string;
   phoneDeviceId?: string;
+  lastPhonePollAgeSeconds?: number | null;
   phoneRelayStatus?:
     | 'starting'
     | 'offline'
