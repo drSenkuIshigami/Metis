@@ -1745,7 +1745,9 @@ export class MetisWifiDialogComponent implements OnInit {
       }
     } catch {
       this.status.set(
-        'Could not start the bundled Wi-Fi host. Check your network connection and Windows Firewall, then retry.',
+        this.host()
+          ? 'The Wi-Fi host is running, but sync could not start. Check the sync status and retry.'
+          : 'Could not start the bundled Wi-Fi host. Check your network connection and Windows Firewall, then retry.',
       );
     } finally {
       this.busy.set(false);
@@ -1776,6 +1778,10 @@ export class MetisWifiDialogComponent implements OnInit {
         await this.runScoped(this.scopedTransport.desktopConnection(host));
       } else if (host.scopeOffer) {
         this.status.set('Scan the QR code on Android to confirm the selected projects.');
+      } else if (host.revoked) {
+        this.status.set(
+          'The previous target was revoked. Offer a new project selection to pair again.',
+        );
       } else {
         await this.configureAndSync(host);
       }

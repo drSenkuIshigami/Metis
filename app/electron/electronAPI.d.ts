@@ -30,12 +30,14 @@ import {
 import { JiraElectronApi } from './shared-with-frontend/jira-request.model';
 import {
   MetisSyncTargetScope,
+  MetisScopeOffer,
   MetisSyncTargetSummary,
   MetisWifiHost,
 } from './shared-with-frontend/metis-wifi-sync.model';
 
 export interface ElectronAPI {
   startMetisWifiHost(address?: string): Promise<MetisWifiHost>;
+  setMetisWifiScopeOffer(offer?: MetisScopeOffer): Promise<void>;
   reviseMetisWifiScope(scope: MetisSyncTargetScope): Promise<MetisWifiHost>;
   listMetisWifiTargets(): Promise<MetisSyncTargetSummary[]>;
   revokeMetisWifiTarget(

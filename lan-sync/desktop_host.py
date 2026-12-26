@@ -124,8 +124,9 @@ def main():
     server.prepare()
     threading.Thread(target=discovery, args=(device_id, url),
                      daemon=True).start()
+    # Keep the administrative password separate from the target credentials.
     print("METIS_WIFI_READY " + json.dumps(dict(
-        {**pairing, **relay.info()}, leafFingerprint=fingerprint.hex(),
+        pairing, hubSupported=True, scopeTransportSupported=True, leafFingerprint=fingerprint.hex(),
         qr="data:image/svg+xml;base64," +
         base64.b64encode(buffer.getvalue()).decode())), flush=True)
     try:

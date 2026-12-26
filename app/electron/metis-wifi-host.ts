@@ -3,6 +3,7 @@ import { log } from 'electron-log/main';
 import { ChildProcess, execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { defaultRouteAddresses, lanAddresses } from './metis-wifi-address';
+import { mergeWifiWorkspace } from './metis-wifi-workspace';
 import { createHash, X509Certificate } from 'node:crypto';
 import { request } from 'node:https';
 import { access, cp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -10,6 +11,7 @@ import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import {
   MetisSyncTargetScope,
+  MetisScopeOffer,
   MetisSyncTargetSummary,
   MetisWifiHost,
 } from './shared-with-frontend/metis-wifi-sync.model';
@@ -195,6 +197,7 @@ const startHost = (requested?: string): Promise<MetisWifiHost> => {
 // Refresh the host metadata immediately before the desktop starts a sync.
 const refreshWorkspace = async (pairing: MetisWifiHost): Promise<MetisWifiHost> => {
   if (!pairing.hubSupported) return pairing;
+  if (!masterPassword) throw new Error('Host master authorization unavailable.');
   const url = new URL('metis-relay/status', pairing.url);
   const ca = new X509Certificate(Buffer.from(pairing.ca, 'base64')).toString();
   return new Promise((resolve, reject) => {
@@ -204,7 +207,7 @@ const refreshWorkspace = async (pairing: MetisWifiHost): Promise<MetisWifiHost> 
         ca,
         timeout: 5000,
         headers: {
-          Authorization: `Basic ${Buffer.from(`metis:${pairing.password}`).toString('base64')}`,
+          Authorization: `Basic ${Buffer.from(`metis:${masterPassword}`).toString('base64')}`,
         },
       },
       (response) => {
@@ -212,7 +215,8 @@ const refreshWorkspace = async (pairing: MetisWifiHost): Promise<MetisWifiHost> 
         response.setEncoding('utf8');
         response.on('data', (chunk: string) => {
           body += chunk;
-          if (body.length > 8192) req.destroy(new Error('Invalid workspace response.'));
+          if (body.length > 512 * 1024)
+            req.destroy(new Error('Invalid workspace response.'));
         });
         response.on('end', () => {
           try {
@@ -235,14 +239,7 @@ const refreshWorkspace = async (pairing: MetisWifiHost): Promise<MetisWifiHost> 
               | 'revoked'
               | 'targetsCount'
             >;
-            if (
-              status.workspaceId &&
-              (!/^[a-f0-9]{32}$/.test(status.workspaceId) ||
-                !/^[A-Za-z0-9_-]{40,128}$/.test(status.encryptKey) ||
-                (status.scope && !/^[A-Za-z0-9_-]{40,128}$/.test(status.password)))
-            )
-              throw new Error('Invalid workspace response.');
-            const updated = { ...pairing, ...status };
+            const updated = mergeWifiWorkspace(pairing, status);
             if (
               status.phoneRelayStatus &&
               status.phoneRelayStatus !== pairing.phoneRelayStatus
@@ -273,16 +270,17 @@ const postMasterJson = async <T>(
   path: string,
   body: unknown,
   maxBytes = 65536,
+  method: 'POST' | 'DELETE' = 'POST',
 ): Promise<T> => {
   if (!masterPassword) throw new Error('Host master authorization unavailable.');
   const url = new URL(path, pairing.url);
   const ca = new X509Certificate(Buffer.from(pairing.ca, 'base64')).toString();
-  const payload = JSON.stringify(body ?? {});
+  const payload = method === 'DELETE' ? '' : JSON.stringify(body ?? {});
   return new Promise((resolve, reject) => {
     const req = request(
       url,
       {
-        method: 'POST',
+        method,
         ca,
         timeout: 10000,
         headers: {
@@ -403,6 +401,17 @@ export const initMetisWifiHost = (): void => {
       return reviseScope(current, nextScope);
     },
   );
+  ipcMain.handle('METIS_WIFI_SCOPE_OFFER', async (event, offer?: MetisScopeOffer) => {
+    if (event.senderFrame !== event.sender.mainFrame) throw new Error('Invalid sender.');
+    const current = await refreshWorkspace(await startHost());
+    await postMasterJson(
+      current,
+      'metis-scoped-setup',
+      offer,
+      512 * 1024,
+      offer ? 'POST' : 'DELETE',
+    );
+  });
   ipcMain.handle('METIS_WIFI_LIST_TARGETS', async (event) => {
     if (event.senderFrame !== event.sender.mainFrame) throw new Error('Invalid sender.');
     const current = await refreshWorkspace(await startHost());

@@ -190,20 +190,7 @@ export class ScopedWifiTransportService {
     if (!host.scopeTransportSupported || (host.workspaceId && !host.scope))
       throw new Error('This Wi-Fi host already has a full-profile workspace');
     if (offer) assertScope(offer.scope);
-    const response = await fetch(new URL('metis-scoped-setup', checkedUrl(host.url)), {
-      method: offer ? 'POST' : 'DELETE',
-      headers: {
-        Authorization: `Basic ${btoa(`metis:${host.password}`)}`,
-        ['Content-Type']: 'application/json',
-      },
-      body: offer ? JSON.stringify(offer) : undefined,
-      redirect: 'error',
-      credentials: 'omit',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(20000),
-    });
-    if (response.status !== 200)
-      throw new Error('Unable to update selected projects for this host');
+    await window.ea.setMetisWifiScopeOffer(offer);
   }
 
   async reviseDesktopScope(
