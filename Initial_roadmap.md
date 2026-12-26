@@ -1,3 +1,7 @@
+# Original LAN sync proposal
+
+For the current Windows and Android implementation, see the [selective sync roadmap](lan-sync/SELECTIVE-SYNC.md) and the [Wi-Fi pairing guide](lan-sync/README.md).
+
 Based on your objective—a local-first, LAN-only sync system between a Windows-based web app and an Android app—the plan below is structured around **reusing Super Productivity’s existing operation-based sync engine** and **adopting a proven LAN discovery/transport protocol** (specifically the LocalSend protocol) rather than building peer-to-peer networking from scratch.
 
 ---

@@ -4,27 +4,50 @@
 
 # Metis
 
-**A private, offline-first productivity app for Windows and Android.**
+**Plan your day offline. Choose what each device gets.**
 
-Capture ideas, organize responsibilities, plan your time, and keep your personal information under your control.
+Metis is an open-source task manager for Windows and Android. Capture an idea from your phone, break a project into subtasks on your PC, and review the time you spent. You can do all of that without a cloud account.
 
 [**Download Metis**](https://github.com/drSenkuIshigami/Metis/releases/latest) · [Website](https://drsenkuishigami.github.io/Metis/) · [Community](https://github.com/drSenkuIshigami/Metis/discussions) · [Privacy](PRIVACY.md)
 
-**Windows · Android · MIT License · Offline-first**
-
-**Latest release — [Metis v0.2.0](https://github.com/drSenkuIshigami/Metis/releases/tag/v0.2.0)**
+[Wi-Fi sync](#wi-fi-sync) · [Selective sync preview](#selective-sync-preview) · [Features](#productivity-features) · [Build from source](#development)
 
 </div>
 
-## 🧠 A second brain for everyday life
+![Metis desktop interface showing sample tasks](https://drsenkuishigami.github.io/Metis/desktop.png)
 
-Keeping appointments, unfinished tasks, ideas, and financial obligations in your head can make the day feel overwhelming. Metis gives you a place to capture what matters, decide what to do next, and return to your work with fewer distractions.
+## Wi-Fi sync
 
-**Your productivity system should be dependable, useful offline, and respectful of your privacy.** Metis is an independent open-source development of [Super Productivity](https://github.com/super-productivity/super-productivity), building toward a personal management system that works across devices without a mandatory cloud account.
+Pair your Windows PC and Android phone over a local network or phone hotspot. The phone holds the encrypted workspace, and you can keep working offline on either device between syncs.
 
-![Metis desktop interface using sample tasks](https://drsenkuishigami.github.io/Metis/desktop.png)
+1. Open **Wi-Fi Sync** on Windows. On Android, open the same profile and scan the QR code.
+2. Choose **Full sync** to share the profile's projects and supported plugin data. Give the connection a name you recognize.
+3. Keep the phone connected while you sync. After editing on Windows, select **Sync now** there, then sync Android to receive the changes.
 
-## 🎉 What's new in v0.2.0
+See the [Wi-Fi pairing guide](lan-sync/README.md) for setup, reconnecting and troubleshooting.
+
+## Selective sync preview
+
+**Try selective sync with matching Windows and Android builds from source.** Use sample projects for the first pairing and keep a backup of your existing data.
+
+Say you keep a *Home renovation* project and a *Work* project on your phone. You want both at home, but only *Work* at the office.
+
+| Connection | What to choose | What happens |
+| --- | --- | --- |
+| Home PC ↔ phone | **Full sync** | Both projects travel between Home and your phone. |
+| Work PC ↔ phone | **Selected projects & plugins only** | Choose *Work*. The office PC keeps its own local projects outside this selection. |
+
+At the office, open **Wi-Fi Sync** on the PC and scan its QR code on Android. Select *Work*, choose any supported plugin data you want to share, then tap **Pair & sync selected**. Keep the Windows dialog open for the initial import. If several devices are waiting, choose **Sync now** beside the right one.
+
+If the project starts on Windows, select it there and choose **Offer selected projects** before scanning. Confirm the selection on Android.
+
+**Try the round trip.** Check off a Work task on the office PC. Sync the PC, then the phone. At home, connect the phone to Home PC and sync both. Look for the completed task on Home PC and verify that *Home renovation* stayed off the office PC.
+
+- **Profiles** — Use **Profiles to sync** for each device. Pair each profile separately. Metis skips unchecked profiles during reconnect and sync.
+- **Projects and plugins** — Edit the selection for a paired device or revoke its access. Removing a project from the selection keeps the source project. Previously exported copies and backups remain wherever they were saved.
+- **Current limits** — Completion, reopening and reminder clears have focused test coverage. Some scheduling, time tracking, tag and structural edits can still stop a transfer. See the [selective sync roadmap and test checklist](lan-sync/SELECTIVE-SYNC.md).
+
+## What's new in v0.2.0
 
 - 🌳 **Unlimited nested tasks** with task details, backup and synchronization support across nesting levels.
 - 📱 **Android widgets** for today's tasks and instant task or note capture.
@@ -35,7 +58,7 @@ Keeping appointments, unfinished tasks, ideas, and financial obligations in your
 
 See the [v0.2.0 release notes](https://github.com/drSenkuIshigami/Metis/releases/tag/v0.2.0) for downloads and details.
 
-## ✨ Productivity features
+## Productivity features
 
 | Need | How Metis helps |
 | --- | --- |
@@ -48,7 +71,7 @@ See the [v0.2.0 release notes](https://github.com/drSenkuIshigami/Metis/releases
 
 The selected calendar changes date displays and navigation. Monthly and yearly recurrence calculations currently use Gregorian dates.
 
-## 📱 Android home-screen widgets
+## Android home-screen widgets
 
 Keep your priorities visible and capture ideas as soon as they occur, even when you're offline.
 
@@ -61,7 +84,7 @@ After installing v0.2.0, long-press an empty area of your Android home screen, o
 
 **Widget privacy:** When local app protection or screen capture protection is enabled, Metis hides sensitive widget content and directs capture actions into the app. Local app protection also prevents new task snapshots from being stored for the widget.
 
-## 🔒 Privacy by choice
+## Privacy by choice
 
 Use Metis locally, even when you have no internet connection. Metis v0.2.0 includes these privacy controls, which you can configure independently on Windows and Android.
 
@@ -77,18 +100,7 @@ Use Metis locally, even when you have no internet connection. Metis v0.2.0 inclu
 
 Configure these options under **Settings → General → Local Security**. Encryption and privacy controls are optional, and protection depends on the platform and selected configuration. Database encryption covers supported local task and note records. Exported backups, attachments and system notifications are handled separately. Local Network Only mode is an application-level restriction. Operating-system firewalls provide a separate layer of control. Read the [privacy policy](PRIVACY.md) for details.
 
-## 📱 One workspace, two devices
-
-Metis brings your Windows desktop and Android phone together over the same Wi-Fi network or phone hotspot.
-
-1. Open Metis on Windows and select the Wi-Fi sync icon.
-2. On Android, select the Wi-Fi icon and scan the QR code displayed on Windows.
-3. Synchronize your tasks, projects and supported app data directly over the local network.
-4. For **selective project and plugin sync**, create multiple named targets within one profile, choose which projects and plugins each target receives, add or remove items later (removing from the target only while keeping your source profile intact), or revoke a target at any time. See [lan-sync/SELECTIVE-SYNC.md](lan-sync/SELECTIVE-SYNC.md) for architecture and remaining guarded cases.
-
-Subsequent syncs can use local discovery for the paired host. See the [Wi-Fi pairing guide](lan-sync/README.md) for details.
-
-## 🚀 Download and get started
+## Download and get started
 
 [**Download Metis v0.2.0**](https://github.com/drSenkuIshigami/Metis/releases/tag/v0.2.0).
 
@@ -97,14 +109,15 @@ Subsequent syncs can use local discovery for the paired host. See the [Wi-Fi pai
 - 🔎 **Integrity** — [Download SHA-256 checksums](https://github.com/drSenkuIshigami/Metis/releases/download/v0.2.0/SHA256SUMS.txt).
 - 🔐 **Privacy** — Visit Local Security to choose the protections that suit your device.
 
-The APK signature and both release asset checksums were verified. The Windows executable is unsigned, and the Android APK is available for testing through sideloading. Device feedback on the new widgets and Android layout improvements is welcome. See [build instructions](#development) below.
+The Windows executable is unsigned. The Android APK is available for sideloading. For the selective sync preview, [build both apps from the same revision](#development).
 
-## 🧭 Where Metis is heading
+## Where Metis is heading
 
-Our long-term goal is a modular personal management system. Each area has a purpose, and optional plugins let you extend Metis at your own pace.
+The next sync milestone is a reliable round trip from Work PC through Android to Home PC, with each device keeping its own selection.
 
 | Area | Direction |
 | --- | --- |
+| **Selective sync** | Support more everyday task edits, improve conflict handling and verify privacy across devices. [Track the work](lan-sync/SELECTIVE-SYNC.md). |
 | ✅ **Tasks** | Continue improving reminders, nested tasks, daily priorities and quick capture. |
 | 📝 **Knowledge** | Develop integrated notebooks, searchable notes, attachments, and links between notes and tasks. |
 | 📅 **Calendar** | Expand scheduling, context-based reminders and a guided morning or evening review. |
@@ -115,11 +128,11 @@ Additional Android widgets, integrated notebooks, context-based reminders and bu
 
 ## Development
 
-Metis is based on Super Productivity v20.3.2, upstream commit [6b023e1](https://github.com/super-productivity/super-productivity/commit/6b023e11b87c2e5087950ac203eea941e4d79ade). The original project's MIT license and attribution are retained. Metis is maintained independently from Super Productivity and its hosted services.
+Metis is an independent, open-source fork of [Super Productivity](https://github.com/super-productivity/super-productivity) v20.3.2, upstream commit [6b023e1](https://github.com/super-productivity/super-productivity/commit/6b023e11b87c2e5087950ac203eea941e4d79ade). The original project's MIT license and attribution are retained.
 
 - Application source is in [app](app/).
 - The integrated Wi-Fi host is in [lan-sync](lan-sync/).
-- [Build-Metis.bat](Build-Metis.bat) builds the Windows portable executable and Android test APK using a locally provisioned toolchain.
+- [Build-Metis.bat](Build-Metis.bat) builds the Windows portable executable and Android test APK using a locally provisioned toolchain. The outputs are `Phase-0/Metis.exe` and `Phase-0/Metis.apk`.
 - [Wi-Fi pairing and testing](lan-sync/README.md) describes the current local synchronization workflow.
 - [Report an issue](https://github.com/drSenkuIshigami/Metis/issues) or [join the discussion](https://github.com/drSenkuIshigami/Metis/discussions). Contributions, ideas, and reproducible bug reports using sample data are welcome.
 
@@ -137,7 +150,7 @@ The repository includes the source, build instructions and applicable license no
 
 **10,000,000,000%**
 
-### Ten billion percent: every impossible system is just an unsolved problem.
+### Ten billion percent. Every impossible system is just an unsolved problem.
 
 <sub>Senku Ishigami · <a href="https://github.com/drsenkuishigami">drSenkuIshigami</a></sub>
 
