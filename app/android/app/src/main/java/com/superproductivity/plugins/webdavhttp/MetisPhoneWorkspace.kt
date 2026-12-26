@@ -320,16 +320,8 @@ internal object MetisPhoneWorkspace {
         }
         val url = MetisWifiTrust.checkedUrl(stored.getString("url")) + "metis-scoped/$targetId/$revision/$route"
         val body = if (method == "GET") null else request.getString("body").toRequestBody(jsonType)
-        // Phone is the sender for: PUT phone-to-pc/message, POST pc-to-phone/ack, PUT bootstrap/message when phone is the bootstrap source.
-        // In every other direction the phone is the receiver and must use Basic auth with the target password.
-        val phoneSends = route == "phone-to-pc/message"
-            || route == "pc-to-phone/ack"
-            || (route == "bootstrap/message" && stored.optString("bootstrapSource", "phone") == "phone")
-        val auth = if (phoneSends) {
-            "Bearer ${stored.getString("relaySecret")}"
-        } else {
-            "Basic " + Base64.encodeToString("metis:${stored.getString("bootstrapPassword")}".toByteArray(), Base64.NO_WRAP)
-        }
+        // The relay binds the phone token to its role for both messages and acknowledgements.
+        val auth = "Bearer ${stored.getString("relaySecret")}"
         val httpRequest = Request.Builder().url(url).header("Authorization", auth)
             .method(method, body).build()
         client(stored.getString("ca")).newCall(httpRequest).execute().use { response ->

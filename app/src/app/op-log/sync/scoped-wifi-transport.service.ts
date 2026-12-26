@@ -26,7 +26,7 @@ interface PhoneConnection extends ConnectionBase {
 }
 export type ScopedWifiConnection = ConnectionBase &
   (
-    | { role: 'pc'; url: string; password: string; relaySecret?: string }
+    | { role: 'pc'; url: string; password: string }
     | {
         role: 'phone';
         hostId: string;
@@ -261,7 +261,6 @@ export class ScopedWifiTransportService {
       scope: target.scope,
       url: host.url,
       password: target.password,
-      relaySecret: target.relaySecret,
       targetKey: target.encryptKey,
       bootstrapSource: target.bootstrapSource ?? 'phone',
     };
@@ -355,24 +354,6 @@ export class ScopedWifiTransportService {
     return connection.role === 'pc' ? 'phone-to-pc' : 'pc-to-phone';
   }
 
-  private _pcAuth(
-    connection: ScopedWifiConnection,
-    method: 'GET' | 'PUT' | 'POST',
-    route: string,
-  ): string {
-    if (connection.role !== 'pc') throw new Error('PC auth is only valid for PC role');
-    const pcSends =
-      (route === 'pc-to-phone/message' && method === 'PUT') ||
-      (route === 'pc-to-phone/ack' && method === 'POST') ||
-      (route === 'bootstrap/message' &&
-        method === 'PUT' &&
-        connection.bootstrapSource === 'pc');
-    if (pcSends) {
-      return `Basic ${btoa(`metis:${connection.password}`)}`;
-    }
-    return `Bearer ${connection.relaySecret ?? ''}`;
-  }
-
   private async _request(
     connection: ScopedWifiConnection,
     route: string,
@@ -400,7 +381,7 @@ export class ScopedWifiTransportService {
       const response = await fetch(url, {
         method,
         headers: {
-          Authorization: this._pcAuth(connection, method, route),
+          Authorization: `Basic ${btoa(`metis:${connection.password}`)}`,
           ['Content-Type']: 'application/json',
         },
         body,

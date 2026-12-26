@@ -334,6 +334,7 @@ class PhoneRelayTest(unittest.TestCase):
         st_list, _, list_body = self.call(relay, "/metis-relay/targets", "POST", b"{}")
         self.assertEqual(st_list, "200 OK")
         listed = json.loads(list_body)["targets"]
+        self.assertTrue(all("relaySecret" not in target for target in listed))
         self.assertEqual({t["scope"]["targetId"] for t in listed}, {id_a, id_b})
         # Target A cannot read Target B's mailbox
         bearer_a = "Bearer " + info_a["relaySecret"]

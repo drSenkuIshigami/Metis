@@ -65,6 +65,16 @@ describe('ScopedWifiTransportService', () => {
       messageId: message.messageId,
     });
     expect(String(request.calls.mostRecent().args[0])).toContain('/pc-to-phone/ack');
+    const pcSource = service.desktopConnection({ ...pairing, bootstrapSource: 'pc' });
+    await service.publish(pcSource, message, true);
+    await service.readAcknowledgement(pcSource, true);
+    await service.receive(session, true);
+    await service.acknowledge(session, message, true);
+    for (const [, options] of request.calls.allArgs()) {
+      expect(new Headers(options?.headers).get('Authorization')).toBe(
+        `Basic ${btoa(`metis:${pairing.password}`)}`,
+      );
+    }
   });
 
   it('rejects non-LAN origins, unavailable scoped sessions, and mismatched message identities', async () => {

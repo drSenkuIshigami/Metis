@@ -37,7 +37,6 @@ export interface MetisSyncTargetSummary {
   revoked: boolean;
   bootstrapSource: 'pc' | 'phone';
   password?: string;
-  relaySecret?: string;
   encryptKey: string;
 }
 

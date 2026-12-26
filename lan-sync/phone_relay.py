@@ -89,7 +89,6 @@ class PhoneRelay:
             info["previousScope"] = record["previousScope"]
         if include_secrets and not record.get("revoked", False):
             info["password"] = record["targetPassword"]
-            info["relaySecret"] = record["relaySecret"]
         if include_relay_secret and not record.get("revoked", False):
             info["relaySecret"] = record["relaySecret"]
         return info
