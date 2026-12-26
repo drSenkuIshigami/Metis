@@ -50,6 +50,11 @@ export const DEFAULT_GLOBAL_CONFIG: GlobalConfigState = {
     isMarkdownFormattingInNotesEnabled: true,
     notesTemplate: defaultTaskNotesTemplate,
     priorityIconPreset: 'chevrons',
+    isKeepAddTaskBarOptions: true,
+    defaultTaskPriority: null,
+    defaultTaskDue: 'none',
+    defaultTaskEstimateMs: null,
+    defaultTaskTagTitles: '',
   },
   misc: {
     isConfirmBeforeExit: false,

@@ -47,6 +47,11 @@ const ea: ElectronAPI = {
   getMetisProfiles: () => ipcRenderer.invoke('METIS_PROFILES_GET'),
   switchMetisProfile: (name) => ipcRenderer.invoke('METIS_PROFILE_SWITCH', name),
   startMetisWifiHost: () => ipcRenderer.invoke('METIS_WIFI_HOST'),
+  reviseMetisWifiScope: (scope) => ipcRenderer.invoke('METIS_WIFI_REVISE_SCOPE', scope),
+  listMetisWifiTargets: () => ipcRenderer.invoke('METIS_WIFI_LIST_TARGETS'),
+  revokeMetisWifiTarget: (targetId) =>
+    ipcRenderer.invoke('METIS_WIFI_REVOKE_TARGET', targetId),
+  detachMetisWifiWorkspace: () => ipcRenderer.invoke('METIS_WIFI_DETACH_WORKSPACE'),
   getMetisNetworkPolicy: () => ipcRenderer.invoke('METIS_NETWORK_POLICY_GET'),
   getMetisCaptureProtection: () => ipcRenderer.invoke('METIS_CAPTURE_PROTECTION_GET'),
   setMetisCaptureProtection: (enabled) =>

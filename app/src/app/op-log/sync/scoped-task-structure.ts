@@ -1,5 +1,7 @@
 import { deepEqual } from '@sp/sync-core';
-import { DEFAULT_TASK, Task } from '../../features/tasks/task.model';
+import { DEFAULT_TASK, Task, TimeSpentOnDay } from '../../features/tasks/task.model';
+import { calcTotalTimeSpent } from '../../features/tasks/util/calc-total-time-spent';
+import { sumSubTaskTimeLeft } from '../../features/tasks/util/sum-sub-task-time-left';
 import { WorkContextType } from '../../features/work-context/work-context.model';
 import { AppDataComplete } from '../model/model-config';
 import { ActionType, Operation, OpType, VectorClock } from '../core/operation.types';
@@ -36,11 +38,18 @@ const graphForProjects = (
   projects: value.projects.filter(({ id }) => projectIds.has(id)),
 });
 
+export interface ScopedParentTimeUpdate {
+  id: string;
+  timeSpent: number;
+  timeEstimate: number;
+  timeSpentOnDay: TimeSpentOnDay;
+}
 export interface ScopedTaskStructureChange {
   before: TaskGraph;
   after: TaskGraph;
   created: Task[];
   deleted: Task[];
+  parentTimeUpdates?: ScopedParentTimeUpdate[];
 }
 
 const placement = (task: Task): TaskPlacement => ({
@@ -211,6 +220,232 @@ const assertIsolatedGraph = (
   }
 };
 
+const hasNonZeroTime = (task: Task | undefined): boolean =>
+  !!task &&
+  (task.timeSpent !== 0 ||
+    task.timeEstimate !== 0 ||
+    Object.values(task.timeSpentOnDay ?? {}).some((time) => time !== 0));
+
+const normalizeTimeSpentOnDay = (value: unknown): TimeSpentOnDay => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Invalid scoped parent timeSpentOnDay');
+  }
+  const result: Record<string, number> = {};
+  for (const [day, amount] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) {
+      throw new Error('Invalid scoped parent timeSpentOnDay value');
+    }
+    if (amount > 0) result[day] = amount;
+  }
+  return result;
+};
+
+const computeParentRollup = (
+  subTaskIds: readonly string[],
+  lookup: (id: string) => Task | undefined,
+): { timeSpent: number; timeEstimate: number; timeSpentOnDay: TimeSpentOnDay } => {
+  const subTasks = subTaskIds
+    .map((id) => lookup(id))
+    .filter((task): task is Task => !!task);
+  const timeSpentOnDay: Record<string, number> = {};
+  for (const subTask of subTasks) {
+    for (const [day, amount] of Object.entries(subTask.timeSpentOnDay ?? {})) {
+      if (amount) timeSpentOnDay[day] = (timeSpentOnDay[day] ?? 0) + amount;
+    }
+  }
+  return {
+    timeSpentOnDay,
+    timeSpent: calcTotalTimeSpent(timeSpentOnDay),
+    timeEstimate: sumSubTaskTimeLeft(subTasks),
+  };
+};
+
+const collectAffectedParents = (
+  previous: Map<string, TaskPlacement>,
+  next: Map<string, TaskPlacement>,
+): Set<string> => {
+  const parents = new Set<string>();
+  const addAncestors = (startId: string | null | undefined): void => {
+    let cursor = startId ?? null;
+    while (cursor && next.has(cursor) && !parents.has(cursor)) {
+      parents.add(cursor);
+      cursor = next.get(cursor)?.parentId ?? null;
+    }
+  };
+  for (const id of new Set([...previous.keys(), ...next.keys()])) {
+    const oldParent = previous.get(id)?.parentId;
+    const newParent = next.get(id)?.parentId;
+    if (oldParent === newParent) continue;
+    if (oldParent && next.has(oldParent)) addAncestors(oldParent);
+    if (newParent && next.has(newParent)) addAncestors(newParent);
+  }
+  return parents;
+};
+
+const parentDepth = (id: string, tasks: Map<string, TaskPlacement>): number => {
+  let depth = 0;
+  let cursor = tasks.get(id)?.parentId ?? null;
+  while (cursor && tasks.has(cursor)) {
+    depth++;
+    cursor = tasks.get(cursor)?.parentId ?? null;
+  }
+  return depth;
+};
+
+/** Compute verified parent time rollups for reparenting when no tracked task
+ * is deleted. Returns undefined if no parent time change is needed; throws if
+ * deletion transfers time or if a parent's after totals disagree with its children. */
+const buildParentTimeUpdates = (
+  before: AppDataComplete,
+  after: AppDataComplete,
+  previous: Map<string, TaskPlacement>,
+  next: Map<string, TaskPlacement>,
+): ScopedParentTimeUpdate[] | undefined => {
+  const affectedParents = collectAffectedParents(previous, next);
+  if (!affectedParents.size) return undefined;
+  const hasTrackedDelete = [...previous.keys()].some(
+    (id) =>
+      !next.has(id) &&
+      previous.get(id)?.parentId &&
+      next.has(previous.get(id)!.parentId!) &&
+      hasNonZeroTime(before.task.entities[id]),
+  );
+  if (hasTrackedDelete) {
+    throw new Error('Unsupported scoped parent time reconciliation');
+  }
+  const hasAnyTime =
+    [...affectedParents].some(
+      (id) => hasNonZeroTime(before.task.entities[id]) || hasNonZeroTime(after.task.entities[id]),
+    ) ||
+    [...new Set([...previous.keys(), ...next.keys()])].some(
+      (id) =>
+        previous.get(id)?.parentId !== next.get(id)?.parentId &&
+        (hasNonZeroTime(before.task.entities[id]) || hasNonZeroTime(after.task.entities[id])),
+    );
+  if (!hasAnyTime) return undefined;
+
+  const ordered = [...affectedParents].sort((a, b) => {
+    const diff = parentDepth(b, next) - parentDepth(a, next);
+    return diff !== 0 ? diff : a < b ? -1 : a > b ? 1 : 0;
+  });
+  const computed = new Map<string, ScopedParentTimeUpdate>();
+  const lookup = (id: string): Task | undefined => {
+    const entity = after.task.entities[id];
+    const override = computed.get(id);
+    if (!entity || !override) return entity;
+    return { ...entity, ...override };
+  };
+  const updates: ScopedParentTimeUpdate[] = [];
+  for (const id of ordered) {
+    const afterTask = after.task.entities[id];
+    const beforeTask = before.task.entities[id];
+    if (!afterTask) continue;
+    const rollup = computeParentRollup(next.get(id)!.subTaskIds, lookup);
+    const actualDay = normalizeTimeSpentOnDay(afterTask.timeSpentOnDay ?? {});
+    if (
+      afterTask.timeSpent !== rollup.timeSpent ||
+      afterTask.timeEstimate !== rollup.timeEstimate ||
+      !deepEqual(actualDay, rollup.timeSpentOnDay)
+    ) {
+      throw new Error('Unsupported scoped parent time reconciliation');
+    }
+    const update: ScopedParentTimeUpdate = { id, ...rollup };
+    computed.set(id, update);
+    const beforeDay = normalizeTimeSpentOnDay(beforeTask?.timeSpentOnDay ?? {});
+    if (
+      !beforeTask ||
+      beforeTask.timeSpent !== rollup.timeSpent ||
+      beforeTask.timeEstimate !== rollup.timeEstimate ||
+      !deepEqual(beforeDay, rollup.timeSpentOnDay)
+    ) {
+      updates.push(update);
+    }
+  }
+  return updates.length ? updates : undefined;
+};
+
+const verifyParentTimeUpdates = (
+  current: AppDataComplete,
+  previous: Map<string, TaskPlacement>,
+  next: Map<string, TaskPlacement>,
+  updates: ScopedParentTimeUpdate[] | undefined,
+): void => {
+  if (!updates?.length) {
+    assertSafeParentTime(current, previous, next);
+    return;
+  }
+  const affectedParents = collectAffectedParents(previous, next);
+  const hasTrackedDelete = [...previous.keys()].some(
+    (id) =>
+      !next.has(id) &&
+      previous.get(id)?.parentId &&
+      next.has(previous.get(id)!.parentId!) &&
+      hasNonZeroTime(current.task.entities[id]),
+  );
+  if (hasTrackedDelete) {
+    throw new Error('Unsupported scoped parent time reconciliation');
+  }
+  const seen = new Set<string>();
+  const byUpdate = new Map<string, ScopedParentTimeUpdate>();
+  for (const entry of updates) {
+    if (
+      !entry ||
+      !safeId(entry.id) ||
+      seen.has(entry.id) ||
+      !affectedParents.has(entry.id) ||
+      typeof entry.timeSpent !== 'number' ||
+      !Number.isFinite(entry.timeSpent) ||
+      entry.timeSpent < 0 ||
+      typeof entry.timeEstimate !== 'number' ||
+      !Number.isFinite(entry.timeEstimate) ||
+      entry.timeEstimate < 0
+    ) {
+      throw new Error('Invalid scoped parent time update');
+    }
+    seen.add(entry.id);
+    byUpdate.set(entry.id, {
+      id: entry.id,
+      timeSpent: entry.timeSpent,
+      timeEstimate: entry.timeEstimate,
+      timeSpentOnDay: normalizeTimeSpentOnDay(entry.timeSpentOnDay),
+    });
+  }
+  const ordered = [...affectedParents].sort((a, b) => {
+    const diff = parentDepth(b, next) - parentDepth(a, next);
+    return diff !== 0 ? diff : a < b ? -1 : a > b ? 1 : 0;
+  });
+  const computed = new Map<string, ScopedParentTimeUpdate>();
+  const lookup = (id: string): Task | undefined => {
+    const entity = current.task.entities[id];
+    const override = computed.get(id);
+    if (!entity || !override) return entity;
+    return { ...entity, ...override };
+  };
+  for (const id of ordered) {
+    const rollup = computeParentRollup(next.get(id)!.subTaskIds, lookup);
+    const currentTask = current.task.entities[id];
+    const currentDay = normalizeTimeSpentOnDay(currentTask?.timeSpentOnDay ?? {});
+    const changed =
+      !currentTask ||
+      currentTask.timeSpent !== rollup.timeSpent ||
+      currentTask.timeEstimate !== rollup.timeEstimate ||
+      !deepEqual(currentDay, rollup.timeSpentOnDay);
+    const expected = byUpdate.get(id);
+    if (expected) {
+      if (
+        expected.timeSpent !== rollup.timeSpent ||
+        expected.timeEstimate !== rollup.timeEstimate ||
+        !deepEqual(expected.timeSpentOnDay, rollup.timeSpentOnDay)
+      ) {
+        throw new Error('Unsupported scoped parent time reconciliation');
+      }
+      computed.set(id, expected);
+    } else if (changed) {
+      throw new Error('Unsupported scoped parent time reconciliation');
+    }
+  }
+};
+
 // Native subtask CRUD can transfer tracked time to/from a parent. Until its
 // tracked-time reconciliation is available, do not change membership with
 // nonzero time on a surviving parent or one of its affected children.
@@ -269,8 +504,12 @@ export const buildScopedTaskStructure = (
   const nextTasks = validateGraph(next, selected);
   assertIsolatedGraph(before, previousTasks, selected);
   assertIsolatedGraph(after, nextTasks, selected);
-  assertSafeParentTime(before, previousTasks, nextTasks);
-  assertSafeParentTime(after, previousTasks, nextTasks);
+  const parentTimeUpdates = buildParentTimeUpdates(
+    before,
+    after,
+    previousTasks,
+    nextTasks,
+  );
   if (
     !deepEqual(
       previous.projects.map(({ id }) => id),
@@ -296,7 +535,13 @@ export const buildScopedTaskStructure = (
         );
       return structuredClone(before.task.entities[id]!);
     });
-  return { before: previous, after: next, created, deleted };
+  return {
+    before: previous,
+    after: next,
+    created,
+    deleted,
+    ...(parentTimeUpdates ? { parentTimeUpdates } : {}),
+  };
 };
 
 /** Remove only the graph changes accounted for by a structural transition from
@@ -327,6 +572,18 @@ export const normalizeScopedTaskStructure = (
       const baseRest = { ...baseTask };
       delete baseRest.parentId;
       base.task.entities[id] = baseRest;
+    }
+  }
+  for (const update of transition.parentTimeUpdates ?? []) {
+    const baseTask = base.task.entities[update.id];
+    const nextTask = next.task.entities[update.id];
+    if (baseTask && nextTask) {
+      next.task.entities[update.id] = {
+        ...nextTask,
+        timeSpent: baseTask.timeSpent,
+        timeEstimate: baseTask.timeEstimate,
+        timeSpentOnDay: baseTask.timeSpentOnDay,
+      };
     }
   }
   for (const project of transition.before.projects) {
@@ -417,7 +674,7 @@ export const planScopedTaskStructure = (
   }
   if (!deepEqual(affectedActual, graphForProjects(transition.before, affectedProjects)))
     throw new Error('Concurrent scoped task structure conflict');
-  assertSafeParentTime(current, previous, next);
+  verifyParentTimeUpdates(current, previous, next, transition.parentTimeUpdates);
   for (const node of expectedCreated)
     if (hasTask(current, node.id))
       throw new Error('Scoped task identity already exists outside the graph');
@@ -522,6 +779,13 @@ export const planScopedTaskStructure = (
   for (const node of transition.after.tasks) {
     if (!deepEqual(previous.get(node.id)?.subTaskIds ?? [], node.subTaskIds))
       patch('TASK', node.id, { subTaskIds: node.subTaskIds });
+  }
+  for (const update of transition.parentTimeUpdates ?? []) {
+    patch('TASK', update.id, {
+      timeSpent: update.timeSpent,
+      timeEstimate: update.timeEstimate,
+      timeSpentOnDay: update.timeSpentOnDay,
+    });
   }
   for (const project of transition.after.projects) {
     const old = transition.before.projects.find(({ id }) => id === project.id)!;

@@ -312,4 +312,35 @@ describe('ScopedWifiSyncService', () => {
     expect((await journal.getState(scope)).inbound.pending).toEqual(incoming);
     expect((await journal.getState(scope)).inbound.sequence).toBe(0);
   });
+
+  it('blocks reviseScope while deliveries are pending and advances once clear', async () => {
+    await service.establishBaseline(connection, current);
+    current = snapshot('Pending local edit');
+    await service.sync(connection);
+    const pending = (await journal.getState(scope)).outbound.pending!;
+    const nextScope = {
+      ...scope,
+      revision: 2,
+      projectIds: ['work', 'personal'],
+    };
+
+    await expectAsync(service.assertCanReviseScope(connection)).toBeRejectedWithError(
+      /pending/,
+    );
+    await expectAsync(
+      service.reviseScope(connection, nextScope),
+    ).toBeRejectedWithError(/pending/);
+    expect((await journal.getState(scope)).revision).toBe(1);
+
+    transport.readAcknowledgement.and.resolveTo(pending);
+    await service.sync(connection);
+    await service.assertCanReviseScope(connection);
+    await service.reviseScope(connection, nextScope);
+
+    const revised = await journal.getState(nextScope);
+    expect(revised.revision).toBe(2);
+    expect(revised.inbound.sequence).toBe(0);
+    expect(revised.outbound.sequence).toBe(0);
+    expect(revised.outboundBaseline).toBeUndefined();
+  });
 });

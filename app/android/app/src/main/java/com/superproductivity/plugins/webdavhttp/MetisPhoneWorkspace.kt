@@ -70,7 +70,10 @@ internal object MetisPhoneWorkspace {
         if (Build.VERSION.SDK_INT < 28) return JSONArray()
         val hosts = prefs(context).all.filterKeys { it.startsWith("host:") }.values.mapNotNull {
             runCatching { JSONObject(it as String) }.getOrNull()
-        }.filterNot { it.optBoolean("disabled") || it.has("scope") }.sortedBy { it.optString("label") }
+        }.filterNot {
+            it.optBoolean("disabled") || it.has("scope") ||
+                !it.optString("profile", MetisProfileStorage.active).equals(MetisProfileStorage.active, ignoreCase = true)
+        }.sortedBy { it.optString("label") }
         return JSONArray(hosts.map { JSONObject().put("id", it.getString("id")).put("label", it.getString("label")) })
     }
 
@@ -93,7 +96,7 @@ internal object MetisPhoneWorkspace {
         require(!host.has("scope")) { "This selective sync target is not ready." }
         val id = host.getString("id")
         val store = prefs(context)
-        val previous = store.getString(hostKey(id), null)?.let(::JSONObject)
+        val previous = store.getString(hostKey(id), null)?.let(::JSONObject)?.takeUnless { !it.has("scope") && it.optBoolean("disabled") }
         require(previous?.has("scope") != true) { "This PC belongs to a selective sync target." }
         val profile = host.getString("profile")
         require(profile.equals(MetisProfileStorage.active, ignoreCase = true))
@@ -108,7 +111,7 @@ internal object MetisPhoneWorkspace {
         val relaySecret = previous?.getString("relaySecret") ?: token()
         val saved = JSONObject().put("id", id).put("url", url).put("ca", ca).put("password", password)
             .put("profile", profile).put("relaySecret", relaySecret)
-            .put("label", previous?.optString("label") ?: host.optString("label", "PC ${id.take(8)}"))
+            .put("label", previous?.optString("label")?.takeIf { it.isNotBlank() } ?: host.optString("label").trim().take(80).takeIf { it.isNotEmpty() } ?: "PC ${id.take(8)}")
         MetisWifiTrust.verify(url, ca, id)
         // Persist the relay token before registering it remotely so an interrupted setup can be retried.
         check(store.edit().putString(hostKey(id), saved.toString()).commit())
@@ -156,7 +159,9 @@ internal object MetisPhoneWorkspace {
         val encryptKey = previous?.optString("encryptKey")?.takeIf { it.isNotEmpty() } ?: token()
         val saved = JSONObject().put("id", id).put("url", url).put("ca", ca).put("profile", profile)
             .put("bootstrapPassword", bootstrapPassword).put("relaySecret", relaySecret).put("encryptKey", encryptKey)
-            .put("scope", targetScope).put("label", targetScope.getString("name")).put("bootstrapSource", bootstrapSource)
+            .put("scope", targetScope)
+            .put("label", previous?.optString("label")?.takeIf { it.isNotBlank() } ?: host.optString("label").trim().take(80).takeIf { it.isNotEmpty() } ?: targetScope.getString("name"))
+            .put("bootstrapSource", bootstrapSource)
         check(store.edit().putString(hostKey(id), saved.toString()).commit())
         val authorization = "Basic " + Base64.encodeToString("metis:$bootstrapPassword".toByteArray(), Base64.NO_WRAP)
         val registration = JSONObject().put("profile", profile).put("workspaceId", targetId).put("scope", targetScope)
@@ -180,8 +185,17 @@ internal object MetisPhoneWorkspace {
         if (Build.VERSION.SDK_INT < 28) return JSONArray()
         val hosts = prefs(context).all.filterKeys { it.startsWith("host:") }.values.mapNotNull {
             runCatching { JSONObject(it as String) }.getOrNull()
-        }.filter { it.has("scope") && it.optBoolean("registered") && !it.optBoolean("disabled") }
-        return JSONArray(hosts.map { JSONObject().put("id", it.getString("id")).put("label", it.optString("label")) })
+        }.filter {
+            it.has("scope") && it.optBoolean("registered") && !it.optBoolean("disabled") &&
+                it.optString("profile", MetisProfileStorage.active).equals(MetisProfileStorage.active, ignoreCase = true)
+        }.sortedBy { it.optString("label") }
+        return JSONArray(hosts.map {
+            JSONObject()
+                .put("id", it.getString("id"))
+                .put("label", it.optString("label"))
+                .put("scope", it.getJSONObject("scope"))
+                .put("bootstrapSource", it.optString("bootstrapSource", "phone"))
+        })
     }
 
     @Synchronized
@@ -191,7 +205,85 @@ internal object MetisPhoneWorkspace {
         check(saved.has("scope") && saved.optBoolean("registered") && !saved.optBoolean("disabled"))
         check(saved.getString("profile").equals(MetisProfileStorage.active, ignoreCase = true))
         val url = MetisWifiTrust.discoverAddress(id, saved.getString("url")) ?: saved.getString("url")
-        saved.put("url", MetisWifiTrust.checkedUrl(url))
+        val checked = MetisWifiTrust.checkedUrl(url)
+        saved.put("url", checked)
+        check(store.edit().putString(hostKey(id), saved.toString()).commit())
+        val connection = scopedConnection(saved)
+        val localScope = saved.getJSONObject("scope")
+        // Check if the PC revised the scope; return pendingScope without mutating stored revision
+        // until the web layer confirms no local delivery is pending.
+        runCatching {
+            val req = Request.Builder().url(checked + "metis-relay/status")
+                .header("Authorization", "Bearer ${saved.getString("relaySecret")}").get().build()
+            client(saved.getString("ca")).newCall(req).execute().use { response ->
+                val rawBody = response.body?.string() ?: "{}"
+                if (response.isSuccessful) {
+                    val status = JSONObject(rawBody)
+                    if (status.optBoolean("revoked")) {
+                        connection.put("revoked", true)
+                    } else {
+                        val remoteScope = status.optJSONObject("scope")
+                        if (
+                            remoteScope != null &&
+                            remoteScope.getString("targetId") == localScope.getString("targetId") &&
+                            remoteScope.getLong("revision") > localScope.getLong("revision")
+                        ) {
+                            connection.put("pendingScope", remoteScope)
+                            status.optJSONObject("previousScope")?.let {
+                                connection.put("previousScope", it)
+                            }
+                        }
+                    }
+                } else if (response.code == 403 || response.code == 404) {
+                    val err = runCatching { JSONObject(rawBody) }.getOrNull()
+                    if (err?.optBoolean("revoked") == true) {
+                        connection.put("revoked", true)
+                    }
+                }
+            }
+        }
+        return connection
+    }
+
+    /** Request a scope revision on the remote PC host using this target's isolated Bearer token. */
+    @Synchronized
+    fun reviseScopedOnHost(context: Context, id: String, nextScope: JSONObject): JSObject {
+        val store = prefs(context)
+        val saved = JSONObject(store.getString(hostKey(id), null) ?: error("Unknown target"))
+        check(saved.has("scope") && saved.optBoolean("registered") && !saved.optBoolean("disabled"))
+        check(saved.getString("profile").equals(MetisProfileStorage.active, ignoreCase = true))
+        val current = saved.getJSONObject("scope")
+        require(nextScope.getString("targetId") == current.getString("targetId"))
+        require(nextScope.getLong("revision") == current.getLong("revision") + 1)
+        val url = MetisWifiTrust.discoverAddress(id, saved.getString("url")) ?: saved.getString("url")
+        val checked = MetisWifiTrust.checkedUrl(url)
+        val payload = JSONObject().put("scope", nextScope).toString().toRequestBody(jsonType)
+        val req = Request.Builder().url(checked + "metis-relay/revise")
+            .header("Authorization", "Bearer ${saved.getString("relaySecret")}")
+            .post(payload).build()
+        client(saved.getString("ca")).newCall(req).execute().use { response ->
+            val raw = response.body?.string() ?: "{}"
+            check(response.isSuccessful) { "Scope update rejected (${response.code})" }
+            val result = JSONObject(raw)
+            val updatedScope = result.getJSONObject("scope")
+            require(updatedScope.getString("targetId") == current.getString("targetId"))
+            require(updatedScope.getLong("revision") == nextScope.getLong("revision"))
+            val out = JSObject().put("scope", updatedScope)
+            result.optJSONObject("previousScope")?.let { out.put("previousScope", it) }
+            return out
+        }
+    }
+
+    @Synchronized
+    fun acceptScopedRevision(context: Context, id: String, nextScope: JSONObject): JSObject {
+        val store = prefs(context)
+        val saved = JSONObject(store.getString(hostKey(id), null) ?: error("Unknown target"))
+        check(saved.has("scope") && saved.optBoolean("registered") && !saved.optBoolean("disabled"))
+        check(saved.getString("profile").equals(MetisProfileStorage.active, ignoreCase = true))
+        val current = saved.getJSONObject("scope")
+        require(nextScope.getString("targetId") == current.getString("targetId"))
+        require(nextScope.getLong("revision") > current.getLong("revision"))
+        saved.put("scope", nextScope)
         check(store.edit().putString(hostKey(id), saved.toString()).commit())
         return scopedConnection(saved)
     }
@@ -228,7 +320,17 @@ internal object MetisPhoneWorkspace {
         }
         val url = MetisWifiTrust.checkedUrl(stored.getString("url")) + "metis-scoped/$targetId/$revision/$route"
         val body = if (method == "GET") null else request.getString("body").toRequestBody(jsonType)
-        val httpRequest = Request.Builder().url(url).header("Authorization", "Bearer ${stored.getString("relaySecret")}")
+        // Phone is the sender for: PUT phone-to-pc/message, POST pc-to-phone/ack, PUT bootstrap/message when phone is the bootstrap source.
+        // In every other direction the phone is the receiver and must use Basic auth with the target password.
+        val phoneSends = route == "phone-to-pc/message"
+            || route == "pc-to-phone/ack"
+            || (route == "bootstrap/message" && stored.optString("bootstrapSource", "phone") == "phone")
+        val auth = if (phoneSends) {
+            "Bearer ${stored.getString("relaySecret")}"
+        } else {
+            "Basic " + Base64.encodeToString("metis:${stored.getString("bootstrapPassword")}".toByteArray(), Base64.NO_WRAP)
+        }
+        val httpRequest = Request.Builder().url(url).header("Authorization", auth)
             .method(method, body).build()
         client(stored.getString("ca")).newCall(httpRequest).execute().use { response ->
             return JSObject().put("status", response.code).put("data", response.body?.string() ?: "")
@@ -243,11 +345,13 @@ internal object MetisPhoneWorkspace {
         return connect(context, saved)
     }
 
+    @Synchronized
     fun rename(context: Context, id: String, name: String) {
-        require(name.isNotBlank() && name.length <= 60)
+        val trimmed = name.trim()
+        require(trimmed.isNotEmpty() && trimmed.length <= 80)
         val store = prefs(context)
         val saved = JSONObject(store.getString(hostKey(id), null) ?: error("Unknown paired PC"))
-        saved.put("label", name)
+        saved.put("label", trimmed)
         check(store.edit().putString(hostKey(id), saved.toString()).commit())
     }
 

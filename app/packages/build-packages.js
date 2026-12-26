@@ -6,7 +6,36 @@ const { exec } = require('child_process');
 const { promisify } = require('util');
 const fs = require('fs').promises;
 const path = require('path');
+const os = require('os');
 const { ensurePluginDeps } = require('./plugin-dev/scripts/install-deps');
+
+function getParallelism() {
+  const raw = Number.parseInt(process.env.METIS_BUILD_JOBS || '', 10);
+  if (Number.isFinite(raw) && raw > 0) return raw;
+  return Math.max(
+    1,
+    typeof os.availableParallelism === 'function'
+      ? os.availableParallelism()
+      : os.cpus().length || 1,
+  );
+}
+
+async function runPool(items, concurrency, worker) {
+  if (!items.length) return [];
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  const count = Math.min(concurrency, items.length);
+  await Promise.all(
+    Array.from({ length: count }, async () => {
+      while (true) {
+        const index = nextIndex++;
+        if (index >= items.length) return;
+        results[index] = await worker(items[index]);
+      }
+    }),
+  );
+  return results;
+}
 
 const execAsync = promisify(exec);
 
@@ -199,7 +228,7 @@ async function buildPlugin(plugin) {
     // Run build command if specified
     if (plugin.buildCommand) {
       log(`  Building...`, colors.yellow);
-      await execAsync(`cd ${pluginPath} && ${plugin.buildCommand}`);
+      await execAsync(`cd "${pluginPath}" && ${plugin.buildCommand}`);
     }
 
     // Copy files to assets if not skipped
@@ -281,25 +310,40 @@ async function buildPlugin(plugin) {
 }
 
 async function buildAll() {
-  log('🚀 Building all packages...', colors.bright);
+  const jobs = getParallelism();
+  log(`🚀 Building all packages (parallel jobs: ${jobs})...`, colors.bright);
   const startTime = Date.now();
 
   const plugins = await getPlugins();
+  const byName = new Map(plugins.map((plugin) => [plugin.name, plugin]));
+  const wave1Names = ['sync-core', 'plugin-api', 'vite-plugin'];
+  const wave2Names = ['sync-providers', 'shared-schema'];
+  const coreNames = new Set([...wave1Names, ...wave2Names]);
 
-  // Build plugins sequentially to avoid conflicts
-  const results = [];
-  let pluginDepsReady = false;
-  for (const plugin of plugins) {
-    // Shared packages use the root install. Plugins share one plugin-dev
-    // workspace install (`npm ci`, so no lockfile is rewritten). Install it
-    // only after plugin-api and vite-plugin are built: npm < 9.4 copies their
-    // `file:` links instead of symlinking them, so they must have dist/.
-    if (!pluginDepsReady && plugin.path.startsWith('packages/plugin-dev/')) {
-      ensurePluginDeps({ log: (msg) => log(msg, colors.yellow) });
-      pluginDepsReady = true;
-    }
-    const result = await buildPlugin(plugin);
-    results.push(result);
+  const wave1 = wave1Names.map((name) => byName.get(name)).filter(Boolean);
+  const wave2 = wave2Names.map((name) => byName.get(name)).filter(Boolean);
+  const pluginPackages = plugins.filter((plugin) => !coreNames.has(plugin.name));
+
+  // Wave 1: independent core packages (sync-core, plugin-api, vite-plugin).
+  const results = [...(await runPool(wave1, jobs, buildPlugin))];
+  const wave1Failed = results.some((r) => !r.success);
+
+  // Wave 2: packages that depend on sync-core (sync-providers, shared-schema).
+  if (!wave1Failed && wave2.length) {
+    results.push(...(await runPool(wave2, jobs, buildPlugin)));
+  }
+
+  // Install plugin-dev workspace deps once after plugin-api and vite-plugin
+  // have built dist/ (npm < 9.4 copies file: links instead of symlinking).
+  const prereqsReady =
+    !wave1Failed &&
+    results
+      .filter((r) => r.plugin === 'plugin-api' || r.plugin === 'vite-plugin')
+      .every((r) => r.success);
+  if (prereqsReady && pluginPackages.length) {
+    ensurePluginDeps({ log: (msg) => log(msg, colors.yellow) });
+    // Wave 3: every plugin builds into its own dist/ and bundled-plugins/<name>.
+    results.push(...(await runPool(pluginPackages, jobs, buildPlugin)));
   }
 
   // Summary

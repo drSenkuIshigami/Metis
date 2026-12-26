@@ -84,6 +84,7 @@ Metis brings your Windows desktop and Android phone together over the same Wi-Fi
 1. Open Metis on Windows and select the Wi-Fi sync icon.
 2. On Android, select the Wi-Fi icon and scan the QR code displayed on Windows.
 3. Synchronize your tasks, projects and supported app data directly over the local network.
+4. For **selective project and plugin sync**, create multiple named targets within one profile, choose which projects and plugins each target receives, add or remove items later (removing from the target only while keeping your source profile intact), or revoke a target at any time. See [lan-sync/SELECTIVE-SYNC.md](lan-sync/SELECTIVE-SYNC.md) for architecture and remaining guarded cases.
 
 Subsequent syncs can use local discovery for the paired host. See the [Wi-Fi pairing guide](lan-sync/README.md) for details.
 

@@ -11,8 +11,16 @@ const LOCKFILE = path.join(PLUGIN_DEV_DIR, 'package-lock.json');
 // npm writes this "hidden lockfile" at the end of every successful install.
 const HIDDEN_LOCKFILE = path.join(PLUGIN_DEV_DIR, 'node_modules', '.package-lock.json');
 
+const REQUIRED_LOCAL_ENTRIES = [
+  path.join(PLUGIN_DEV_DIR, 'node_modules', '@super-productivity', 'plugin-api', 'dist', 'index.js'),
+  path.join(PLUGIN_DEV_DIR, 'node_modules', '@super-productivity', 'vite-plugin', 'dist', 'index.js'),
+];
+
 function needsInstall() {
   if (!fs.existsSync(HIDDEN_LOCKFILE)) {
+    return true;
+  }
+  if (REQUIRED_LOCAL_ENTRIES.some((entry) => !fs.existsSync(entry))) {
     return true;
   }
   return fs.statSync(LOCKFILE).mtimeMs > fs.statSync(HIDDEN_LOCKFILE).mtimeMs;

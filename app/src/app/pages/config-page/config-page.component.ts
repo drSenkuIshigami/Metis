@@ -89,6 +89,7 @@ import {
   SettingsSearchTarget,
 } from '../../features/config/settings-search.util';
 import { openSyncSettingsDialog } from '../../imex/sync/open-sync-settings-dialog';
+import { MetisWifiDialogComponent } from '../../imex/sync/metis-wifi-dialog.component';
 
 /**
  * Starts expanded so the feature toggles are visible on opening Settings —
@@ -391,6 +392,10 @@ export class ConfigPageComponent implements OnInit {
 
   async openSyncCfgDialog(): Promise<void> {
     await openSyncSettingsDialog(this._matDialog, this.configService.sync());
+  }
+
+  openWifiSyncDialog(): void {
+    this._matDialog.open(MetisWifiDialogComponent);
   }
 
   triggerSync(): void {

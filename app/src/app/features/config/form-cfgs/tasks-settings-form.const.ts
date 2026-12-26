@@ -61,6 +61,60 @@ export const TASKS_SETTINGS_FORM_CFG: ConfigFormSection<TasksConfig> = {
       },
     },
     {
+      key: 'isKeepAddTaskBarOptions',
+      type: 'checkbox',
+      templateOptions: {
+        label:
+          'Keep selected task options (tags, priority, dates, estimate, repeat) while adding multiple tasks',
+      },
+    },
+    {
+      key: 'defaultTaskPriority',
+      type: 'select',
+      templateOptions: {
+        label: 'Default priority for new tasks',
+        options: [
+          { label: 'None', value: null },
+          { label: 'Low', value: 1 },
+          { label: 'Medium', value: 2 },
+          { label: 'High', value: 3 },
+        ],
+      },
+    },
+    {
+      key: 'defaultTaskDue',
+      type: 'select',
+      templateOptions: {
+        label: 'Default planned date for new tasks',
+        options: [
+          { label: 'None', value: 'none' },
+          { label: 'Today', value: 'today' },
+          { label: 'Tomorrow', value: 'tomorrow' },
+        ],
+      },
+    },
+    {
+      key: 'defaultTaskEstimateMs',
+      type: 'select',
+      templateOptions: {
+        label: 'Default time estimate for new tasks',
+        options: [
+          { label: 'None', value: null },
+          { label: '15m', value: 15 * 60 * 1000 },
+          { label: '30m', value: 30 * 60 * 1000 },
+          { label: '1h', value: 60 * 60 * 1000 },
+          { label: '2h', value: 2 * 60 * 60 * 1000 },
+        ],
+      },
+    },
+    {
+      key: 'defaultTaskTagTitles',
+      type: 'input',
+      templateOptions: {
+        label: 'Default tags for new tasks (comma-separated names)',
+      },
+    },
+    {
       key: 'notesTemplate',
       type: 'textarea',
       templateOptions: {

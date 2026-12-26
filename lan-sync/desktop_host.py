@@ -49,7 +49,19 @@ class PairingEndpoint:
                                                ("Bearer " + self.token).encode())):
                 start_response("403 Forbidden", [("Content-Length", "0")])
                 return [b""]
-            body = json.dumps({**self.pairing, **self.relay.info()}, separators=(",", ":")).encode()
+            info = self.relay.info()
+            if "scopeOffer" in info:
+                # Pairing a new offered target must never expose an existing target's
+                # scope, workspaceId, encryptKey, or targetPassword to the new device.
+                pair_info = {
+                    key: info[key]
+                    for key in ("hubSupported", "scopeTransportSupported", "targetsCount", "scopeOffer")
+                    if key in info
+                }
+                payload = {**self.pairing, **pair_info}
+            else:
+                payload = {**self.pairing, **info}
+            body = json.dumps(payload, separators=(",", ":")).encode()
             start_response("200 OK", [("Content-Type", "application/json"),
                                       ("Cache-Control", "no-store"),
                                       ("Content-Length", str(len(body)))])

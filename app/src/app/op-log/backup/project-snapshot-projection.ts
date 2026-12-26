@@ -26,13 +26,24 @@ const selectEntities = <T>(
 };
 
 /** Build a detached project-only snapshot. Target transport is deliberately gated separately. */
+const matchesSelectedPlugin = (
+  id: string,
+  selectedPlugins: ReadonlySet<string>,
+): boolean => {
+  if (selectedPlugins.has(id)) return true;
+  const separator = id.indexOf(':');
+  return separator > 0 && selectedPlugins.has(id.slice(0, separator));
+};
+
 export const projectSnapshotForScope = (
   snapshot: AppStateSnapshot,
   projectIds: readonly string[],
+  pluginIds: readonly string[] = [],
 ): AppDataComplete => {
   const source = withDefaultModelSlices(snapshot);
   const defaults = withDefaultModelSlices({});
   const selected = new Set(projectIds);
+  const selectedPlugins = new Set(pluginIds);
   const projects = selectEntities(source.project, (project) => selected.has(project.id));
   const liveTasks = selectEntities(source.task, (task) => selected.has(task.projectId));
   const youngTasks = selectEntities(source.archiveYoung.task, (task) =>
@@ -158,6 +169,16 @@ export const projectSnapshotForScope = (
       ),
     },
     timeTracking: projectTime(source.timeTracking),
+    pluginUserData: Array.isArray(source.pluginUserData)
+      ? source.pluginUserData.filter(
+          (entry) => entry && typeof entry.id === 'string' && matchesSelectedPlugin(entry.id, selectedPlugins),
+        )
+      : [],
+    pluginMetadata: Array.isArray(source.pluginMetadata)
+      ? source.pluginMetadata.filter(
+          (entry) => entry && typeof entry.id === 'string' && matchesSelectedPlugin(entry.id, selectedPlugins),
+        )
+      : [],
     archiveYoung: archive(source.archiveYoung, youngTasks),
     archiveOld: archive(source.archiveOld, oldTasks),
   });

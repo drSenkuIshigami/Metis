@@ -2,6 +2,8 @@ import { Injectable } from '@angular/core';
 import { registerPlugin } from '@capacitor/core';
 import type {
   MetisSyncTargetScope,
+  MetisSyncTargetSummary,
+  MetisScopedHostSummary,
   MetisWifiPairing,
   MetisScopeOffer,
 } from '../../../../electron/shared-with-frontend/metis-wifi-sync.model';
@@ -18,9 +20,21 @@ interface ConnectionBase {
 interface PhoneConnection extends ConnectionBase {
   hostId: string;
   bootstrapSource: 'pc' | 'phone';
+  pendingScope?: MetisSyncTargetScope;
+  previousScope?: MetisSyncTargetScope;
+  revoked?: boolean;
 }
 export type ScopedWifiConnection = ConnectionBase &
-  ({ role: 'pc'; url: string; password: string } | { role: 'phone'; hostId: string });
+  (
+    | { role: 'pc'; url: string; password: string; relaySecret?: string }
+    | {
+        role: 'phone';
+        hostId: string;
+        pendingScope?: MetisSyncTargetScope;
+        previousScope?: MetisSyncTargetScope;
+        revoked?: boolean;
+      }
+  );
 
 const wifi = registerPlugin<{
   connectScopedHost(options: {
@@ -28,8 +42,16 @@ const wifi = registerPlugin<{
     scope: MetisSyncTargetScope;
     bootstrapSource: 'pc' | 'phone';
   }): Promise<PhoneConnection>;
-  listScopedHosts(): Promise<{ hosts: { id: string; label: string }[] }>;
+  listScopedHosts(): Promise<{ hosts: MetisScopedHostSummary[] }>;
+  reviseScopedHost(options: {
+    id: string;
+    scope: MetisSyncTargetScope;
+  }): Promise<{ scope: MetisSyncTargetScope; previousScope?: MetisSyncTargetScope }>;
   reconnectScopedHost(options: { id: string }): Promise<PhoneConnection>;
+  acceptScopedRevision(options: {
+    id: string;
+    scope: MetisSyncTargetScope;
+  }): Promise<PhoneConnection>;
   scopedDeliveryRequest(options: {
     hostId: string;
     targetId: string;
@@ -72,7 +94,12 @@ const assertScope = (scope: MetisSyncTargetScope): void => {
     !Array.isArray(scope.pluginIds)
   )
     throw new Error('Invalid scoped Wi-Fi target');
-  if (scope.pluginIds.length) throw new Error('Selective plugin data is not ready');
+  if (
+    scope.pluginIds.length > 1000 ||
+    new Set(scope.pluginIds).size !== scope.pluginIds.length ||
+    scope.pluginIds.some((id) => typeof id !== 'string' || !id.length || id.length > 128)
+  )
+    throw new Error('Invalid scoped plugin selection');
 };
 
 const ackIdentity = (
@@ -122,12 +149,33 @@ export class ScopedWifiTransportService {
     return { role: 'phone', ...connection };
   }
 
-  async listScopedHosts(): Promise<{ id: string; label: string }[]> {
+  async listScopedHosts(): Promise<MetisScopedHostSummary[]> {
     return (await wifi.listScopedHosts()).hosts;
+  }
+
+  async revisePhoneTargetOnHost(
+    id: string,
+    nextScope: MetisSyncTargetScope,
+  ): Promise<{ scope: MetisSyncTargetScope; previousScope?: MetisSyncTargetScope }> {
+    assertScope(nextScope);
+    const result = await wifi.reviseScopedHost({ id, scope: nextScope });
+    assertScope(result.scope);
+    return result;
   }
 
   async reconnectPhone(id: string): Promise<ScopedWifiConnection> {
     const connection = await wifi.reconnectScopedHost({ id });
+    assertScope(connection.scope);
+    if (connection.pendingScope) assertScope(connection.pendingScope);
+    return { role: 'phone', ...connection };
+  }
+
+  async acceptPhoneRevision(
+    id: string,
+    nextScope: MetisSyncTargetScope,
+  ): Promise<ScopedWifiConnection> {
+    assertScope(nextScope);
+    const connection = await wifi.acceptScopedRevision({ id, scope: nextScope });
     assertScope(connection.scope);
     return { role: 'phone', ...connection };
   }
@@ -136,8 +184,8 @@ export class ScopedWifiTransportService {
     host: MetisWifiPairing,
     offer?: MetisScopeOffer,
   ): Promise<void> {
-    if (host.workspaceId || host.scope || !host.scopeTransportSupported)
-      throw new Error('This Wi-Fi host already has a workspace');
+    if (!host.scopeTransportSupported || (host.workspaceId && !host.scope))
+      throw new Error('This Wi-Fi host already has a full-profile workspace');
     if (offer) assertScope(offer.scope);
     const response = await fetch(new URL('metis-scoped-setup', checkedUrl(host.url)), {
       method: offer ? 'POST' : 'DELETE',
@@ -153,6 +201,70 @@ export class ScopedWifiTransportService {
     });
     if (response.status !== 200)
       throw new Error('Unable to update selected projects for this host');
+  }
+
+  async reviseDesktopScope(
+    host: MetisWifiPairing,
+    masterPassword: string,
+    nextScope: MetisSyncTargetScope,
+  ): Promise<MetisWifiPairing> {
+    if (!host.scope || !host.scopeTransportSupported)
+      throw new Error('Scoped Wi-Fi transport is unavailable');
+    if (!/^[A-Za-z0-9_-]{32,128}$/.test(masterPassword))
+      throw new Error('Valid host authorization is required to revise target scope');
+    assertScope(nextScope);
+    if (
+      nextScope.targetId !== host.scope.targetId ||
+      nextScope.revision !== host.scope.revision + 1
+    )
+      throw new Error('Invalid scope revision transition');
+    const response = await fetch(new URL('metis-relay/revise', checkedUrl(host.url)), {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${btoa(`metis:${masterPassword}`)}`,
+        ['Content-Type']: 'application/json',
+      },
+      body: JSON.stringify({ scope: nextScope }),
+      redirect: 'error',
+      credentials: 'omit',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(20000),
+    });
+    if (response.status !== 200)
+      throw new Error(`Unable to revise target scope (${response.status})`);
+    const updated = (await response.json()) as {
+      scope?: MetisSyncTargetScope;
+      scopeReady?: boolean;
+    };
+    if (!updated.scope || updated.scope.revision !== nextScope.revision)
+      throw new Error('Unexpected scope revision response');
+    return { ...host, scope: updated.scope, scopeReady: !!updated.scopeReady };
+  }
+
+  desktopTargetConnection(
+    host: MetisWifiPairing,
+    target: MetisSyncTargetSummary,
+  ): ScopedWifiConnection {
+    if (
+      target.revoked ||
+      !host.scopeTransportSupported ||
+      target.workspaceId !== target.scope.targetId ||
+      !target.password ||
+      !/^[A-Za-z0-9_-]{40,128}$/.test(target.password) ||
+      !/^[A-Za-z0-9_-]{40,128}$/.test(target.encryptKey)
+    )
+      throw new Error('Scoped Wi-Fi target is unavailable or revoked');
+    assertScope(target.scope);
+    checkedUrl(host.url);
+    return {
+      role: 'pc',
+      scope: target.scope,
+      url: host.url,
+      password: target.password,
+      relaySecret: target.relaySecret,
+      targetKey: target.encryptKey,
+      bootstrapSource: target.bootstrapSource ?? 'phone',
+    };
   }
 
   desktopConnection(host: MetisWifiPairing): ScopedWifiConnection {
@@ -243,6 +355,24 @@ export class ScopedWifiTransportService {
     return connection.role === 'pc' ? 'phone-to-pc' : 'pc-to-phone';
   }
 
+  private _pcAuth(
+    connection: ScopedWifiConnection,
+    method: 'GET' | 'PUT' | 'POST',
+    route: string,
+  ): string {
+    if (connection.role !== 'pc') throw new Error('PC auth is only valid for PC role');
+    const pcSends =
+      (route === 'pc-to-phone/message' && method === 'PUT') ||
+      (route === 'pc-to-phone/ack' && method === 'POST') ||
+      (route === 'bootstrap/message' &&
+        method === 'PUT' &&
+        connection.bootstrapSource === 'pc');
+    if (pcSends) {
+      return `Basic ${btoa(`metis:${connection.password}`)}`;
+    }
+    return `Bearer ${connection.relaySecret ?? ''}`;
+  }
+
   private async _request(
     connection: ScopedWifiConnection,
     route: string,
@@ -270,7 +400,7 @@ export class ScopedWifiTransportService {
       const response = await fetch(url, {
         method,
         headers: {
-          Authorization: `Basic ${btoa(`metis:${connection.password}`)}`,
+          Authorization: this._pcAuth(connection, method, route),
           ['Content-Type']: 'application/json',
         },
         body,

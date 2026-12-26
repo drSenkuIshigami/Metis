@@ -1,7 +1,8 @@
 import { Component, computed, inject, OnInit, signal } from '@angular/core';
 import { Store } from '@ngrx/store';
-import { MatDialogModule } from '@angular/material/dialog';
+import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
+import { MatIconModule } from '@angular/material/icon';
 import { registerPlugin } from '@capacitor/core';
 import { filter, firstValueFrom, timeout } from 'rxjs';
 import { clearSessionKeyCache } from '@sp/sync-core';
@@ -9,6 +10,8 @@ import type {
   MetisWifiHost,
   MetisWifiPairing,
   MetisSyncTargetScope,
+  MetisSyncTargetSummary,
+  MetisScopedHostSummary,
 } from '../../../../electron/shared-with-frontend/metis-wifi-sync.model';
 import { GlobalConfigService } from '../../features/config/global-config.service';
 import { SyncProviderManager } from '../../op-log/sync-providers/provider-manager.service';
@@ -17,11 +20,19 @@ import { SyncWrapperService } from './sync-wrapper.service';
 import { IS_ELECTRON } from '../../app.constants';
 import { androidInterface } from '../../features/android/android-interface';
 import { selectAllProjects } from '../../features/project/store/project.selectors';
+import { selectPluginMetadataFeatureState } from '../../plugins/store/plugin-metadata.reducer';
+import { selectPluginUserDataFeatureState } from '../../plugins/store/plugin-user-data.reducer';
+import { PluginService } from '../../plugins/plugin.service';
 import {
   ScopedWifiConnection,
   ScopedWifiTransportService,
 } from '../../op-log/sync/scoped-wifi-transport.service';
 import { ScopedWifiSyncService } from '../../op-log/sync/scoped-wifi-sync.service';
+import { computeScopeRevisionDiff } from '../../op-log/sync/scoped-scope-revision';
+import { ScopedConflictItem } from '../../op-log/sync/scoped-project-reconciliation';
+import { ConflictReason } from '../../op-log/sync-providers/provider.const';
+import { DialogSyncConflictComponent } from './dialog-sync-conflict/dialog-sync-conflict.component';
+import { DialogConflictResolutionResult } from './sync.model';
 
 const wifi = registerPlugin<{
   scan(): Promise<{ text?: string }>;
@@ -41,26 +52,274 @@ const wifi = registerPlugin<{
 const PAIR_ID = 'metis-wifi-paired-id';
 const PAIR_URL = 'metis-wifi-paired-url';
 const PAIR_WORKSPACE = 'metis-wifi-workspace-id';
+const DEFAULT_SCOPED_TARGET = 'metis-wifi-default-target';
+const DEFAULT_FULL_HOST = 'metis-wifi-default-host';
+const LAST_SYNC_KIND = 'metis-wifi-last-kind';
+const DEVICE_NAMES_KEY = 'metis-wifi-device-names';
+const SYNC_PROFILES_KEY = 'metis-wifi-sync-profiles';
+
+const readJsonMap = (key: string): Record<string, string> => {
+  try {
+    const raw = localStorage.getItem(key);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'string') out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+};
+
+const readStringArray = (key: string): string[] => {
+  try {
+    const raw = localStorage.getItem(key);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === 'string' && item.length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+};
+
+// Built-in plugins verified to persist synced local data via persistDataSynced/loadSyncedData.
+// External API/calendar/import-only plugins are omitted unless they already have stored data.
+const LOCAL_SYNC_PLUGIN_IDS = new Set([
+  'ai-productivity-prompts',
+  'api-test-plugin',
+  'automations',
+  'brain-dump',
+  'doc-mode',
+  'invoicing',
+  'task-dependencies',
+  'voice-reminder',
+]);
+
+const isMaterialIcon = (icon: string | null | undefined): boolean =>
+  !!icon && /^[a-z0-9_]+$/i.test(icon);
+
+const basePluginId = (rawId: string): string => {
+  const sep = rawId.indexOf(':');
+  return sep > 0 ? rawId.slice(0, sep) : rawId;
+};
 
 @Component({
   selector: 'metis-wifi-dialog',
-  imports: [MatDialogModule, MatButtonModule],
+  imports: [MatDialogModule, MatButtonModule, MatIconModule],
   template: `
     <h2 mat-dialog-title>Wi-Fi Sync</h2>
     <mat-dialog-content>
       @if (host(); as pairing) {
         <p>Active profile: {{ pairing.profile || 'Default' }}</p>
-        @if (pairing.scope; as scope) {
-          <p>{{ scope.name }} · {{ scope.projectIds.length }} selected projects</p>
-          @for (project of selectedScopeProjects(); track project.id) {
-            <p>{{ project.title }}</p>
-          }
-        } @else if (pairing.workspaceId) {
-          <p>Keep the phone connected to access this profile's shared workspace.</p>
+        @if (pairing.workspaceId && !pairing.scope) {
+          <section style="border: 1px solid currentColor; border-radius: 6px; padding: 10px; margin-bottom: 12px;">
+            <p style="margin: 0 0 6px 0;">
+              <strong>Full-profile workspace is active</strong>
+              @if (deviceNameFor(pairing.workspaceId)) {
+                · {{ deviceNameFor(pairing.workspaceId) }}
+              }
+            </p>
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px;">
+              <label
+                >Paired device name
+                <input
+                  [value]="desktopDeviceNameDraft()"
+                  (input)="updateDesktopDeviceNameDraft($event)"
+                  placeholder="e.g. My Phone"
+                  maxlength="80"
+              /></label>
+              <button
+                mat-stroked-button
+                [disabled]="busy() || !desktopDeviceNameDraft().trim()"
+                (click)="saveDesktopDeviceName(pairing.workspaceId)"
+              >
+                {{ hasSavedDeviceName(pairing.workspaceId) ? 'Rename' : 'Save name' }}
+              </button>
+            </div>
+            @if (!hasSavedDeviceName(pairing.workspaceId)) {
+              <p style="margin: 0 0 8px 0; font-size: 0.9em; opacity: 0.9;">
+                First time syncing with this phone — assign a local name so you can
+                recognize it in Settings.
+              </p>
+            }
+            <p style="margin: 0 0 8px 0; opacity: 0.85;">
+              Full sync is the default for this workspace. You can also switch this
+              profile to selective project and plugin sync — switching keeps all local
+              tasks, projects, and plugins and backs up the previous workspace file.
+            </p>
+            <button
+              mat-stroked-button
+              [disabled]="busy()"
+              (click)="switchToSelectiveSync()"
+            >
+              Switch to selective sync
+            </button>
+          </section>
         }
-        @if (!pairing.workspaceId && pairing.scopeTransportSupported) {
+        @if (targets().length) {
+          <section>
+            <h3>Sync targets in this profile</h3>
+            @for (target of targets(); track target.scope.targetId) {
+              <div style="border: 1px solid currentColor; border-radius: 6px; padding: 8px; margin-bottom: 8px;">
+                <p style="margin: 0 0 4px 0;">
+                  <strong>{{ target.scope.name }}</strong>
+                  @if (defaultTargetId() === target.scope.targetId) {
+                    <span style="margin-left: 6px; font-size: 0.85em; opacity: 0.8;">(Default)</span>
+                  }
+                  · rev {{ target.scope.revision }} ·
+                  @if (target.revoked) {
+                    Revoked
+                  } @else if (target.scopeReady) {
+                    Ready
+                  } @else {
+                    Pending baseline
+                  }
+                  · {{ target.scope.projectIds.length }} projects ·
+                  {{ target.scope.pluginIds.length }} plugins
+                </p>
+                <p style="margin: 0 0 6px 0; opacity: 0.8;">
+                  {{ formatProjectList(target.scope.projectIds) }}
+                </p>
+                @if (!target.revoked) {
+                  <button
+                    mat-button
+                    [disabled]="busy()"
+                    (click)="syncDesktopTarget(target)"
+                  >
+                    Sync now
+                  </button>
+                  <button
+                    mat-button
+                    [disabled]="busy()"
+                    (click)="startEditTarget(target)"
+                  >
+                    Edit scope
+                  </button>
+                  <button
+                    mat-button
+                    [disabled]="busy()"
+                    (click)="revokeDesktopTarget(target)"
+                  >
+                    Revoke
+                  </button>
+                }
+              </div>
+            }
+          </section>
+        }
+        @if (editingTarget(); as target) {
+          <fieldset style="margin-bottom: 12px;">
+            <legend>
+              Edit "{{ target.scope.name }}" (creates rev {{ target.scope.revision + 1 }})
+            </legend>
+            <label
+              >Target name
+              <input
+                [value]="editName()"
+                (input)="updateEditName($event)"
+                maxlength="80"
+            /></label>
+            <p style="margin: 8px 0 4px 0;">Projects to sync</p>
+            @for (project of projects(); track project.id) {
+              <div>
+                <label
+                  ><input
+                    type="checkbox"
+                    [checked]="editProjectIds().includes(project.id)"
+                    (change)="toggleEditProject(project.id, $event)"
+                  />
+                  @if (project.icon && isMaterialIcon(project.icon)) {
+                    <mat-icon
+                      style="font-size: 18px; width: 18px; height: 18px; vertical-align: middle; margin: 0 4px;"
+                      [style.color]="project.theme?.primary || null"
+                      >{{ project.icon }}</mat-icon
+                    >
+                  } @else if (project.icon) {
+                    <span style="margin: 0 4px;">{{ project.icon }}</span>
+                  } @else {
+                    <mat-icon
+                      style="font-size: 18px; width: 18px; height: 18px; vertical-align: middle; margin: 0 4px;"
+                      [style.color]="project.theme?.primary || null"
+                      >folder</mat-icon
+                    >
+                  }
+                  {{ project.title }}</label
+                >
+              </div>
+            }
+            @if (pluginChoices().length) {
+              <p style="margin: 8px 0 4px 0;">Plugins to sync</p>
+              @for (pluginId of pluginChoices(); track pluginId) {
+                <div>
+                  <label
+                    ><input
+                      type="checkbox"
+                      [checked]="editPluginIds().includes(pluginId)"
+                      (change)="toggleEditPlugin(pluginId, $event)"
+                    />
+                    <mat-icon
+                      style="font-size: 18px; width: 18px; height: 18px; vertical-align: middle; margin: 0 4px;"
+                      >extension</mat-icon
+                    >
+                    {{ pluginDisplayName(pluginId) }}</label
+                  >
+                </div>
+              }
+            }
+            @if (editDiff(); as diff) {
+              <div style="margin: 8px 0; font-size: 0.9em;">
+                @if (diff.addedProjectIds.length) {
+                  <p style="margin: 2px 0;">
+                    + Added projects: {{ formatProjectList(diff.addedProjectIds) }}
+                  </p>
+                }
+                @if (diff.removedProjectIds.length) {
+                  <p style="margin: 2px 0;">
+                    − Removed projects (target only): {{ formatProjectList(diff.removedProjectIds) }}
+                  </p>
+                }
+                @if (diff.addedPluginIds.length) {
+                  <p style="margin: 2px 0;">
+                    + Added plugins: {{ diff.addedPluginIds.join(', ') }}
+                  </p>
+                }
+                @if (diff.removedPluginIds.length) {
+                  <p style="margin: 2px 0;">
+                    − Removed plugins (target only): {{ diff.removedPluginIds.join(', ') }}
+                  </p>
+                }
+                @if (
+                  !diff.addedProjectIds.length &&
+                  !diff.removedProjectIds.length &&
+                  !diff.addedPluginIds.length &&
+                  !diff.removedPluginIds.length
+                ) {
+                  <p style="margin: 2px 0;">No project or plugin changes selected.</p>
+                }
+              </div>
+            }
+            <button
+              mat-flat-button
+              [disabled]="busy() || !editProjectIds().length"
+              (click)="saveTargetScope()"
+            >
+              Save scope (rev {{ target.scope.revision + 1 }})
+            </button>
+            <button
+              mat-button
+              [disabled]="busy()"
+              (click)="cancelEditTarget()"
+            >
+              Cancel
+            </button>
+          </fieldset>
+        }
+        @if (pairing.scopeTransportSupported && (!pairing.workspaceId || pairing.scope)) {
           <fieldset>
-            <legend>Projects to share from this PC</legend>
+            <legend>Offer new scoped target (QR)</legend>
             <label
               >Connection name
               <input
@@ -76,9 +335,45 @@ const PAIR_WORKSPACE = 'metis-wifi-workspace-id';
                     [checked]="selectedIds().includes(project.id)"
                     (change)="toggleProject(project.id, $event)"
                   />
+                  @if (projectIcon(project.id); as icon) {
+                    @if (isMaterialIcon(icon)) {
+                      <mat-icon
+                        style="font-size: 18px; width: 18px; height: 18px; vertical-align: middle; margin: 0 4px;"
+                        [style.color]="projectColor(project.id)"
+                        >{{ icon }}</mat-icon
+                      >
+                    } @else {
+                      <span style="margin: 0 4px;">{{ icon }}</span>
+                    }
+                  } @else {
+                    <mat-icon
+                      style="font-size: 18px; width: 18px; height: 18px; vertical-align: middle; margin: 0 4px;"
+                      [style.color]="projectColor(project.id)"
+                      >folder</mat-icon
+                    >
+                  }
                   {{ project.title }}</label
                 >
               </div>
+            }
+            @if (pluginChoices().length) {
+              <p>Plugins to share</p>
+              @for (pluginId of pluginChoices(); track pluginId) {
+                <div>
+                  <label
+                    ><input
+                      type="checkbox"
+                      [checked]="selectedPluginIds().includes(pluginId)"
+                      (change)="togglePlugin(pluginId, $event)"
+                    />
+                    <mat-icon
+                      style="font-size: 18px; width: 18px; height: 18px; vertical-align: middle; margin: 0 4px;"
+                      >extension</mat-icon
+                    >
+                    {{ pluginDisplayName(pluginId) }}</label
+                  >
+                </div>
+              }
             }
             <button
               mat-button
@@ -111,75 +406,307 @@ const PAIR_WORKSPACE = 'metis-wifi-workspace-id';
         />
       }
       @if (phonePairing(); as pairing) {
-        <fieldset>
+        <fieldset style="margin-bottom: 12px;">
           <legend>
             {{
               pairing.scopeOffer
-                ? 'Projects offered by this PC'
-                : 'Projects to share with this PC'
+                ? 'Name PC & confirm offered projects'
+                : pairing.scope
+                  ? 'Name PC & confirm selective sync'
+                  : 'Pair new PC'
             }}
           </legend>
+          <p style="margin: 0 0 8px 0; font-size: 0.9em; opacity: 0.85;">
+            Give this PC a local name (for example <strong>Home PC</strong> or
+            <strong>Work PC</strong>). It is saved with this PC's stable ID.
+          </p>
           <label
-            >Connection name
+            >PC name
             <input
               [value]="targetName()"
               (input)="updateTargetName($event)"
+              placeholder="e.g. Home PC or Work PC"
               maxlength="80"
           /></label>
-          @for (project of choices(); track project.id) {
-            <div>
-              <label
-                ><input
-                  type="checkbox"
-                  [checked]="selectedIds().includes(project.id)"
-                  (change)="toggleProject(project.id, $event)"
-                />
-                {{ project.title }}</label
-              >
+          @if (!pairing.scopeOffer && !pairing.scope) {
+            <div style="margin: 10px 0;">
+              <div style="margin-bottom: 4px;">
+                <label
+                  ><input
+                    type="radio"
+                    name="metis-pair-mode"
+                    value="full"
+                    [checked]="pairMode() === 'full'"
+                    (change)="setPairMode('full')"
+                  />
+                  <strong>Full sync</strong> (default — all projects &amp; supported
+                  plugins)</label
+                >
+              </div>
+              <div>
+                <label
+                  ><input
+                    type="radio"
+                    name="metis-pair-mode"
+                    value="scoped"
+                    [checked]="pairMode() === 'scoped'"
+                    (change)="setPairMode('scoped')"
+                  />
+                  <strong>Selected projects &amp; plugins only</strong> (for a Work or
+                  shared PC)</label
+                >
+              </div>
             </div>
           }
-          <button
-            mat-flat-button
-            [disabled]="busy() || !selectedIds().length || !targetName().trim()"
-            (click)="pairSelected()"
-          >
-            Connect selected projects
-          </button>
-          @if (!pairing.scopeOffer) {
+          @if (pairMode() === 'scoped' || pairing.scopeOffer || pairing.scope) {
+            <p style="margin: 8px 0 4px 0;">Projects to sync</p>
+            @for (project of choices(); track project.id) {
+              <div>
+                <label
+                  ><input
+                    type="checkbox"
+                    [disabled]="!!pairing.scope && !pairing.scopeOffer"
+                    [checked]="
+                      pairing.scope && !pairing.scopeOffer
+                        ? pairing.scope.projectIds.includes(project.id)
+                        : selectedIds().includes(project.id)
+                    "
+                    (change)="toggleProject(project.id, $event)"
+                  />
+                  @if (projectIcon(project.id); as icon) {
+                    @if (isMaterialIcon(icon)) {
+                      <mat-icon
+                        style="font-size: 18px; width: 18px; height: 18px; vertical-align: middle; margin: 0 4px;"
+                        [style.color]="projectColor(project.id)"
+                        >{{ icon }}</mat-icon
+                      >
+                    } @else {
+                      <span style="margin: 0 4px;">{{ icon }}</span>
+                    }
+                  } @else {
+                    <mat-icon
+                      style="font-size: 18px; width: 18px; height: 18px; vertical-align: middle; margin: 0 4px;"
+                      [style.color]="projectColor(project.id)"
+                      >folder</mat-icon
+                    >
+                  }
+                  {{ project.title }}</label
+                >
+              </div>
+            }
+            @if (pluginChoices().length) {
+              <p style="margin: 8px 0 4px 0;">Supported plugins to sync</p>
+              @for (pluginId of pluginChoices(); track pluginId) {
+                <div>
+                  <label
+                    ><input
+                      type="checkbox"
+                      [disabled]="!!pairing.scope && !pairing.scopeOffer"
+                      [checked]="
+                        pairing.scope && !pairing.scopeOffer
+                          ? pairing.scope.pluginIds.includes(pluginId)
+                          : selectedPluginIds().includes(pluginId)
+                      "
+                      (change)="togglePlugin(pluginId, $event)"
+                    />
+                    <mat-icon
+                      style="font-size: 18px; width: 18px; height: 18px; vertical-align: middle; margin: 0 4px;"
+                      >extension</mat-icon
+                    >
+                    {{ pluginDisplayName(pluginId) }}</label
+                  >
+                </div>
+              }
+            }
+          }
+          <div style="margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap;">
+            <button
+              mat-flat-button
+              [disabled]="
+                busy() ||
+                !targetName().trim() ||
+                ((pairMode() === 'scoped' || !!pairing.scopeOffer) &&
+                  !pairing.scope &&
+                  !selectedIds().length)
+              "
+              (click)="confirmUnifiedPairing()"
+            >
+              @if (pairMode() === 'full' && !pairing.scopeOffer && !pairing.scope) {
+                Pair &amp; full sync
+              } @else {
+                Pair &amp; sync selected
+              }
+            </button>
             <button
               mat-button
               [disabled]="busy()"
-              (click)="pairFullProfile()"
+              (click)="cancelPhonePairing()"
             >
-              Sync full profile
+              Cancel
             </button>
-          }
+          </div>
         </fieldset>
       }
       @if (!desktop && scopedHosts().length) {
         <h3>Selected-project connections</h3>
         @for (connection of scopedHosts(); track connection.id) {
-          <div>
+          <div style="border: 1px solid currentColor; border-radius: 6px; padding: 8px; margin-bottom: 8px;">
+            <p style="margin: 0 0 4px 0;">
+              <strong>{{ connection.label }}</strong>
+              @if (connection.scope; as cScope) {
+                @if (defaultTargetId() === cScope.targetId) {
+                  <span style="margin-left: 6px; font-size: 0.85em; opacity: 0.8;">(Default)</span>
+                }
+                · rev {{ cScope.revision }} · {{ cScope.projectIds.length }} projects ·
+                {{ cScope.pluginIds.length }} plugins
+              }
+            </p>
+            @if (connection.scope; as cScope) {
+              <p style="margin: 0 0 6px 0; opacity: 0.8;">
+                {{ formatProjectList(cScope.projectIds) }}
+              </p>
+            }
             <button
               mat-button
               [disabled]="busy()"
               (click)="connectScopedSaved(connection.id)"
             >
-              {{ connection.label }} · Sync
+              Sync
+            </button>
+            @if (connection.scope) {
+              <button
+                mat-button
+                [disabled]="busy()"
+                (click)="startEditPhoneTarget(connection)"
+              >
+                Edit scope
+              </button>
+            }
+            <button
+              mat-button
+              [disabled]="busy()"
+              (click)="renameConnection(connection)"
+            >
+              Rename
+            </button>
+            <button
+              mat-button
+              [disabled]="busy()"
+              (click)="disconnectScopedConnection(connection.id)"
+            >
+              Remove
             </button>
           </div>
         }
+        @if (editingPhoneHost(); as phoneHost) {
+          @if (phoneHost.scope; as pScope) {
+            <fieldset style="margin-bottom: 12px;">
+              <legend>
+                Edit "{{ phoneHost.label }}" (creates rev {{ pScope.revision + 1 }})
+              </legend>
+              <p style="margin: 4px 0;">Projects to sync</p>
+              @for (project of projects(); track project.id) {
+                <div>
+                  <label
+                    ><input
+                      type="checkbox"
+                      [checked]="editProjectIds().includes(project.id)"
+                      (change)="toggleEditProject(project.id, $event)"
+                    />
+                    @if (project.icon && isMaterialIcon(project.icon)) {
+                      <mat-icon
+                        style="font-size: 18px; width: 18px; height: 18px; vertical-align: middle; margin: 0 4px;"
+                        [style.color]="project.theme?.primary || null"
+                        >{{ project.icon }}</mat-icon
+                      >
+                    } @else if (project.icon) {
+                      <span style="margin: 0 4px;">{{ project.icon }}</span>
+                    } @else {
+                      <mat-icon
+                        style="font-size: 18px; width: 18px; height: 18px; vertical-align: middle; margin: 0 4px;"
+                        [style.color]="project.theme?.primary || null"
+                        >folder</mat-icon
+                      >
+                    }
+                    {{ project.title }}</label
+                  >
+                </div>
+              }
+              @if (pluginChoices().length) {
+                <p style="margin: 8px 0 4px 0;">Plugins to sync</p>
+                @for (pluginId of pluginChoices(); track pluginId) {
+                  <div>
+                    <label
+                      ><input
+                        type="checkbox"
+                        [checked]="editPluginIds().includes(pluginId)"
+                        (change)="toggleEditPlugin(pluginId, $event)"
+                      />
+                      <mat-icon
+                        style="font-size: 18px; width: 18px; height: 18px; vertical-align: middle; margin: 0 4px;"
+                        >extension</mat-icon
+                      >
+                      {{ pluginDisplayName(pluginId) }}</label
+                    >
+                  </div>
+                }
+              }
+              @if (editPhoneDiff(); as diff) {
+                <div style="margin: 8px 0; font-size: 0.9em;">
+                  @if (diff.addedProjectIds.length) {
+                    <p style="margin: 2px 0;">+ Added projects: {{ formatProjectList(diff.addedProjectIds) }}</p>
+                  }
+                  @if (diff.removedProjectIds.length) {
+                    <p style="margin: 2px 0;">− Removed projects (target only): {{ formatProjectList(diff.removedProjectIds) }}</p>
+                  }
+                  @if (diff.addedPluginIds.length) {
+                    <p style="margin: 2px 0;">+ Added plugins: {{ formatPluginList(diff.addedPluginIds) }}</p>
+                  }
+                  @if (diff.removedPluginIds.length) {
+                    <p style="margin: 2px 0;">− Removed plugins (target only): {{ formatPluginList(diff.removedPluginIds) }}</p>
+                  }
+                </div>
+              }
+              <button
+                mat-flat-button
+                [disabled]="busy() || !editProjectIds().length"
+                (click)="savePhoneTargetScope()"
+              >
+                Save scope (rev {{ pScope.revision + 1 }})
+              </button>
+              <button
+                mat-button
+                [disabled]="busy()"
+                (click)="cancelEditPhoneTarget()"
+              >
+                Cancel
+              </button>
+            </fieldset>
+          }
+        }
       }
       @if (!desktop && workspaceHosts().length) {
-        <h3>Paired PCs</h3>
+        <h3>Full-sync PCs</h3>
+        <p style="opacity: 0.8; margin-top: 0;">
+          These PCs sync your complete profile (including changes from selective-sync
+          PCs). To switch one to selective sync, tap Remove below, switch Windows to
+          selective sync, then scan its new QR code.
+        </p>
         @for (connection of workspaceHosts(); track connection.id) {
-          <div>
+          <div style="border: 1px solid currentColor; border-radius: 6px; padding: 8px; margin-bottom: 8px;">
+            <p style="margin: 0 0 4px 0;">
+              <strong>{{ connection.label }}</strong>
+              @if (lastSyncKind() === 'full' && defaultFullHostId() === connection.id) {
+                <span style="margin-left: 6px; font-size: 0.85em; opacity: 0.8;">(Default)</span>
+              }
+              · Full sync
+            </p>
             <button
               mat-button
               [disabled]="busy()"
               (click)="connectSaved(connection.id)"
             >
-              {{ connection.label }}
+              Sync
             </button>
             <button
               mat-button
@@ -197,6 +724,39 @@ const PAIR_WORKSPACE = 'metis-wifi-workspace-id';
             </button>
           </div>
         }
+      }
+      @if (availableProfiles().length) {
+        <section style="border-top: 1px solid currentColor; padding-top: 10px; margin-top: 12px;">
+          <h3 style="margin: 0 0 4px 0;">Profiles to sync</h3>
+          <p style="margin: 0 0 8px 0; font-size: 0.9em; opacity: 0.85;">
+            Choose which local profiles participate in Wi-Fi sync. Each profile keeps
+            its own isolated encrypted workspace — profiles are never mixed together.
+          </p>
+          @for (profileName of availableProfiles(); track profileName) {
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px;">
+              <label
+                ><input
+                  type="checkbox"
+                  [checked]="syncEnabledProfiles().includes(profileName)"
+                  (change)="toggleSyncProfile(profileName, $event)"
+                />
+                <strong>{{ profileName }}</strong>
+                @if (profileName.toLowerCase() === activeProfile().toLowerCase()) {
+                  <span style="margin-left: 6px; font-size: 0.85em; opacity: 0.8;">(Active)</span>
+                }
+              </label>
+              @if (profileName.toLowerCase() !== activeProfile().toLowerCase()) {
+                <button
+                  mat-button
+                  [disabled]="busy()"
+                  (click)="switchToProfile(profileName)"
+                >
+                  Switch to sync
+                </button>
+              }
+            </div>
+          }
+        </section>
       }
       @if (status()) {
         <p role="status">{{ status() }}</p>
@@ -252,14 +812,104 @@ export class MetisWifiDialogComponent implements OnInit {
   private readonly syncWrapper = inject(SyncWrapperService);
   private readonly scopedTransport = inject(ScopedWifiTransportService);
   private readonly scopedSync = inject(ScopedWifiSyncService);
-  private readonly projects = inject(Store).selectSignal(selectAllProjects);
+  private readonly store = inject(Store);
+  private readonly dialog = inject(MatDialog);
+  private readonly pluginService = inject(PluginService, { optional: true });
+  readonly projects = this.store.selectSignal(selectAllProjects);
+  private readonly pluginMetadata = this.store.selectSignal(
+    selectPluginMetadataFeatureState,
+  );
+  private readonly pluginUserData = this.store.selectSignal(
+    selectPluginUserDataFeatureState,
+  );
+  readonly targets = signal<MetisSyncTargetSummary[]>([]);
+  readonly editingTargetId = signal<string | null>(null);
+  readonly editingTarget = computed(
+    () =>
+      this.targets().find((t) => t.scope.targetId === this.editingTargetId()) ?? null,
+  );
+  readonly editName = signal('');
+  readonly editProjectIds = signal<string[]>([]);
+  readonly editPluginIds = signal<string[]>([]);
+  readonly editDiff = computed(() => {
+    const target = this.editingTarget();
+    if (!target) return null;
+    const next: MetisSyncTargetScope = {
+      targetId: target.scope.targetId,
+      revision: target.scope.revision + 1,
+      name: this.editName().trim() || target.scope.name,
+      projectIds: [...this.editProjectIds()].sort(),
+      pluginIds: [...this.editPluginIds()].sort(),
+    };
+    return computeScopeRevisionDiff(target.scope, next);
+  });
+  readonly isMaterialIcon = isMaterialIcon;
+  readonly defaultTargetId = signal(localStorage.getItem(DEFAULT_SCOPED_TARGET) || '');
+  readonly defaultFullHostId = signal(localStorage.getItem(DEFAULT_FULL_HOST) || '');
+  readonly lastSyncKind = signal<'full' | 'scoped'>(
+    localStorage.getItem(LAST_SYNC_KIND) === 'scoped' ? 'scoped' : 'full',
+  );
+  readonly pairMode = signal<'full' | 'scoped'>('full');
+  readonly deviceNames = signal<Record<string, string>>(readJsonMap(DEVICE_NAMES_KEY));
+  readonly desktopDeviceNameDraft = signal('');
+  readonly activeProfile = signal('Default');
+  readonly availableProfiles = signal<string[]>([]);
+  readonly syncEnabledProfiles = signal<string[]>(readStringArray(SYNC_PROFILES_KEY));
+  readonly editingPhoneHostId = signal<string | null>(null);
+  readonly editingPhoneHost = computed(
+    () =>
+      this.scopedHosts().find((item) => item.id === this.editingPhoneHostId()) ?? null,
+  );
+  readonly editPhoneDiff = computed(() => {
+    const host = this.editingPhoneHost();
+    if (!host?.scope) return null;
+    const next: MetisSyncTargetScope = {
+      targetId: host.scope.targetId,
+      revision: host.scope.revision + 1,
+      name: host.scope.name,
+      projectIds: [...this.editProjectIds()].sort(),
+      pluginIds: [...this.editPluginIds()].sort(),
+    };
+    return computeScopeRevisionDiff(host.scope, next);
+  });
+  readonly pluginChoices = computed(() => {
+    const installedMap = this.pluginService
+      ? this.pluginService.getAllPluginStates()
+      : null;
+    const supportedInstalled = installedMap
+      ? Array.from(installedMap.keys()).filter((id) => LOCAL_SYNC_PLUGIN_IDS.has(id))
+      : [];
+    const fromUserData = (this.pluginUserData() ?? []).map((item) =>
+      basePluginId(item.id),
+    );
+    const fromMetadata = (this.pluginMetadata() ?? []).map((item) =>
+      basePluginId(item.id),
+    );
+    const fromTargets = [
+      ...this.targets().flatMap((target) => target.scope.pluginIds),
+      ...this.scopedHosts().flatMap((item) => item.scope?.pluginIds ?? []),
+    ];
+    return Array.from(
+      new Set([
+        ...supportedInstalled,
+        ...fromMetadata,
+        ...fromUserData,
+        ...fromTargets,
+        ...(this.host()?.scope?.pluginIds ?? []),
+        ...(this.phonePairing()?.scopeOffer?.scope.pluginIds ?? []),
+      ]),
+    )
+      .filter((id) => typeof id === 'string' && id.length > 0 && id.length <= 128)
+      .sort((a, b) => this.pluginDisplayName(a).localeCompare(this.pluginDisplayName(b)));
+  });
+  readonly selectedPluginIds = signal<string[]>([]);
   readonly desktop = IS_ELECTRON;
   readonly host = signal<MetisWifiHost | null>(null);
   readonly busy = signal(false);
   readonly status = signal('');
   readonly workspaceHosts = signal<{ id: string; label: string }[]>([]);
   readonly workspaceSupported = signal(false);
-  readonly scopedHosts = signal<{ id: string; label: string }[]>([]);
+  readonly scopedHosts = signal<MetisScopedHostSummary[]>([]);
   readonly phonePairing = signal<MetisWifiPairing | null>(null);
   readonly targetName = signal('');
   readonly selectedIds = signal<string[]>([]);
@@ -269,16 +919,147 @@ export class MetisWifiDialogComponent implements OnInit {
       this.phonePairing()?.scopeOffer?.projects ??
       this.projects().map(({ id, title }) => ({ id, title })),
   );
-  readonly selectedScopeProjects = computed(() => {
-    const ids = this.host()?.scope?.projectIds ?? [];
-    return ids.map((id) => ({
-      id,
-      title: this.projects().find((project) => project.id === id)?.title ?? id,
-    }));
-  });
+
+  private rememberDefaultTarget(targetId: string): void {
+    localStorage.setItem(DEFAULT_SCOPED_TARGET, targetId);
+    localStorage.setItem(LAST_SYNC_KIND, 'scoped');
+    this.defaultTargetId.set(targetId);
+    this.lastSyncKind.set('scoped');
+  }
+
+  private rememberDefaultFullHost(hostId: string): void {
+    localStorage.setItem(DEFAULT_FULL_HOST, hostId);
+    localStorage.setItem(LAST_SYNC_KIND, 'full');
+    this.defaultFullHostId.set(hostId);
+    this.lastSyncKind.set('full');
+  }
+
+  hasSavedDeviceName(id: string): boolean {
+    return !!this.deviceNames()[id]?.trim();
+  }
+
+  deviceNameFor(id: string): string {
+    return this.deviceNames()[id]?.trim() || '';
+  }
+
+  private saveDeviceName(id: string, name: string): void {
+    const clean = name.trim().slice(0, 80);
+    if (!id || !clean) return;
+    const next = { ...this.deviceNames(), [id]: clean };
+    localStorage.setItem(DEVICE_NAMES_KEY, JSON.stringify(next));
+    this.deviceNames.set(next);
+  }
+
+  updateDesktopDeviceNameDraft(event: Event): void {
+    this.desktopDeviceNameDraft.set((event.target as HTMLInputElement).value);
+  }
+
+  saveDesktopDeviceName(id: string): void {
+    const clean = this.desktopDeviceNameDraft().trim();
+    if (!clean) return;
+    this.saveDeviceName(id, clean);
+    this.status.set(`Saved local device name "${clean}".`);
+  }
+
+  setPairMode(mode: 'full' | 'scoped'): void {
+    this.pairMode.set(mode);
+  }
+
+  cancelPhonePairing(): void {
+    this.phonePairing.set(null);
+    this.pairMode.set('full');
+    this.status.set('Pairing cancelled.');
+  }
+
+  private async loadProfiles(): Promise<void> {
+    try {
+      const info = this.desktop && window.ea
+        ? await window.ea.getMetisProfiles()
+        : !this.desktop && androidInterface.getMetisProfiles
+          ? (JSON.parse(androidInterface.getMetisProfiles()) as {
+              supported: boolean;
+              active: string;
+              profiles: string[];
+            })
+          : null;
+      if (!info || !Array.isArray(info.profiles)) return;
+      this.activeProfile.set(info.active || 'Default');
+      this.availableProfiles.set(info.profiles);
+      const saved = readStringArray(SYNC_PROFILES_KEY).filter((p) =>
+        info.profiles.includes(p),
+      );
+      if (!saved.length && info.active) {
+        saved.push(info.active);
+        localStorage.setItem(SYNC_PROFILES_KEY, JSON.stringify(saved));
+      }
+      this.syncEnabledProfiles.set(saved);
+    } catch {
+      // Ignore profile lookup failures on older hosts.
+    }
+  }
+
+  toggleSyncProfile(name: string, event: Event): void {
+    const checked = (event.target as HTMLInputElement).checked;
+    const next = checked
+      ? Array.from(new Set([...this.syncEnabledProfiles(), name]))
+      : this.syncEnabledProfiles().filter((item) => item !== name);
+    localStorage.setItem(SYNC_PROFILES_KEY, JSON.stringify(next));
+    this.syncEnabledProfiles.set(next);
+  }
+
+  async switchToProfile(name: string): Promise<void> {
+    if (!name.trim() || name.toLowerCase() === this.activeProfile().toLowerCase()) return;
+    if (
+      !this.desktop &&
+      !window.confirm('Metis will close. Reopen it to switch to the selected profile.')
+    ) {
+      return;
+    }
+    try {
+      if (this.desktop && window.ea) {
+        await window.ea.switchMetisProfile(name.trim());
+      } else if (!this.desktop && androidInterface.switchMetisProfile) {
+        const error = androidInterface.switchMetisProfile(name.trim());
+        if (error) throw new Error(error);
+      }
+    } catch (error) {
+      this.status.set(
+        error instanceof Error
+          ? error.message
+          : 'Finish sync and pause time tracking before switching profiles.',
+      );
+    }
+  }
+
+  projectIcon(id: string): string | null | undefined {
+    return this.projects().find((project) => project.id === id)?.icon;
+  }
+
+  projectColor(id: string): string | null {
+    return this.projects().find((project) => project.id === id)?.theme?.primary ?? null;
+  }
+
+  pluginDisplayName(id: string): string {
+    const manifestName = this.pluginService?.getAllPluginStates().get(id)?.manifest?.name;
+    return manifestName || id;
+  }
+
+  formatPluginList(ids: readonly string[]): string {
+    return ids.map((id) => this.pluginDisplayName(id)).join(', ');
+  }
+
+  formatProjectList(ids: readonly string[]): string {
+    return ids
+      .map((id) => this.projects().find((project) => project.id === id)?.title ?? id)
+      .join(', ');
+  }
 
   updateTargetName(event: Event): void {
     this.targetName.set((event.target as HTMLInputElement).value);
+  }
+
+  updateEditName(event: Event): void {
+    this.editName.set((event.target as HTMLInputElement).value);
   }
 
   toggleProject(id: string, event: Event): void {
@@ -288,6 +1069,205 @@ export class MetisWifiDialogComponent implements OnInit {
         ? [...ids.filter((value) => value !== id), id]
         : ids.filter((value) => value !== id),
     );
+  }
+
+  togglePlugin(id: string, event: Event): void {
+    const checked = (event.target as HTMLInputElement).checked;
+    this.selectedPluginIds.update((ids) =>
+      checked
+        ? [...ids.filter((value) => value !== id), id]
+        : ids.filter((value) => value !== id),
+    );
+  }
+
+  toggleEditProject(id: string, event: Event): void {
+    const checked = (event.target as HTMLInputElement).checked;
+    this.editProjectIds.update((ids) =>
+      checked
+        ? [...ids.filter((value) => value !== id), id]
+        : ids.filter((value) => value !== id),
+    );
+  }
+
+  toggleEditPlugin(id: string, event: Event): void {
+    const checked = (event.target as HTMLInputElement).checked;
+    this.editPluginIds.update((ids) =>
+      checked
+        ? [...ids.filter((value) => value !== id), id]
+        : ids.filter((value) => value !== id),
+    );
+  }
+
+  startEditTarget(target: MetisSyncTargetSummary): void {
+    this.editingTargetId.set(target.scope.targetId);
+    this.editName.set(target.scope.name);
+    this.editProjectIds.set([...target.scope.projectIds]);
+    this.editPluginIds.set([...target.scope.pluginIds]);
+  }
+
+  cancelEditTarget(): void {
+    this.editingTargetId.set(null);
+  }
+
+  startEditPhoneTarget(connection: MetisScopedHostSummary): void {
+    if (!connection.scope) return;
+    this.editingPhoneHostId.set(connection.id);
+    this.editProjectIds.set([...connection.scope.projectIds]);
+    this.editPluginIds.set([...connection.scope.pluginIds]);
+  }
+
+  cancelEditPhoneTarget(): void {
+    this.editingPhoneHostId.set(null);
+  }
+
+  async savePhoneTargetScope(): Promise<void> {
+    const phoneHost = this.editingPhoneHost();
+    if (!phoneHost?.scope) return;
+    this.busy.set(true);
+    try {
+      const nextScope: MetisSyncTargetScope = {
+        targetId: phoneHost.scope.targetId,
+        revision: phoneHost.scope.revision + 1,
+        name: phoneHost.scope.name,
+        projectIds: [...this.editProjectIds()].sort(),
+        pluginIds: [...this.editPluginIds()].sort(),
+      };
+      const connection = await this.scopedTransport.reconnectPhone(phoneHost.id);
+      await this.scopedSync.assertCanReviseScope(connection);
+      await this.scopedTransport.revisePhoneTargetOnHost(phoneHost.id, nextScope);
+      await this.scopedSync.reviseScope(connection, nextScope, connection.bootstrapSource === 'pc');
+      const updated = await this.scopedTransport.acceptPhoneRevision(
+        phoneHost.id,
+        nextScope,
+      );
+      this.rememberDefaultTarget(nextScope.targetId);
+      this.editingPhoneHostId.set(null);
+      await this.refreshConnections();
+      await this.runScoped(updated);
+    } catch (error) {
+      this.status.set(
+        error instanceof Error
+          ? error.message
+          : 'Could not update the scope on the paired PC. Ensure both devices are connected with no pending deliveries.',
+      );
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async switchToSelectiveSync(): Promise<void> {
+    if (
+      !window.confirm(
+        'Switch this profile from full-profile Wi-Fi sync to selective project and plugin sync? Local tasks, projects, and plugins will not be deleted, and the previous workspace registration will be backed up.',
+      )
+    )
+      return;
+    this.busy.set(true);
+    try {
+      const updated = await window.ea.detachMetisWifiWorkspace();
+      this.host.set(updated);
+      localStorage.removeItem(PAIR_WORKSPACE);
+      localStorage.removeItem(PAIR_ID);
+      localStorage.removeItem(PAIR_URL);
+      if (this.config.sync()?.syncProvider === SyncProviderId.WebDAV) {
+        this.config.updateSection('sync', { isEnabled: false });
+      }
+      await this.refreshDesktopTargets();
+      this.status.set(
+        'Switched to selective sync. Select projects and plugins below to offer a target.',
+      );
+    } catch {
+      this.status.set('Could not switch to selective sync. Retry after closing active sync.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async refreshDesktopTargets(): Promise<void> {
+    if (!this.desktop) return;
+    try {
+      this.targets.set(await window.ea.listMetisWifiTargets());
+    } catch {
+      this.targets.set([]);
+    }
+  }
+
+  async saveTargetScope(): Promise<void> {
+    const host = this.host();
+    const target = this.editingTarget();
+    if (!host || !target) return;
+    this.busy.set(true);
+    try {
+      const nextScope: MetisSyncTargetScope = {
+        targetId: target.scope.targetId,
+        revision: target.scope.revision + 1,
+        name: this.editName().trim() || target.scope.name,
+        projectIds: [...this.editProjectIds()].sort(),
+        pluginIds: [...this.editPluginIds()].sort(),
+      };
+      const previousConnection = this.scopedTransport.desktopTargetConnection(
+        host,
+        target,
+      );
+      await this.scopedSync.assertCanReviseScope(previousConnection);
+      const updated = await window.ea.reviseMetisWifiScope(nextScope);
+      if (host.scope?.targetId === nextScope.targetId) this.host.set(updated);
+      await this.scopedSync.reviseScope(previousConnection, nextScope, false);
+      this.rememberDefaultTarget(nextScope.targetId);
+      await this.refreshDesktopTargets();
+      this.editingTargetId.set(null);
+      this.status.set(
+        `Target "${nextScope.name}" updated to revision ${nextScope.revision}. Synchronize both devices to establish the new baseline.`,
+      );
+    } catch (error) {
+      this.status.set(
+        error instanceof Error
+          ? error.message
+          : 'Could not update the scope. Finish pending deliveries first.',
+      );
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async revokeDesktopTarget(target: MetisSyncTargetSummary): Promise<void> {
+    if (
+      !window.confirm(
+        `Revoke "${target.scope.name}"? That device will no longer be able to sync this profile. Source projects and plugins are not deleted.`,
+      )
+    )
+      return;
+    this.busy.set(true);
+    try {
+      await window.ea.revokeMetisWifiTarget(target.scope.targetId);
+      if (this.editingTargetId() === target.scope.targetId) this.editingTargetId.set(null);
+      await this.refreshDesktopTargets();
+      this.host.set(await window.ea.startMetisWifiHost());
+      this.status.set(`Target "${target.scope.name}" revoked.`);
+    } catch {
+      this.status.set('Could not revoke the selected target.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async syncDesktopTarget(target: MetisSyncTargetSummary): Promise<void> {
+    const host = this.host();
+    if (!host) return;
+    this.busy.set(true);
+    try {
+      this.rememberDefaultTarget(target.scope.targetId);
+      await this.runScoped(this.scopedTransport.desktopTargetConnection(host, target));
+      await this.refreshDesktopTargets();
+    } catch (error) {
+      this.status.set(
+        error instanceof Error
+          ? error.message
+          : 'Sync could not start for the selected target.',
+      );
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   private buildScope(): MetisSyncTargetScope {
@@ -303,8 +1283,8 @@ export class MetisWifiDialogComponent implements OnInit {
       targetId: offered?.targetId ?? this.selectionTargetId(),
       revision: offered?.revision ?? 1,
       name: this.targetName().trim(),
-      projectIds: [...this.selectedIds()],
-      pluginIds: [],
+      projectIds: [...this.selectedIds()].sort(),
+      pluginIds: [...this.selectedPluginIds()].sort(),
     };
   }
 
@@ -338,6 +1318,7 @@ export class MetisWifiDialogComponent implements OnInit {
     this.busy.set(true);
     try {
       await this.scopedTransport.prepareDesktopOffer(host);
+      this.selectionTargetId.set('');
       this.host.set({ ...host, scopeOffer: undefined });
     } catch {
       this.status.set('Could not cancel the project offer.');
@@ -347,6 +1328,7 @@ export class MetisWifiDialogComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    void this.loadProfiles();
     if (this.desktop) {
       void this.openHost();
     } else {
@@ -383,6 +1365,7 @@ export class MetisWifiDialogComponent implements OnInit {
     if (!label) return;
     try {
       await wifi.renameWorkspaceHost({ id: connection.id, label });
+      this.saveDeviceName(connection.id, label);
       await this.refreshConnections();
     } catch {
       this.status.set('Unable to rename the connection.');
@@ -410,16 +1393,36 @@ export class MetisWifiDialogComponent implements OnInit {
     }
   }
 
+  async disconnectScopedConnection(id: string): Promise<void> {
+    if (
+      !window.confirm(
+        'Remove this selected-project connection from this device? Local projects will not be deleted. Scan its QR code again to reconnect.',
+      )
+    )
+      return;
+    try {
+      await wifi.disconnectWorkspaceHost({ id });
+      localStorage.removeItem(`metis-scoped-pending-${id}`);
+      await this.refreshConnections();
+      this.status.set('Selected-project connection removed.');
+    } catch {
+      this.status.set('Unable to remove the selected-project connection.');
+    }
+  }
+
   async openHost(): Promise<void> {
     this.busy.set(true);
     this.status.set('Starting the Wi-Fi host…');
     try {
       const host = await window.ea.startMetisWifiHost();
       this.host.set(host);
-      this.targetName.set(host.scopeOffer?.scope.name ?? host.scope?.name ?? 'PC');
-      this.selectedIds.set(
-        host.scopeOffer?.scope.projectIds ?? host.scope?.projectIds ?? [],
-      );
+      if (host.workspaceId) {
+        this.desktopDeviceNameDraft.set(this.deviceNameFor(host.workspaceId));
+      }
+      this.targetName.set(host.scopeOffer?.scope.name ?? 'New target');
+      this.selectedIds.set(host.scopeOffer?.scope.projectIds ?? []);
+      this.selectedPluginIds.set(host.scopeOffer?.scope.pluginIds ?? []);
+      await this.refreshDesktopTargets();
       this.status.set('');
       if (
         !host.scope &&
@@ -444,10 +1447,26 @@ export class MetisWifiDialogComponent implements OnInit {
     try {
       const host = await window.ea.startMetisWifiHost();
       this.host.set(host);
-      if (host.scope) await this.runScoped(this.scopedTransport.desktopConnection(host));
-      else if (host.scopeOffer)
+      await this.refreshDesktopTargets();
+      const activeTargets = this.targets().filter((target) => !target.revoked);
+      const remembered = activeTargets.find(
+        (target) => target.scope.targetId === this.defaultTargetId(),
+      );
+      const chosen = remembered ?? (activeTargets.length === 1 ? activeTargets[0] : null);
+      if (chosen) {
+        this.rememberDefaultTarget(chosen.scope.targetId);
+        await this.runScoped(
+          this.scopedTransport.desktopTargetConnection(host, chosen),
+        );
+      } else if (activeTargets.length > 1) {
+        this.status.set('Choose Sync now on a target above to set your default and synchronize it.');
+      } else if (host.scope && !host.revoked) {
+        await this.runScoped(this.scopedTransport.desktopConnection(host));
+      } else if (host.scopeOffer) {
         this.status.set('Scan the QR code on Android to confirm the selected projects.');
-      else await this.configureAndSync(host);
+      } else {
+        await this.configureAndSync(host);
+      }
     } catch {
       this.status.set('Sync could not start. Check the existing sync status and retry.');
     } finally {
@@ -484,31 +1503,42 @@ export class MetisWifiDialogComponent implements OnInit {
         );
         return;
       }
-      if (pairing.scope) {
-        const connection = await this.scopedTransport.provisionPhone(
-          pairing,
-          pairing.scope,
-          pairing.bootstrapSource ?? 'phone',
-        );
-        await this.refreshConnections();
-        await this.runScoped(connection);
-        return;
-      }
-      if (
+      const knownFull = this.workspaceHosts().find((item) => item.id === pairing.id);
+      const knownScoped = this.scopedHosts().find((item) => item.id === pairing.id);
+      const existingName =
+        knownFull?.label || knownScoped?.label || this.deviceNameFor(pairing.id);
+      const supportsChoice =
         pairing.scopeTransportSupported &&
         this.workspaceSupported() &&
-        !pairing.workspaceId
-      ) {
+        (!pairing.workspaceId || !!pairing.scopeOffer);
+      if (pairing.scope && !pairing.scopeOffer) {
         this.phonePairing.set(pairing);
+        this.pairMode.set('scoped');
+        this.targetName.set(existingName || pairing.scope.name || `PC ${pairing.id.slice(0, 8)}`);
+        this.selectedIds.set([...pairing.scope.projectIds]);
+        this.selectedPluginIds.set([...pairing.scope.pluginIds]);
+        this.status.set('Name this PC and confirm the selected-project connection.');
+        return;
+      }
+      if (supportsChoice || (!existingName && !pairing.workspaceId)) {
+        this.phonePairing.set(pairing);
+        this.pairMode.set(pairing.scopeOffer ? 'scoped' : 'full');
         this.selectionTargetId.set(
           localStorage.getItem(`metis-scoped-pending-${pairing.id}`) ?? '',
         );
         this.targetName.set(
-          pairing.scopeOffer?.scope.name ?? `PC ${pairing.id.slice(0, 8)}`,
+          existingName || pairing.scopeOffer?.scope.name || `PC ${pairing.id.slice(0, 8)}`,
         );
         this.selectedIds.set(pairing.scopeOffer?.scope.projectIds ?? []);
-        this.status.set('Choose the projects for this connection.');
-      } else await this.pairFull(pairing);
+        this.selectedPluginIds.set(pairing.scopeOffer?.scope.pluginIds ?? []);
+        this.status.set(
+          pairing.scopeOffer
+            ? 'Name this PC and confirm the offered projects and plugins.'
+            : 'Name this PC and choose Full sync (default) or Selected projects.',
+        );
+        return;
+      }
+      await this.pairFull({ ...pairing, label: existingName || undefined });
     } catch {
       this.status.set(
         'Pairing failed. Open Wi-Fi Sync on Windows, allow the host through Windows Firewall on your trusted network, and scan its current code.',
@@ -518,8 +1548,47 @@ export class MetisWifiDialogComponent implements OnInit {
     }
   }
 
-  async pairSelected(): Promise<void> {
+  async confirmUnifiedPairing(): Promise<void> {
     const pairing = this.phonePairing();
+    if (!pairing) return;
+    const label = this.targetName().trim().slice(0, 80);
+    if (!label) {
+      this.status.set('Enter a local name for this PC first.');
+      return;
+    }
+    this.saveDeviceName(pairing.id, label);
+    const labeledPairing: MetisWifiPairing = { ...pairing, label };
+    if (pairing.scope && !pairing.scopeOffer) {
+      this.busy.set(true);
+      try {
+        const connection = await this.scopedTransport.provisionPhone(
+          labeledPairing,
+          pairing.scope,
+          pairing.bootstrapSource ?? 'phone',
+        );
+        this.phonePairing.set(null);
+        await this.refreshConnections();
+        await this.runScoped(connection);
+      } catch (error) {
+        this.status.set(
+          error instanceof Error
+            ? error.message
+            : 'Could not synchronize the selected projects.',
+        );
+      } finally {
+        this.busy.set(false);
+      }
+      return;
+    }
+    if (this.pairMode() === 'full' && !pairing.scopeOffer) {
+      await this.pairFullProfile(labeledPairing);
+      return;
+    }
+    await this.pairSelected(labeledPairing);
+  }
+
+  async pairSelected(overridePairing?: MetisWifiPairing): Promise<void> {
+    const pairing = overridePairing ?? this.phonePairing();
     if (!pairing) return;
     this.busy.set(true);
     try {
@@ -545,8 +1614,8 @@ export class MetisWifiDialogComponent implements OnInit {
     }
   }
 
-  async pairFullProfile(): Promise<void> {
-    const pairing = this.phonePairing();
+  async pairFullProfile(overridePairing?: MetisWifiPairing): Promise<void> {
+    const pairing = overridePairing ?? this.phonePairing();
     if (!pairing || pairing.scopeOffer) return;
     this.busy.set(true);
     try {
@@ -571,6 +1640,8 @@ export class MetisWifiDialogComponent implements OnInit {
       )
         return;
       const shared = await wifi.connectWorkspaceHost({ host: pairing });
+      this.rememberDefaultFullHost(pairing.id);
+      if (pairing.label) this.saveDeviceName(pairing.id, pairing.label);
       await this.refreshConnections();
       await this.configureAndSync(shared, true);
     } else {
@@ -605,6 +1676,45 @@ export class MetisWifiDialogComponent implements OnInit {
   }
 
   private async runScoped(connection: ScopedWifiConnection): Promise<void> {
+    if (connection.role === 'phone' && connection.revoked) {
+      this.status.set(
+        'This target was revoked on the PC. Remove it here or pair again with a new QR code.',
+      );
+      return;
+    }
+    if (connection.role === 'phone' && connection.pendingScope) {
+      const diff = computeScopeRevisionDiff(connection.scope, connection.pendingScope);
+      const lines = [
+        `Update "${connection.pendingScope.name}" from rev ${diff.fromRevision} to rev ${diff.toRevision}?`,
+      ];
+      if (diff.addedProjectIds.length) {
+        lines.push(`Added projects: ${this.formatProjectList(diff.addedProjectIds)}`);
+      }
+      if (diff.removedProjectIds.length) {
+        lines.push(
+          `Removed projects (this target only; source profile keeps them): ${this.formatProjectList(diff.removedProjectIds)}`,
+        );
+      }
+      if (diff.addedPluginIds.length) {
+        lines.push(`Added plugins: ${this.formatPluginList(diff.addedPluginIds)}`);
+      }
+      if (diff.removedPluginIds.length) {
+        lines.push(
+          `Removed plugins (this target only): ${this.formatPluginList(diff.removedPluginIds)}`,
+        );
+      }
+      if (!window.confirm(lines.join('\n'))) {
+        this.status.set('Scope update postponed. Sync is paused until you confirm it.');
+        return;
+      }
+      await this.scopedSync.assertCanReviseScope(connection);
+      await this.scopedSync.reviseScope(connection, connection.pendingScope, connection.bootstrapSource === 'pc');
+      connection = await this.scopedTransport.acceptPhoneRevision(
+        connection.hostId,
+        connection.pendingScope,
+      );
+    }
+    this.rememberDefaultTarget(connection.scope.targetId);
     this.status.set('Synchronizing selected projects…');
     if (!(await this.scopedSync.bootstrap(connection))) {
       this.status.set(
@@ -612,12 +1722,52 @@ export class MetisWifiDialogComponent implements OnInit {
       );
       return;
     }
-    const result = await this.scopedSync.sync(connection);
-    this.status.set(
-      result.awaitingAcknowledgement
-        ? 'Changes sent. Synchronize the other device to acknowledge them.'
-        : 'Selected projects synchronized.',
+    const result = await this.scopedSync.sync(connection, (conflicts) =>
+      this.resolveScopedConflict(connection.scope.name, conflicts),
     );
+    this.status.set(
+      result.conflictKeptLocal
+        ? `Kept local changes for ${result.conflictKeptLocal} conflicting field(s) and sent updates back.`
+        : result.awaitingAcknowledgement
+          ? 'Changes sent. Synchronize the other device to acknowledge them.'
+          : 'Selected projects synchronized.',
+    );
+  }
+
+  private async resolveScopedConflict(
+    targetName: string,
+    conflicts: ScopedConflictItem[],
+  ): Promise<DialogConflictResolutionResult | false> {
+    const now = Date.now();
+    const res = await firstValueFrom(
+      this.dialog
+        .open<DialogSyncConflictComponent, unknown, DialogConflictResolutionResult>(
+          DialogSyncConflictComponent,
+          {
+            data: {
+              reason: ConflictReason.BothNewerLastSync,
+              remote: {
+                lastUpdate: now,
+                lastUpdateAction: `${targetName} (${conflicts.length} conflict(s))`,
+                revMap: {},
+                crossModelVersion: 4,
+                mainModelData: {},
+              },
+              local: {
+                lastUpdate: now,
+                lastSyncedUpdate: null,
+                lastUpdateAction: `Local edits (${conflicts.length} conflict(s))`,
+                metaRev: null,
+                revMap: {},
+                crossModelVersion: 4,
+              },
+              localUnsyncedOpsCount: conflicts.length,
+            },
+          },
+        )
+        .afterClosed(),
+    );
+    return res ?? false;
   }
 
   async reconnect(): Promise<void> {
@@ -625,29 +1775,52 @@ export class MetisWifiDialogComponent implements OnInit {
     this.status.set('Finding your Windows device…');
     try {
       const saved = this.workspaceHosts();
-      if (saved.length) {
-        const previous = localStorage.getItem(PAIR_ID);
-        const ordered = [...saved].sort(
-          (a, b) => Number(b.id === previous) - Number(a.id === previous),
-        );
-        for (const connection of ordered) {
-          let pairing: MetisWifiPairing;
-          try {
-            pairing = await wifi.reconnectWorkspaceHost({ id: connection.id });
-          } catch {
-            continue;
+      const scopedList = this.scopedHosts();
+      if (saved.length || scopedList.length) {
+        const prevFull = this.defaultFullHostId() || localStorage.getItem(PAIR_ID) || '';
+        const prevScoped = this.defaultTargetId();
+        const tryFull = async (): Promise<boolean> => {
+          const ordered = [...saved].sort(
+            (a, b) => Number(b.id === prevFull) - Number(a.id === prevFull),
+          );
+          for (const connection of ordered) {
+            let pairing: MetisWifiPairing;
+            try {
+              pairing = await wifi.reconnectWorkspaceHost({ id: connection.id });
+            } catch {
+              continue;
+            }
+            this.rememberDefaultFullHost(connection.id);
+            await this.configureAndSync(pairing, true);
+            return true;
           }
-          await this.configureAndSync(pairing, true);
-          return;
-        }
+          return false;
+        };
+        const tryScoped = async (): Promise<boolean> => {
+          const orderedScoped = [...scopedList].sort(
+            (a, b) =>
+              Number(b.scope?.targetId === prevScoped) -
+              Number(a.scope?.targetId === prevScoped),
+          );
+          for (const connection of orderedScoped) {
+            let scoped: ScopedWifiConnection;
+            try {
+              scoped = await this.scopedTransport.reconnectPhone(connection.id);
+            } catch {
+              continue;
+            }
+            await this.runScoped(scoped);
+            return true;
+          }
+          return false;
+        };
+        const found =
+          this.lastSyncKind() === 'scoped'
+            ? (await tryScoped()) || (await tryFull())
+            : (await tryFull()) || (await tryScoped());
+        if (found) return;
         this.status.set(
           'No paired PC was found. Open Wi-Fi Sync on a PC connected to this network.',
-        );
-        return;
-      }
-      if (this.scopedHosts().length) {
-        await this.runScoped(
-          await this.scopedTransport.reconnectPhone(this.scopedHosts()[0].id),
         );
         return;
       }
@@ -689,6 +1862,7 @@ export class MetisWifiDialogComponent implements OnInit {
     this.status.set('Connecting to the selected PC…');
     try {
       const pairing = await wifi.reconnectWorkspaceHost({ id });
+      this.rememberDefaultFullHost(id);
       await this.configureAndSync(pairing, true);
     } catch {
       this.status.set('Unable to connect. Open Wi-Fi Sync on the selected PC and retry.');

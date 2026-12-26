@@ -30,10 +30,14 @@ class PhoneRelay:
         self.offer_path = state / "scoped-offer.json"
         self.password = password
         self.profile = profile
+        self.targets_path = state / "targets.json"
         self.registration = json.loads(self.path.read_text()) if self.path.exists() else None
+        self.targets = json.loads(self.targets_path.read_text(encoding="utf-8")) if self.targets_path.exists() else {}
+        if not isinstance(self.targets, dict):
+            self.targets = {}
         self.requests = queue.Queue(maxsize=8)
         self.pending = {}
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.last_poll = 0.0
         # Existing restricted registrations predate independent DAV credentials.
         if self.registration and "scope" in self.registration and "targetPassword" not in self.registration:
@@ -43,6 +47,12 @@ class PhoneRelay:
         if self.registration and "scope" in self.registration and "bootstrapSource" not in self.registration:
             self.registration["bootstrapSource"] = "phone"
             self.save_registration(self.registration)
+        # Migrate any single legacy scoped registration into the multi-target registry.
+        if self.registration and "scope" in self.registration:
+            tid = self.registration["scope"]["targetId"]
+            if tid not in self.targets:
+                self.targets[tid] = dict(self.registration)
+                self.save_targets()
 
     def save_registration(self, registration):
         temporary = self.path.with_suffix(".tmp")
@@ -52,22 +62,86 @@ class PhoneRelay:
             os.fsync(output.fileno())
         temporary.replace(self.path)
 
+    def save_targets(self):
+        temporary = self.targets_path.with_suffix(".tmp")
+        with temporary.open("w", encoding="utf-8") as output:
+            json.dump(self.targets, output)
+            output.flush()
+            os.fsync(output.fileno())
+        temporary.replace(self.targets_path)
+
+    def _target_info(self, record, include_secrets=False, include_relay_secret=False):
+        scope = record["scope"]
+        info = {
+            "hubSupported": True,
+            "workspaceId": record["workspaceId"],
+            "encryptKey": record["encryptKey"],
+            "scope": scope,
+            "scopeReady": (
+                not record.get("revoked", False)
+                and ScopedMailbox(self.state, scope["targetId"], scope["revision"], "bootstrap").acknowledgement() is not None
+            ),
+            "scopeTransportSupported": True,
+            "bootstrapSource": record.get("bootstrapSource", "phone"),
+            "revoked": bool(record.get("revoked", False)),
+        }
+        if "previousScope" in record and record["previousScope"] is not None:
+            info["previousScope"] = record["previousScope"]
+        if include_secrets and not record.get("revoked", False):
+            info["password"] = record["targetPassword"]
+            info["relaySecret"] = record["relaySecret"]
+        if include_relay_secret and not record.get("revoked", False):
+            info["relaySecret"] = record["relaySecret"]
+        return info
+
+    def _find_target_by_relay_secret(self, environ, include_revoked=False):
+        auth = environ.get("HTTP_AUTHORIZATION", "")
+        if not auth.startswith("Bearer "):
+            return None
+        for record in self.targets.values():
+            if not include_revoked and record.get("revoked", False):
+                continue
+            if secrets.compare_digest(auth, "Bearer " + record["relaySecret"]):
+                return record
+        return None
+
+    def _find_target_by_password(self, environ):
+        auth = environ.get("HTTP_AUTHORIZATION", "")
+        if not auth.startswith("Basic "):
+            return None
+        for record in self.targets.values():
+            if record.get("revoked", False):
+                continue
+            expected = "Basic " + base64.b64encode(("metis:" + record["targetPassword"]).encode()).decode()
+            if secrets.compare_digest(auth, expected):
+                return record
+        return None
+
     def info(self):
-        if not self.registration:
-            info = {"hubSupported": True, "scopeTransportSupported": True}
+        with self.lock:
+            active_targets = [r for r in self.targets.values() if not r.get("revoked", False)]
+            if not self.registration:
+                info = {
+                    "hubSupported": True,
+                    "scopeTransportSupported": True,
+                    "targetsCount": len(active_targets),
+                }
+                if self.offer_path.exists():
+                    info["scopeOffer"] = json.loads(self.offer_path.read_text(encoding="utf-8"))
+                return info
+            if "scope" in self.registration:
+                info = self._target_info(self.registration, include_secrets=True)
+            else:
+                info = {
+                    "hubSupported": True,
+                    "workspaceId": self.registration["workspaceId"],
+                    "encryptKey": self.registration["encryptKey"],
+                    "scopeTransportSupported": True,
+                }
+            info["targetsCount"] = len(active_targets)
             if self.offer_path.exists():
                 info["scopeOffer"] = json.loads(self.offer_path.read_text(encoding="utf-8"))
             return info
-        info = {"hubSupported": True, "workspaceId": self.registration["workspaceId"],
-                "encryptKey": self.registration["encryptKey"]}
-        if "scope" in self.registration:
-            info["scope"] = self.registration["scope"]
-            scope = self.registration["scope"]
-            info["scopeReady"] = ScopedMailbox(self.state, scope["targetId"], scope["revision"], "bootstrap").acknowledgement() is not None
-            info["scopeTransportSupported"] = True
-            info["bootstrapSource"] = self.registration["bootstrapSource"]
-            info["password"] = self.registration["targetPassword"]
-        return info
 
     def basic_auth(self, environ):
         expected = "Basic " + base64.b64encode(("metis:" + self.password).encode()).decode()
@@ -128,41 +202,140 @@ class PhoneRelay:
                 return self.response(start_response, "400 Bad Request")
             registration["bootstrapSource"] = source
         with self.lock:
-            if self.registration is None and "scope" in registration:
-                offer = json.loads(self.offer_path.read_text(encoding="utf-8")) if self.offer_path.exists() else None
-                if offer:
-                    proposed = offer["scope"]
-                    scope = registration["scope"]
-                    if (registration["bootstrapSource"] != "pc" or scope["targetId"] != proposed["targetId"] or
-                            scope["revision"] != proposed["revision"] or not scope["projectIds"] or
-                            not set(scope["projectIds"]).issubset(proposed["projectIds"]) or scope["pluginIds"]):
-                        return self.response(start_response, "409 Conflict")
-                elif registration["bootstrapSource"] != "phone":
+            if "scope" in registration:
+                target_id = registration["scope"]["targetId"]
+                existing_target = self.targets.get(target_id)
+                if existing_target and existing_target.get("revoked", False):
                     return self.response(start_response, "409 Conflict")
-            elif self.registration is None and self.offer_path.exists():
+                if existing_target is None:
+                    # A new scoped target may register alongside existing scoped targets
+                    # in the same profile (or alongside an offer matching this targetId).
+                    offer = json.loads(self.offer_path.read_text(encoding="utf-8")) if self.offer_path.exists() else None
+                    if offer:
+                        proposed = offer["scope"]
+                        scope = registration["scope"]
+                        if (registration["bootstrapSource"] != "pc" or scope["targetId"] != proposed["targetId"] or
+                                scope["revision"] != proposed["revision"] or not scope["projectIds"] or
+                                not set(scope["projectIds"]).issubset(proposed["projectIds"]) or
+                                not set(scope["pluginIds"]).issubset(proposed["pluginIds"])):
+                            return self.response(start_response, "409 Conflict")
+                    elif registration["bootstrapSource"] != "phone":
+                        return self.response(start_response, "409 Conflict")
+                    registration["targetPassword"] = secrets.token_urlsafe(32)
+                    registration["encryptKey"] = secrets.token_urlsafe(32)
+                    registration["relaySecret"] = secrets.token_urlsafe(32)
+                    registration["revoked"] = False
+                    self.targets[target_id] = registration
+                    self.save_targets()
+                    if self.offer_path.exists():
+                        offer = json.loads(self.offer_path.read_text(encoding="utf-8"))
+                        if offer["scope"]["targetId"] == target_id:
+                            self.offer_path.unlink(missing_ok=True)
+                    if self.registration is None:
+                        self.save_registration(registration)
+                        self.registration = registration
+                else:
+                    # Idempotent retry for the same targetId must match credentials/scope.
+                    comparable = {
+                        k: v for k, v in existing_target.items()
+                        if k not in ("targetPassword", "previousScope", "revoked")
+                    }
+                    registration["encryptKey"] = existing_target["encryptKey"]
+                    registration["relaySecret"] = existing_target["relaySecret"]
+                    if comparable != registration:
+                        return self.response(start_response, "409 Conflict")
+                return self.response(
+                    start_response,
+                    "200 OK",
+                    self._target_info(self.targets[target_id], include_secrets=True, include_relay_secret=True),
+                )
+            # Full-profile workspace registration (unchanged single-workspace path)
+            if self.registration is None and self.offer_path.exists():
                 return self.response(start_response, "409 Conflict")
             existing = None if self.registration is None else {
                 key: value for key, value in self.registration.items() if key != "targetPassword"
             }
-            if existing and "scope" in existing and "scope" in registration:
-                # The host provisions the restricted target key; a caller-supplied
-                # full-profile key must never become the target's key.
-                registration["encryptKey"] = existing["encryptKey"]
-                registration["relaySecret"] = existing["relaySecret"]
             if existing is not None and existing != registration:
                 return self.response(start_response, "409 Conflict")
             if self.registration is None:
-                if "scope" in registration:
-                    registration["targetPassword"] = secrets.token_urlsafe(32)
-                    registration["encryptKey"] = secrets.token_urlsafe(32)
-                    registration["relaySecret"] = secrets.token_urlsafe(32)
                 self.save_registration(registration)
                 self.registration = registration
-        info = self.info()
-        if "scope" in self.registration:
-            # Only the authenticated provisioning client receives the relay secret.
-            info["relaySecret"] = self.registration["relaySecret"]
-        return self.response(start_response, "200 OK", info)
+        return self.response(start_response, "200 OK", self.info())
+
+    def revise(self, environ, start_response):
+        is_master = self.basic_auth(environ)
+        bearer_target = None if is_master else self._find_target_by_relay_secret(environ)
+        if not is_master and not bearer_target:
+            return self.response(start_response, "403 Forbidden")
+        body = json.loads(self.read_body(environ, 8192))
+        if not isinstance(body, dict):
+            return self.response(start_response, "400 Bad Request")
+        next_scope = normalize_scope(body.get("scope"))
+        if not next_scope["projectIds"]:
+            return self.response(start_response, "400 Bad Request")
+        with self.lock:
+            target_id = next_scope["targetId"]
+            # A paired target's Bearer token may only revise its own scope, never another target.
+            if bearer_target and bearer_target["scope"]["targetId"] != target_id:
+                return self.response(start_response, "403 Forbidden")
+            record = self.targets.get(target_id)
+            if not record or record.get("revoked", False):
+                return self.response(start_response, "409 Conflict")
+            current = record["scope"]
+            if next_scope == current:
+                return self.response(start_response, "200 OK", self._target_info(record, include_secrets=True))
+            if next_scope["revision"] != current["revision"] + 1:
+                return self.response(start_response, "409 Conflict")
+            for direction in ("bootstrap", "pc-to-phone", "phone-to-pc"):
+                if ScopedMailbox(self.state, current["targetId"], current["revision"], direction).message() is not None:
+                    return self.response(start_response, "409 Conflict")
+            updated = {**record, "previousScope": current, "scope": next_scope}
+            self.targets[target_id] = updated
+            self.save_targets()
+            if self.registration and "scope" in self.registration and self.registration["scope"]["targetId"] == target_id:
+                self.save_registration(updated)
+                self.registration = updated
+            return self.response(start_response, "200 OK", self._target_info(updated, include_secrets=is_master))
+
+    def list_targets(self, environ, start_response):
+        if not self.basic_auth(environ):
+            return self.response(start_response, "403 Forbidden")
+        with self.lock:
+            items = [
+                self._target_info(record, include_secrets=True)
+                for record in sorted(self.targets.values(), key=lambda r: r["scope"]["name"].casefold())
+            ]
+        return self.response(start_response, "200 OK", {"targets": items})
+
+    def revoke_target(self, environ, start_response):
+        if not self.basic_auth(environ):
+            return self.response(start_response, "403 Forbidden")
+        body = json.loads(self.read_body(environ, 4096))
+        target_id = body.get("targetId") if isinstance(body, dict) else None
+        if not isinstance(target_id, str) or not re.fullmatch(r"[a-f0-9]{32}", target_id):
+            return self.response(start_response, "400 Bad Request")
+        with self.lock:
+            record = self.targets.get(target_id)
+            if not record:
+                return self.response(start_response, "404 Not Found")
+            updated = {**record, "revoked": True}
+            self.targets[target_id] = updated
+            self.save_targets()
+            if self.registration and "scope" in self.registration and self.registration["scope"]["targetId"] == target_id:
+                self.save_registration(updated)
+                self.registration = updated
+            return self.response(start_response, "200 OK", self._target_info(updated))
+
+    def detach_workspace(self, environ, start_response):
+        if not self.basic_auth(environ):
+            return self.response(start_response, "403 Forbidden")
+        with self.lock:
+            if self.registration is not None and "scope" not in self.registration:
+                if self.path.exists():
+                    backup = self.state / f"phone-workspace.backup-{int(time.time())}.json"
+                    self.path.replace(backup)
+                self.registration = None
+        return self.response(start_response, "200 OK", self.info())
 
     def poll(self, environ, start_response):
         if not self.relay_auth(environ):
@@ -238,13 +411,30 @@ class PhoneRelay:
                 return self.scoped_delivery(environ, start_response)
             if path.startswith("/metis-relay/"):
                 if path == "/metis-relay/status":
-                    if self.basic_auth(environ) or self.target_auth(environ):
+                    if self.basic_auth(environ):
                         return self.response(start_response, "200 OK", self.info())
+                    target_by_pw = self._find_target_by_password(environ)
+                    if target_by_pw:
+                        return self.response(start_response, "200 OK", self._target_info(target_by_pw, include_secrets=True))
+                    if self.target_auth(environ):
+                        return self.response(start_response, "200 OK", self.info())
+                    target_by_bearer = self._find_target_by_relay_secret(environ, include_revoked=True)
+                    if target_by_bearer:
+                        if target_by_bearer.get("revoked", False):
+                            return self.response(start_response, "403 Forbidden", {"revoked": True})
+                        return self.response(start_response, "200 OK", self._target_info(target_by_bearer))
                     return self.response(start_response, "403 Forbidden")
                 if environ.get("REQUEST_METHOD") != "POST":
                     return self.response(start_response, "405 Method Not Allowed")
-                handler = {"/metis-relay/register": self.register, "/metis-relay/poll": self.poll,
-                           "/metis-relay/complete": self.complete}.get(path)
+                handler = {
+                    "/metis-relay/register": self.register,
+                    "/metis-relay/poll": self.poll,
+                    "/metis-relay/complete": self.complete,
+                    "/metis-relay/revise": self.revise,
+                    "/metis-relay/targets": self.list_targets,
+                    "/metis-relay/targets/revoke": self.revoke_target,
+                    "/metis-relay/detach-workspace": self.detach_workspace,
+                }.get(path)
                 return handler(environ, start_response) if handler else self.response(start_response, "404 Not Found")
             if path.startswith("/metis-hub/"):
                 workspace = path.split("/")[2]
@@ -273,7 +463,7 @@ class PhoneRelay:
             return self.response(start_response, "403 Forbidden")
         if method == "DELETE":
             with self.lock:
-                if self.registration is not None:
+                if self.registration is not None and "scope" not in self.registration:
                     return self.response(start_response, "409 Conflict")
                 self.offer_path.unlink(missing_ok=True)
             return self.response(start_response, "200 OK", {})
@@ -282,7 +472,7 @@ class PhoneRelay:
             return self.response(start_response, "400 Bad Request")
         scope = normalize_scope(body.get("scope"))
         projects = body.get("projects")
-        if not scope["projectIds"] or scope["pluginIds"] or not isinstance(projects, list):
+        if not scope["projectIds"] or not isinstance(projects, list):
             return self.response(start_response, "400 Bad Request")
         if any(not isinstance(item, dict) or not isinstance(item.get("id"), str) or not isinstance(item.get("title"), str) or len(item["title"]) > 256 for item in projects):
             return self.response(start_response, "400 Bad Request")
@@ -290,7 +480,9 @@ class PhoneRelay:
             return self.response(start_response, "400 Bad Request")
         offer = {"scope": scope, "projects": [{"id": item["id"], "title": item["title"]} for item in projects]}
         with self.lock:
-            if self.registration is not None:
+            if self.registration is not None and "scope" not in self.registration:
+                return self.response(start_response, "409 Conflict")
+            if scope["targetId"] in self.targets:
                 return self.response(start_response, "409 Conflict")
             temporary = self.offer_path.with_suffix(".tmp")
             with temporary.open("w", encoding="utf-8") as output:
@@ -302,18 +494,27 @@ class PhoneRelay:
 
     def scoped_delivery(self, environ, start_response):
         match = re.fullmatch(r"/metis-scoped/([a-f0-9]{32})/([1-9][0-9]{0,15})/(phone-to-pc|pc-to-phone|bootstrap)/(message|ack)", environ.get("PATH_INFO", ""))
-        if not match or not self.registration or "scope" not in self.registration:
+        if not match:
             return self.response(start_response, "404 Not Found")
         target, revision, direction, resource = match.groups()
-        scope = self.registration["scope"]
-        if target != scope["targetId"] or int(revision) != scope["revision"]:
+        with self.lock:
+            record = self.targets.get(target)
+        if not record or record.get("revoked", False) or "scope" not in record:
+            return self.response(start_response, "404 Not Found")
+        scope = record["scope"]
+        if int(revision) != scope["revision"]:
             return self.response(start_response, "404 Not Found")
         method = environ.get("REQUEST_METHOD")
         if method == "OPTIONS":
             return self.response(start_response, "200 OK")
-        phone_sends = direction == "phone-to-pc" or (direction == "bootstrap" and self.registration["bootstrapSource"] == "phone")
-        sender_auth = self.relay_auth if phone_sends else self.target_auth
-        receiver_auth = self.target_auth if phone_sends else self.relay_auth
+        phone_sends = direction == "phone-to-pc" or (direction == "bootstrap" and record.get("bootstrapSource", "phone") == "phone")
+        def _target_pw_ok(env):
+            expected = "Basic " + base64.b64encode(("metis:" + record["targetPassword"]).encode()).decode()
+            return secrets.compare_digest(env.get("HTTP_AUTHORIZATION", ""), expected)
+        def _target_relay_ok(env):
+            return secrets.compare_digest(env.get("HTTP_AUTHORIZATION", ""), "Bearer " + record["relaySecret"])
+        sender_auth = _target_relay_ok if phone_sends else _target_pw_ok
+        receiver_auth = _target_pw_ok if phone_sends else _target_relay_ok
         route = {("PUT", "message"): (sender_auth, "publish"),
                  ("GET", "message"): (receiver_auth, "message"),
                  ("POST", "ack"): (receiver_auth, "acknowledge"),

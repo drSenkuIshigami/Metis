@@ -11,15 +11,36 @@ import {
   planScopedTaskStructure,
   ScopedTaskStructureChange,
 } from './scoped-task-structure';
+import {
+  applyScopedArchiveTransition,
+  buildScopedArchiveTransition,
+  normalizeScopedArchiveTransition,
+  planScopedArchiveOperations,
+  ScopedArchiveTransition,
+  validateScopedArchiveTransition,
+} from './scoped-archive-transitions';
+import {
+  buildScopedPluginChanges,
+  planScopedPluginOperations,
+  ScopedPluginChangeBatch,
+} from './scoped-plugin-data';
+import {
+  buildCrossScopeMoves,
+  planCrossScopeMoveOperations,
+  ScopedCrossScopeMoves,
+  validateCrossScopeMoves,
+} from './scoped-cross-scope-moves';
 
 export interface ProjectSyncScope {
   targetId: string;
   revision: number;
   projectIds: readonly string[];
+  pluginIds?: readonly string[];
 }
 
 type ScopedEntity = 'task' | 'project' | 'note';
 type FieldValue = string | number | null;
+type ScopedValue = FieldValue;
 type EntityFields = Record<string, unknown>;
 
 interface ScopedFieldChange {
@@ -36,6 +57,9 @@ export interface ScopedProjectChangeBatch {
   sequence: number;
   changes: ScopedFieldChange[];
   taskStructure?: ScopedTaskStructureChange;
+  archiveTransition?: ScopedArchiveTransition;
+  pluginChanges?: ScopedPluginChangeBatch;
+  crossScopeMoves?: ScopedCrossScopeMoves;
 }
 
 export interface ScopedProjectCursor {
@@ -97,13 +121,94 @@ export const createScopedProjectChangeBatch = (
   ) {
     throw new Error('Invalid scoped delivery cursor');
   }
-  const base = projectSnapshotForScope(before, scope.projectIds);
-  const next = projectSnapshotForScope(after, scope.projectIds);
-  const taskStructure = buildScopedTaskStructure(
+  const pluginIds = scope.pluginIds ?? [];
+  const base = projectSnapshotForScope(before, scope.projectIds, pluginIds);
+  const next = projectSnapshotForScope(after, scope.projectIds, pluginIds);
+  const archiveTransition = buildScopedArchiveTransition(
     withDefaultModelSlices(before),
     withDefaultModelSlices(after),
     scope.projectIds,
   );
+  if (archiveTransition) normalizeScopedArchiveTransition(base, next, archiveTransition);
+  const pluginChanges = buildScopedPluginChanges(
+    withDefaultModelSlices(before),
+    withDefaultModelSlices(after),
+    pluginIds,
+  );
+  if (pluginChanges) {
+    base.pluginUserData = [];
+    next.pluginUserData = [];
+    base.pluginMetadata = [];
+    next.pluginMetadata = [];
+  }
+  const beforeFull = withDefaultModelSlices(before);
+  const afterFull = withDefaultModelSlices(after);
+  const rawMoves = archiveTransition
+    ? undefined
+    : buildCrossScopeMoves(beforeFull, afterFull, scope.projectIds);
+  // Keep multi-task parent/subtask tree crossings on the strict structural guard.
+  const crossScopeMoves =
+    rawMoves &&
+    [...rawMoves.exportedOut.map(({ id }) => id), ...rawMoves.importedIn.map(({ id }) => id)].every(
+      (id) =>
+        !beforeFull.task.entities[id]?.parentId &&
+        !(beforeFull.task.entities[id]?.subTaskIds?.length) &&
+        !afterFull.task.entities[id]?.parentId &&
+        !(afterFull.task.entities[id]?.subTaskIds?.length),
+    )
+      ? rawMoves
+      : undefined;
+  const moveNormalizedBefore = crossScopeMoves ? structuredClone(beforeFull) : beforeFull;
+  const moveNormalizedAfter = crossScopeMoves ? structuredClone(afterFull) : afterFull;
+  if (crossScopeMoves) {
+    const exportedIds = new Set(crossScopeMoves.exportedOut.map(({ id }) => id));
+    const importedIds = new Set(crossScopeMoves.importedIn.map(({ id }) => id));
+    for (const id of exportedIds) {
+      delete moveNormalizedBefore.task.entities[id];
+      delete base.task.entities[id];
+    }
+    moveNormalizedBefore.task.ids = moveNormalizedBefore.task.ids.filter((id) => !exportedIds.has(id));
+    base.task.ids = base.task.ids.filter((id) => !exportedIds.has(id));
+    for (const id of importedIds) {
+      delete moveNormalizedAfter.task.entities[id];
+      delete next.task.entities[id];
+    }
+    moveNormalizedAfter.task.ids = moveNormalizedAfter.task.ids.filter((id) => !importedIds.has(id));
+    next.task.ids = next.task.ids.filter((id) => !importedIds.has(id));
+    for (const state of [moveNormalizedBefore, base]) {
+      for (const project of Object.values(state.project.entities)) {
+        if (!project) continue;
+        state.project.entities[project.id] = {
+          ...project,
+          taskIds: project.taskIds.filter((id) => !exportedIds.has(id)),
+          backlogTaskIds: project.backlogTaskIds.filter((id) => !exportedIds.has(id)),
+        };
+      }
+    }
+    for (const state of [moveNormalizedAfter, next]) {
+      for (const project of Object.values(state.project.entities)) {
+        if (!project) continue;
+        state.project.entities[project.id] = {
+          ...project,
+          taskIds: project.taskIds.filter((id) => !importedIds.has(id)),
+          backlogTaskIds: project.backlogTaskIds.filter((id) => !importedIds.has(id)),
+        };
+      }
+    }
+    const baseMembership = projectSnapshotForScope(base, scope.projectIds, pluginIds);
+    const nextMembership = projectSnapshotForScope(next, scope.projectIds, pluginIds);
+    base.tag = baseMembership.tag;
+    base.section = baseMembership.section;
+    next.tag = nextMembership.tag;
+    next.section = nextMembership.section;
+  }
+  const taskStructure = archiveTransition
+    ? undefined
+    : buildScopedTaskStructure(
+        moveNormalizedBefore,
+        moveNormalizedAfter,
+        scope.projectIds,
+      );
   if (taskStructure) normalizeScopedTaskStructure(base, next, taskStructure);
   const changes: ScopedFieldChange[] = [];
   const entities = Object.keys(FIELDS) as ScopedEntity[];
@@ -165,8 +270,31 @@ export const createScopedProjectChangeBatch = (
     sequence: cursor.sequence + 1,
     changes,
     ...(taskStructure ? { taskStructure } : {}),
+    ...(archiveTransition ? { archiveTransition } : {}),
+    ...(pluginChanges ? { pluginChanges } : {}),
+    ...(crossScopeMoves ? { crossScopeMoves } : {}),
   };
 };
+
+export type ScopedConflictResolution = 'USE_LOCAL' | 'USE_REMOTE';
+
+export interface ScopedConflictItem {
+  entity: ScopedEntity;
+  id: string;
+  field: string;
+  base: ScopedValue;
+  local: ScopedValue;
+  remote: ScopedValue;
+}
+
+export class ScopedConflictError extends Error {
+  readonly conflicts: ScopedConflictItem[];
+  constructor(conflicts: ScopedConflictItem[]) {
+    super(`Concurrent scoped field conflict (${conflicts.length})`);
+    this.name = 'ScopedConflictError';
+    this.conflicts = conflicts;
+  }
+}
 
 /** Validate incoming changes against current authoritative project ownership and
  * prepare replay-compatible patches. The caller advances the cursor only after
@@ -179,6 +307,7 @@ export const planScopedProjectReconciliation = (
   clientId: string,
   vectorClock: VectorClock,
   timestamp: number,
+  conflictResolution?: ScopedConflictResolution,
 ): { operations: Operation[]; nextCursor: ScopedProjectCursor } => {
   if (
     !scopeMatches(scope, cursor) ||
@@ -191,26 +320,66 @@ export const planScopedProjectReconciliation = (
   ) {
     throw new Error('Invalid scoped delivery sequence or revision');
   }
-  const projected = projectSnapshotForScope(current, scope.projectIds);
-  const structuralPlan = batch.taskStructure
-    ? planScopedTaskStructure(
-        withDefaultModelSlices(current),
-        scope.projectIds,
-        batch.taskStructure,
+  const pluginIds = scope.pluginIds ?? [];
+  if (batch.archiveTransition) {
+    validateScopedArchiveTransition(batch.archiveTransition, scope.projectIds);
+  }
+  if (batch.crossScopeMoves) {
+    validateCrossScopeMoves(batch.crossScopeMoves, scope.projectIds);
+  }
+  const projected = projectSnapshotForScope(current, scope.projectIds, pluginIds);
+  const currentSlices = withDefaultModelSlices(current);
+  const pluginPlan = batch.pluginChanges
+    ? planScopedPluginOperations(
+        batch.pluginChanges,
+        pluginIds,
         clientId,
         vectorClock,
         timestamp,
       )
     : { operations: [], vectorClock };
+  const archiveOpsPlan = batch.archiveTransition
+    ? planScopedArchiveOperations(
+        currentSlices,
+        scope.projectIds,
+        batch.archiveTransition,
+        clientId,
+        pluginPlan.vectorClock,
+        timestamp,
+      )
+    : { operations: [], vectorClock: pluginPlan.vectorClock };
+  const crossMovePlan = batch.crossScopeMoves
+    ? planCrossScopeMoveOperations(
+        currentSlices,
+        scope.projectIds,
+        batch.crossScopeMoves,
+        clientId,
+        archiveOpsPlan.vectorClock,
+        timestamp,
+      )
+    : { operations: [], vectorClock: archiveOpsPlan.vectorClock };
+  const structuralPlan = batch.taskStructure
+    ? planScopedTaskStructure(
+        currentSlices,
+        scope.projectIds,
+        batch.taskStructure,
+        clientId,
+        crossMovePlan.vectorClock,
+        timestamp,
+      )
+    : { operations: [], vectorClock: crossMovePlan.vectorClock };
   const lifecycleIds = new Set([
     ...(batch.taskStructure?.deleted.map(({ id }) => id) ?? []),
     ...(batch.taskStructure?.created.map(({ id }) => id) ?? []),
+    ...(batch.crossScopeMoves?.exportedOut.map(({ id }) => id) ?? []),
+    ...(batch.crossScopeMoves?.importedIn.map(({ id }) => id) ?? []),
   ]);
   const patches = new Map<
     string,
     { entity: ScopedEntity; id: string; changes: EntityFields }
   >();
   const seen = new Set<string>();
+  const conflicts: ScopedConflictItem[] = [];
   for (const change of batch.changes) {
     if (
       !change ||
@@ -236,7 +405,20 @@ export const planScopedProjectReconciliation = (
     seen.add(fieldKey);
     const actual = fieldValue(entity[change.field]);
     if (actual === change.after) continue; // Retry after a durable write but before cursor commit.
-    if (actual !== change.before) throw new Error('Concurrent scoped field conflict');
+    if (actual !== change.before) {
+      if (conflictResolution === 'USE_LOCAL') continue;
+      if (conflictResolution !== 'USE_REMOTE') {
+        conflicts.push({
+          entity: change.entity,
+          id: change.id,
+          field: change.field,
+          base: change.before,
+          local: actual,
+          remote: change.after,
+        });
+        continue;
+      }
+    }
     const patch = patches.get(key) ?? {
       entity: change.entity,
       id: change.id,
@@ -245,6 +427,7 @@ export const planScopedProjectReconciliation = (
     patch.changes[change.field] = change.after === null ? undefined : change.after;
     patches.set(key, patch);
   }
+  if (conflicts.length) throw new ScopedConflictError(conflicts);
   let nextClock = structuralPlan.vectorClock;
   const operations = [...patches.values()].map((patch) => {
     nextClock = incrementVectorClock(nextClock, clientId);
@@ -261,7 +444,13 @@ export const planScopedProjectReconciliation = (
     );
   });
   return {
-    operations: [...structuralPlan.operations, ...operations],
+    operations: [
+      ...pluginPlan.operations,
+      ...archiveOpsPlan.operations,
+      ...crossMovePlan.operations,
+      ...structuralPlan.operations,
+      ...operations,
+    ],
     nextCursor: {
       targetId: scope.targetId,
       revision: scope.revision,
@@ -288,7 +477,68 @@ export const rebaseScopedProjection = (
     {},
     0,
   );
-  const data = projectSnapshotForScope(baseline, scope.projectIds);
+  const pluginIds = scope.pluginIds ?? [];
+  const data = projectSnapshotForScope(baseline, scope.projectIds, pluginIds);
+  if (batch.archiveTransition) {
+    const merged = applyScopedArchiveTransition(
+      data,
+      scope.projectIds,
+      batch.archiveTransition,
+    );
+    data.archiveYoung = merged.archiveYoung;
+    data.archiveOld = merged.archiveOld;
+    for (const id of merged.taskIdsRemoved) delete data.task.entities[id];
+    data.task.ids = data.task.ids.filter((id) => !!data.task.entities[id]);
+    for (const task of merged.tasksRestored) {
+      if (!data.task.entities[task.id]) {
+        data.task.entities[task.id] = task;
+        data.task.ids.push(task.id);
+      }
+    }
+  }
+  if (batch.crossScopeMoves) {
+    for (const { id, fromProjectId } of batch.crossScopeMoves.exportedOut) {
+      delete data.task.entities[id];
+      const project = data.project.entities[fromProjectId];
+      if (project) {
+        data.project.entities[fromProjectId] = {
+          ...project,
+          taskIds: project.taskIds.filter((taskId) => taskId !== id),
+          backlogTaskIds: project.backlogTaskIds.filter((taskId) => taskId !== id),
+        };
+      }
+    }
+    data.task.ids = data.task.ids.filter((id) => !!data.task.entities[id]);
+    for (const item of batch.crossScopeMoves.importedIn) {
+      if (!data.task.entities[item.id]) {
+        data.task.entities[item.id] = structuredClone(item.task);
+        data.task.ids.push(item.id);
+      }
+      const project = data.project.entities[item.toProjectId];
+      if (
+        project &&
+        !project.taskIds.includes(item.id) &&
+        !project.backlogTaskIds.includes(item.id)
+      ) {
+        data.project.entities[item.toProjectId] = {
+          ...project,
+          taskIds: [...project.taskIds, item.id],
+        };
+      }
+    }
+  }
+  if (batch.pluginChanges) {
+    const userData = new Map((data.pluginUserData ?? []).map((e) => [e.id, e]));
+    for (const id of batch.pluginChanges.userDataDeletes) userData.delete(id);
+    for (const entry of batch.pluginChanges.userDataUpserts)
+      userData.set(entry.id, structuredClone(entry));
+    data.pluginUserData = [...userData.values()];
+    const metadata = new Map((data.pluginMetadata ?? []).map((e) => [e.id, e]));
+    for (const id of batch.pluginChanges.metadataDeletes) metadata.delete(id);
+    for (const entry of batch.pluginChanges.metadataUpserts)
+      metadata.set(entry.id, structuredClone(entry));
+    data.pluginMetadata = [...metadata.values()];
+  }
   if (batch.taskStructure) {
     const transition = batch.taskStructure;
     const previous = new Map(transition.before.tasks.map((task) => [task.id, task]));
@@ -310,6 +560,17 @@ export const rebaseScopedProjection = (
       };
       data.task.entities[task.id] = updated;
     }
+    for (const update of transition.parentTimeUpdates ?? []) {
+      const target = data.task.entities[update.id];
+      if (target) {
+        data.task.entities[update.id] = {
+          ...target,
+          timeSpent: update.timeSpent,
+          timeEstimate: update.timeEstimate,
+          timeSpentOnDay: structuredClone(update.timeSpentOnDay),
+        };
+      }
+    }
     const previousProjects = new Map(
       transition.before.projects.map((project) => [project.id, project]),
     );
@@ -327,5 +588,5 @@ export const rebaseScopedProjection = (
     if (change.after === null) delete entity[change.field];
     else entity[change.field] = change.after;
   }
-  return projectSnapshotForScope(data, scope.projectIds);
+  return projectSnapshotForScope(data, scope.projectIds, pluginIds);
 };

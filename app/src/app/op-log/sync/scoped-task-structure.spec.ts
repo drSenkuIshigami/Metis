@@ -330,4 +330,95 @@ describe('Scoped structural task reconciliation', () => {
     };
     expect(() => plan(batch, concurrent)).toThrowError(/structure conflict/);
   });
+
+  it('reparents a tracked subtask with rolled-up parent time updates and no echo', () => {
+    const before = snapshot();
+    put(before, {
+      ...before.task.entities['child']!,
+      timeSpent: 3600000,
+      timeEstimate: 7200000,
+      timeSpentOnDay: { '2026-12-25': 3600000 },
+    });
+    put(before, {
+      ...before.task.entities['root']!,
+      timeSpent: 3600000,
+      timeEstimate: 3600000,
+      timeSpentOnDay: { '2026-12-25': 3600000 },
+    });
+    const after = structuredClone(before);
+    put(after, {
+      ...after.task.entities['root']!,
+      subTaskIds: [],
+      timeSpent: 0,
+      timeEstimate: 0,
+      timeSpentOnDay: {},
+    });
+    put(after, {
+      ...after.task.entities['other']!,
+      subTaskIds: ['child'],
+      timeSpent: 3600000,
+      timeEstimate: 3600000,
+      timeSpentOnDay: { '2026-12-25': 3600000 },
+    });
+    put(after, {
+      ...after.task.entities['child']!,
+      projectId: 'office',
+      parentId: 'other',
+    });
+    const batch = createScopedProjectChangeBatch(scope, cursor, before, after);
+    expect(batch.taskStructure?.parentTimeUpdates).toBeDefined();
+    const applied = apply(batch, before);
+    expect(applied.task.entities['root']?.timeSpent).toBe(0);
+    expect(applied.task.entities['other']?.timeSpent).toBe(3600000);
+    expect(applied.task.entities['other']?.timeEstimate).toBe(3600000);
+    const rebased = rebaseScopedProjection(scope, before, batch) as AppDataComplete;
+    const echo = createScopedProjectChangeBatch(scope, cursor, rebased, applied);
+    expect(echo.changes).toEqual([]);
+    expect(echo.taskStructure).toBeUndefined();
+  });
+
+  it('rejects reparenting when parent time disagrees with child rollup or deletes tracked child', () => {
+    const before = snapshot();
+    put(before, {
+      ...before.task.entities['child']!,
+      timeSpent: 1000,
+      timeEstimate: 2000,
+      timeSpentOnDay: { '2026-12-25': 1000 },
+    });
+    put(before, {
+      ...before.task.entities['root']!,
+      timeSpent: 1000,
+      timeEstimate: 1000,
+      timeSpentOnDay: { '2026-12-25': 1000 },
+    });
+    const badParent = structuredClone(before);
+    put(badParent, { ...badParent.task.entities['root']!, subTaskIds: [] });
+    put(badParent, {
+      ...badParent.task.entities['other']!,
+      subTaskIds: ['child'],
+      timeSpent: 9999,
+    });
+    put(badParent, {
+      ...badParent.task.entities['child']!,
+      projectId: 'office',
+      parentId: 'other',
+    });
+    expect(() =>
+      createScopedProjectChangeBatch(scope, cursor, before, badParent),
+    ).toThrowError(/parent time reconciliation/);
+
+    const deletedChild = structuredClone(before);
+    delete deletedChild.task.entities['child'];
+    deletedChild.task.ids = deletedChild.task.ids.filter((id) => id !== 'child');
+    put(deletedChild, {
+      ...deletedChild.task.entities['root']!,
+      subTaskIds: [],
+      timeSpent: 0,
+      timeEstimate: 0,
+      timeSpentOnDay: {},
+    });
+    expect(() =>
+      createScopedProjectChangeBatch(scope, cursor, before, deletedChild),
+    ).toThrowError(/parent time reconciliation/);
+  });
 });

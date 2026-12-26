@@ -641,10 +641,13 @@ describe('AddTaskBarStateService', () => {
       expect(service.inputTxt()).toBe('Test task');
       expect(service.state().tagIds.length).toBe(1);
 
-      service.resetAfterAdd();
+      service.resetAfterAdd(true);
 
       expect(service.state().attachments).toEqual([]);
       expect(service.inputTxt()).toBe('');
+      expect(service.state().tagIds).toEqual(['tag-1']);
+
+      service.resetAfterAdd(false);
       expect(service.state().tagIds).toEqual([]);
     });
 

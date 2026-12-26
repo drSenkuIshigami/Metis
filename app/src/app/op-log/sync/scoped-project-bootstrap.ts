@@ -25,6 +25,10 @@ import { TaskRepeatCfg } from '../../features/task-repeat-cfg/task-repeat-cfg.mo
 import { WorkContextType } from '../../features/work-context/work-context.model';
 import { ArchiveModel } from '../../features/time-tracking/time-tracking.model';
 import { isValidEntityId } from '../validation/is-valid-entity-id';
+import {
+  LegacyTaskReminder,
+  migrateLegacyTaskRemindersIntoTasks,
+} from '../../features/reminder/migrate-legacy-task-reminders.util';
 
 const isProject = createIs<Project>();
 const isTask = createIs<Task>();
@@ -66,17 +70,83 @@ const assertEntity = <T extends { id: string }>(
   return entity;
 };
 
+/** Migrate legacy TASK reminders in the selected scope onto task.remindAt.
+ * Modern Super Productivity stores task reminders directly on task fields and
+ * has no incremental reducer action for the legacy reminders[] array. */
+export const normalizeBootstrapReminders = (
+  scope: ProjectSyncScope,
+  snapshot: AppStateSnapshot,
+): AppDataComplete => {
+  const clone = structuredClone(withDefaultModelSlices(snapshot));
+  if (!Array.isArray(clone.reminders) || clone.reminders.length === 0) {
+    clone.reminders = [];
+    return clone;
+  }
+  const selected = new Set(scope.projectIds);
+  const selectedTaskIds = new Set(
+    Object.values(clone.task.entities)
+      .filter((task) => !!task && selected.has(task.projectId))
+      .map((task) => task!.id),
+  );
+  const selectedNoteIds = new Set(
+    Object.values(clone.note.entities)
+      .filter((note) => !!note && note.projectId !== null && selected.has(note.projectId))
+      .map((note) => note!.id),
+  );
+  const taskReminders: LegacyTaskReminder[] = [];
+  for (const reminder of clone.reminders as Array<Record<string, unknown>>) {
+    if (!reminder || typeof reminder !== 'object') {
+      throw new Error('Invalid reminder entry in initial project snapshot');
+    }
+    const type = reminder['type'];
+    const relatedId = reminder['relatedId'];
+    if (type === 'NOTE') {
+      if (typeof relatedId === 'string' && selectedNoteIds.has(relatedId)) {
+        throw new Error('Initial note reminder reconciliation is not supported');
+      }
+      continue;
+    }
+    if (
+      type === 'TASK' &&
+      typeof reminder['id'] === 'string' &&
+      typeof relatedId === 'string' &&
+      typeof reminder['remindAt'] === 'number'
+    ) {
+      if (selectedTaskIds.has(relatedId)) {
+        taskReminders.push({
+          id: reminder['id'],
+          type: 'TASK',
+          relatedId,
+          remindAt: reminder['remindAt'],
+        });
+      }
+      continue;
+    }
+    throw new Error('Invalid reminder entry in initial project snapshot');
+  }
+  if (taskReminders.length) {
+    migrateLegacyTaskRemindersIntoTasks(clone.task, taskReminders);
+  }
+  clone.reminders = [];
+  return clone;
+};
+
 /** The snapshot sent by one endpoint is the only initial source. Reject an
  * accidental full-profile upload or an incomplete selection before planning. */
 export const validateInitialProjection = (
   scope: ProjectSyncScope,
   snapshot: AppStateSnapshot,
 ): AppDataComplete => {
-  const projected = projectSnapshotForScope(snapshot, scope.projectIds);
+  const normalized = normalizeBootstrapReminders(scope, snapshot);
+  const projected = projectSnapshotForScope(
+    normalized,
+    scope.projectIds,
+    scope.pluginIds ?? [],
+  );
   if (
     !scope.projectIds.length ||
     projected.project.ids.length !== scope.projectIds.length ||
-    !same(projected, snapshot)
+    !same(projected, normalized)
   )
     throw new Error('Initial snapshot exceeds or does not contain the selected scope');
   validateScopedTaskSnapshot(projected, scope.projectIds);
@@ -111,8 +181,20 @@ export const initialProjectionMatches = (
   expected: AppStateSnapshot,
 ): boolean =>
   same(
-    comparable(projectSnapshotForScope(snapshot, scope.projectIds)),
-    comparable(projectSnapshotForScope(expected, scope.projectIds)),
+    comparable(
+      projectSnapshotForScope(
+        normalizeBootstrapReminders(scope, snapshot),
+        scope.projectIds,
+        scope.pluginIds ?? [],
+      ),
+    ),
+    comparable(
+      projectSnapshotForScope(
+        normalizeBootstrapReminders(scope, expected),
+        scope.projectIds,
+        scope.pluginIds ?? [],
+      ),
+    ),
   );
 
 const mergeArchive = (
@@ -163,13 +245,15 @@ export const planScopedProjectBootstrap = (
   timestamp: number,
 ): ScopedBootstrapPlan => {
   const source = validateInitialProjection(scope, snapshot);
-  const local = withDefaultModelSlices(current);
-  const localProjection = projectSnapshotForScope(current, scope.projectIds);
+  const local = normalizeBootstrapReminders(scope, current);
+  const localProjection = projectSnapshotForScope(
+    local,
+    scope.projectIds,
+    scope.pluginIds ?? [],
+  );
   const selected = new Set(scope.projectIds);
   const selectedTasks = new Set([...localProjection.task.ids, ...source.task.ids]);
   const selectedNotes = new Set([...localProjection.note.ids, ...source.note.ids]);
-  if (source.reminders.length || localProjection.reminders.length)
-    throw new Error('Initial reminder reconciliation is not supported');
   subset(localProjection.task.ids, source.task.ids);
   subset(localProjection.note.ids, source.note.ids);
   subset(
@@ -332,8 +416,7 @@ export const planScopedProjectBootstrap = (
       tag.taskIds,
     );
     const merged = selectedList(old?.taskIds ?? [], tag.taskIds, selectedTasks);
-    if (!same(old?.taskIds ?? [], merged) || tag.taskIds.length)
-      patch('TAG', id, { taskIds: merged });
+    if (!same(old?.taskIds ?? [], merged)) patch('TAG', id, { taskIds: merged });
   }
   for (const id of source.section.ids) {
     const section = assertEntity(source.section.entities[id], id, isSection);
@@ -370,13 +453,14 @@ export const planScopedProjectBootstrap = (
       source.note.todayOrder,
       selectedNotes,
     );
-    add(
-      'NOTE',
-      ActionType.NOTE_UPDATE_ORDER,
-      source.note.todayOrder[0],
-      { ids: order, activeContextType: WorkContextType.TAG, activeContextId: 'TODAY' },
-      OpType.Move,
-    );
+    if (!same(local.note.todayOrder, order))
+      add(
+        'NOTE',
+        ActionType.NOTE_UPDATE_ORDER,
+        source.note.todayOrder[0],
+        { ids: order, activeContextType: WorkContextType.TAG, activeContextId: 'TODAY' },
+        OpType.Move,
+      );
   }
   for (const [id, days] of Object.entries(source.timeTracking.project)) {
     for (const [date, data] of Object.entries(days)) {
@@ -401,6 +485,30 @@ export const planScopedProjectBootstrap = (
       source.archiveOld.task.entities[id]
     )
       throw new Error('Initial archive task identity collision');
+  for (const entry of source.pluginUserData ?? []) {
+    const existing = (local.pluginUserData ?? []).find((item) => item.id === entry.id);
+    if (existing) assertSame(existing, entry);
+    else
+      add(
+        'PLUGIN_USER_DATA',
+        ActionType.PLUGIN_UPSERT_USER_DATA,
+        entry.id,
+        { pluginUserData: entry },
+        OpType.Update,
+      );
+  }
+  for (const entry of source.pluginMetadata ?? []) {
+    const existing = (local.pluginMetadata ?? []).find((item) => item.id === entry.id);
+    if (existing) assertSame(existing, entry);
+    else
+      add(
+        'PLUGIN_METADATA',
+        ActionType.PLUGIN_UPSERT_METADATA,
+        entry.id,
+        { pluginMetadata: entry },
+        OpType.Update,
+      );
+  }
   for (const id of source.archiveOld.task.ids)
     if (local.task.entities[id] || local.archiveYoung.task.entities[id])
       throw new Error('Initial archive task identity collision');

@@ -176,6 +176,20 @@ describe('Scoped project bootstrap', () => {
     expect(() => plan(source(), current)).toThrowError(/conflicts/);
   });
 
+  it('emits no redundant operations when retried against an already-applied state', () => {
+    const incoming = source();
+    const current = receiver();
+    incoming.note.entities['note1'] = {
+      ...incoming.note.entities['note1']!,
+      isPinnedToToday: true,
+    };
+    incoming.note.todayOrder = ['note1'];
+    const applied = replay(current, plan(incoming, current));
+    expect(applied.note.todayOrder).toEqual(['note1']);
+    const retry = plan(incoming, applied);
+    expect(retry.operations).toEqual([]);
+  });
+
   it('merges selected archived records without deleting excluded archived records', () => {
     const incoming = source();
     const current = receiver();
@@ -198,5 +212,63 @@ describe('Scoped project bootstrap', () => {
     expect(result.archiveYoung.task.entities['oldWork']).toEqual(
       incoming.archiveYoung.task.entities['oldWork'],
     );
+  });
+
+  it('imports modern task.remindAt reminders during bootstrap', () => {
+    const incoming = source();
+    incoming.task.entities['root'] = {
+      ...incoming.task.entities['root']!,
+      remindAt: 1_700_000_000_000,
+      dueWithTime: 1_700_000_000_000,
+    };
+    const applied = replay(receiver(), plan(incoming, receiver()));
+    expect(applied.task.entities['root']?.remindAt).toBe(1_700_000_000_000);
+    expect(initialProjectionMatches(scope, applied, incoming)).toBeTrue();
+  });
+
+  it('migrates legacy TASK reminders into task.remindAt during bootstrap', () => {
+    const incoming = source();
+    incoming.task.entities['root'] = {
+      ...incoming.task.entities['root']!,
+      reminderId: 'rem-1',
+    };
+    incoming.reminders = [
+      {
+        id: 'rem-1',
+        type: 'TASK',
+        relatedId: 'root',
+        remindAt: 1_700_000_123_000,
+        title: 'Root reminder',
+      },
+    ];
+    const result = planScopedProjectBootstrap(
+      scope,
+      incoming,
+      receiver(),
+      'receiver',
+      {},
+      1,
+    );
+    const applied = replay(receiver(), result);
+    expect(applied.task.entities['root']?.remindAt).toBe(1_700_000_123_000);
+    expect(applied.task.entities['root']?.dueWithTime).toBe(1_700_000_123_000);
+    expect(applied.task.entities['root']?.reminderId).toBeUndefined();
+    expect(initialProjectionMatches(scope, applied, incoming)).toBeTrue();
+  });
+
+  it('rejects unmigratable legacy NOTE reminders during bootstrap', () => {
+    const incoming = source();
+    incoming.reminders = [
+      {
+        id: 'rem-note',
+        type: 'NOTE',
+        relatedId: 'note1',
+        remindAt: 1_700_000_123_000,
+        title: 'Note reminder',
+      },
+    ];
+    expect(() =>
+      planScopedProjectBootstrap(scope, incoming, receiver(), 'receiver', {}, 1),
+    ).toThrowError(/note reminder/i);
   });
 });

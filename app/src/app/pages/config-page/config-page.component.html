@@ -313,6 +313,30 @@
               }
             </section>
 
+            <section class="config-section sync-summary">
+              <div class="sync-summary__status">
+                <span class="sync-summary__provider">
+                  <mat-icon>wifi</mat-icon>
+                  Wi-Fi Sync &amp; Targets
+                </span>
+              </div>
+              <p class="sync-summary__intro">
+                Name paired devices, pick Full sync or selective projects &amp;
+                supported plugins per target, resolve conflicts, and choose which local
+                profiles participate in Wi-Fi sync.
+              </p>
+              <div class="sync-summary__actions">
+                <button
+                  (click)="openWifiSyncDialog()"
+                  mat-stroked-button
+                  type="button"
+                >
+                  <mat-icon>devices</mat-icon>
+                  Manage Wi-Fi Sync targets
+                </button>
+              </div>
+            </section>
+
             @for (section of globalImexFormCfg; track section.key) {
               <!-- Import/Export is the only section linked to with a highlight (first-run tip) -->
               <section

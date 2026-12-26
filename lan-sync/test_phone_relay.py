@@ -237,6 +237,191 @@ class PhoneRelayTest(unittest.TestCase):
         self.assertEqual(json.loads(request(endpoint + "/ack", "GET", sender)[2])["value"], ack)
         self.assertIsNone(json.loads(request(endpoint + "/message", "GET", receiver)[2])["value"])
 
+    def test_info_and_offer_cleanup_are_lock_safe(self):
+        folder = self.root / "lock-safe"
+        folder.mkdir()
+        relay = PhoneRelay(folder, self.password, "Work")
+        scope = {"targetId": self.workspace, "revision": 1, "name": "Work only",
+                 "projectIds": ["work"], "pluginIds": []}
+        offer = {"scope": scope, "projects": [{"id": "work", "title": "Work"}]}
+        self.assertEqual(self.call(relay, "/metis-scoped-setup", "POST", json.dumps(offer).encode())[0], "200 OK")
+        with relay.lock:
+            self.assertEqual(relay.info()["scopeOffer"]["scope"]["projectIds"], ["work"])
+        self.assertEqual(self.call(relay, "/metis-scoped-setup", "DELETE")[0], "200 OK")
+        self.assertNotIn("scopeOffer", relay.info())
+        registration = {**self.registration, "scope": scope}
+        with relay.lock:
+            status, _, body = self.call(relay, "/metis-relay/register", body=json.dumps(registration).encode())
+        self.assertEqual(status, "200 OK")
+        self.assertFalse(json.loads(body)["scopeReady"])
+        self.assertEqual(self.call(relay, "/metis-scoped-setup", "DELETE")[0], "200 OK")
+
+    def test_scope_revision_blocks_pending_and_revokes_old_revision(self):
+        folder = self.root / "revise-scope"
+        folder.mkdir()
+        relay = PhoneRelay(folder, self.password, "Work")
+        scope_v1 = {"targetId": self.workspace, "revision": 1, "name": "Work",
+                    "projectIds": ["work"], "pluginIds": []}
+        status, _, body = self.call(
+            relay, "/metis-relay/register",
+            body=json.dumps({**self.registration, "scope": scope_v1}).encode(),
+        )
+        self.assertEqual(status, "200 OK")
+        info = json.loads(body)
+        pc = "Basic " + base64.b64encode(("metis:" + info["password"]).encode()).decode()
+        phone = "Bearer " + info["relaySecret"]
+        ciphertext = base64.b64encode(b"encrypted pending delivery" * 3).decode()
+        msg = {"targetId": self.workspace, "revision": 1, "sequence": 1,
+               "messageId": hashlib.sha256(ciphertext.encode()).hexdigest(), "ciphertext": ciphertext}
+        ack = {k: v for k, v in msg.items() if k != "ciphertext"}
+        self.assertEqual(self.call(relay, f"/metis-scoped/{self.workspace}/1/pc-to-phone/message", "PUT", json.dumps(msg).encode(), auth=pc)[0], "200 OK")
+        scope_v2 = {**scope_v1, "revision": 2, "projectIds": ["team", "work"], "pluginIds": ["habits"]}
+        # Pending unacknowledged delivery blocks revision change
+        self.assertEqual(self.call(relay, "/metis-relay/revise", body=json.dumps({"scope": scope_v2}).encode())[0], "409 Conflict")
+        # Restricted PC credential cannot revise scope
+        self.assertEqual(self.call(relay, "/metis-relay/revise", body=json.dumps({"scope": scope_v2}).encode(), auth=pc)[0], "403 Forbidden")
+        # Acknowledge pending delivery, then advance revision
+        self.assertEqual(self.call(relay, f"/metis-scoped/{self.workspace}/1/pc-to-phone/ack", "POST", json.dumps(ack).encode(), auth=phone)[0], "200 OK")
+        # Non-sequential jump rejected
+        self.assertEqual(self.call(relay, "/metis-relay/revise", body=json.dumps({"scope": {**scope_v2, "revision": 3}}).encode())[0], "409 Conflict")
+        status, _, body = self.call(relay, "/metis-relay/revise", body=json.dumps({"scope": scope_v2}).encode())
+        self.assertEqual(status, "200 OK")
+        revised = json.loads(body)
+        self.assertEqual(revised["scope"], scope_v2)
+        self.assertFalse(revised["scopeReady"])
+        # Old revision route is immediately revoked; new revision route is active
+        self.assertEqual(self.call(relay, f"/metis-scoped/{self.workspace}/1/pc-to-phone/message", "GET", auth=phone)[0], "404 Not Found")
+        self.assertEqual(self.call(relay, f"/metis-scoped/{self.workspace}/2/pc-to-phone/message", "GET", auth=phone)[0], "200 OK")
+
+    def test_relay_auth_status_returns_scope_without_secrets(self):
+        folder = self.root / "status-bearer"
+        folder.mkdir()
+        relay = PhoneRelay(folder, self.password, "Work")
+        scope = {"targetId": self.workspace, "revision": 1, "name": "Work",
+                 "projectIds": ["work"], "pluginIds": []}
+        status, _, body = self.call(
+            relay, "/metis-relay/register",
+            body=json.dumps({**self.registration, "scope": scope}).encode(),
+        )
+        self.assertEqual(status, "200 OK")
+        phone = "Bearer " + json.loads(body)["relaySecret"]
+        st, _, status_body = self.call(relay, "/metis-relay/status", "GET", auth=phone)
+        self.assertEqual(st, "200 OK")
+        info = json.loads(status_body)
+        self.assertEqual(info["scope"], scope)
+        self.assertNotIn("password", info)
+        self.assertNotIn("relaySecret", info)
+
+    def test_multiple_scoped_targets_isolated_in_one_profile(self):
+        folder = self.root / "multi-targets"
+        folder.mkdir()
+        relay = PhoneRelay(folder, self.password, "Work")
+        id_a = "1" * 32
+        id_b = "2" * 32
+        scope_a = {"targetId": id_a, "revision": 1, "name": "Work Laptop", "projectIds": ["work"], "pluginIds": []}
+        scope_b = {"targetId": id_b, "revision": 1, "name": "Personal Phone", "projectIds": ["personal", "work"], "pluginIds": ["habits"]}
+        reg_a = {**self.registration, "workspaceId": id_a, "scope": scope_a}
+        reg_b = {**self.registration, "workspaceId": id_b, "scope": scope_b}
+        st_a, _, body_a = self.call(relay, "/metis-relay/register", body=json.dumps(reg_a).encode())
+        st_b, _, body_b = self.call(relay, "/metis-relay/register", body=json.dumps(reg_b).encode())
+        self.assertEqual((st_a, st_b), ("200 OK", "200 OK"))
+        info_a, info_b = json.loads(body_a), json.loads(body_b)
+        self.assertNotEqual(info_a["password"], info_b["password"])
+        self.assertNotEqual(info_a["encryptKey"], info_b["encryptKey"])
+        self.assertNotEqual(info_a["relaySecret"], info_b["relaySecret"])
+        # Listing targets requires master auth and returns both
+        self.assertEqual(self.call(relay, "/metis-relay/targets", "POST", b"{}", auth="Bearer " + info_a["relaySecret"])[0], "403 Forbidden")
+        st_list, _, list_body = self.call(relay, "/metis-relay/targets", "POST", b"{}")
+        self.assertEqual(st_list, "200 OK")
+        listed = json.loads(list_body)["targets"]
+        self.assertEqual({t["scope"]["targetId"] for t in listed}, {id_a, id_b})
+        # Target A cannot read Target B's mailbox
+        bearer_a = "Bearer " + info_a["relaySecret"]
+        self.assertEqual(self.call(relay, f"/metis-scoped/{id_b}/1/pc-to-phone/message", "GET", auth=bearer_a)[0], "403 Forbidden")
+        # Bearer status returns ONLY that target's scope
+        st_sa, _, sa_body = self.call(relay, "/metis-relay/status", "GET", auth=bearer_a)
+        self.assertEqual(st_sa, "200 OK")
+        self.assertEqual(json.loads(sa_body)["scope"], scope_a)
+        self.assertNotIn("password", json.loads(sa_body))
+
+    def test_revise_records_previous_scope_multiple_revs_and_revoke(self):
+        folder = self.root / "revise-and-revoke"
+        folder.mkdir()
+        relay = PhoneRelay(folder, self.password, "Work")
+        id_a, id_b = "3" * 32, "4" * 32
+        s1 = {"targetId": id_a, "revision": 1, "name": "Laptop", "projectIds": ["team", "work"], "pluginIds": ["habits"]}
+        s2 = {**s1, "revision": 2, "projectIds": ["work"], "pluginIds": []}
+        s3 = {**s1, "revision": 3, "projectIds": ["team", "work"], "pluginIds": ["habits"]}
+        sb = {"targetId": id_b, "revision": 1, "name": "Tablet", "projectIds": ["work"], "pluginIds": []}
+        _, _, ba = self.call(relay, "/metis-relay/register", body=json.dumps({**self.registration, "workspaceId": id_a, "scope": s1}).encode())
+        _, _, bb = self.call(relay, "/metis-relay/register", body=json.dumps({**self.registration, "workspaceId": id_b, "scope": sb}).encode())
+        info_a, info_b = json.loads(ba), json.loads(bb)
+        bearer_a = "Bearer " + info_a["relaySecret"]
+        bearer_b = "Bearer " + info_b["relaySecret"]
+        self.assertEqual(self.call(relay, "/metis-relay/revise", body=json.dumps({"scope": s2}).encode())[0], "200 OK")
+        st_r3, _, body_r3 = self.call(relay, "/metis-relay/revise", body=json.dumps({"scope": s3}).encode())
+        self.assertEqual(st_r3, "200 OK")
+        r3 = json.loads(body_r3)
+        self.assertEqual(r3["previousScope"], s2)
+        self.assertEqual(r3["scope"], s3)
+        # Offline phone polling Bearer status sees rev 3 directly
+        st_sa, _, sa_body = self.call(relay, "/metis-relay/status", "GET", auth=bearer_a)
+        self.assertEqual(st_sa, "200 OK")
+        self.assertEqual(json.loads(sa_body)["scope"]["revision"], 3)
+        # Revoking Target A immediately blocks A while Target B stays active
+        self.assertEqual(self.call(relay, "/metis-relay/targets/revoke", body=json.dumps({"targetId": id_a}).encode())[0], "200 OK")
+        rev_st, _, rev_body = self.call(relay, "/metis-relay/status", "GET", auth=bearer_a)
+        self.assertEqual(rev_st, "403 Forbidden")
+        self.assertTrue(json.loads(rev_body)["revoked"])
+        self.assertEqual(self.call(relay, f"/metis-scoped/{id_a}/3/pc-to-phone/message", "GET", auth=bearer_a)[0], "404 Not Found")
+        self.assertEqual(self.call(relay, f"/metis-scoped/{id_b}/1/pc-to-phone/message", "GET", auth=bearer_b)[0], "200 OK")
+
+    def test_phone_bearer_can_revise_only_its_own_target_without_secrets(self):
+        folder = self.root / "phone-revise"
+        folder.mkdir()
+        relay = PhoneRelay(folder, self.password, "Work")
+        id_a, id_b = "6" * 32, "7" * 32
+        sa = {"targetId": id_a, "revision": 1, "name": "WorkPC", "projectIds": ["work"], "pluginIds": []}
+        sb = {"targetId": id_b, "revision": 1, "name": "Tablet", "projectIds": ["team"], "pluginIds": []}
+        _, _, ba = self.call(relay, "/metis-relay/register", body=json.dumps({**self.registration, "workspaceId": id_a, "scope": sa}).encode())
+        _, _, bb = self.call(relay, "/metis-relay/register", body=json.dumps({**self.registration, "workspaceId": id_b, "scope": sb}).encode())
+        bearer_a = "Bearer " + json.loads(ba)["relaySecret"]
+        # Target A can revise its own scope, receives no password/relaySecret back
+        sa2 = {**sa, "revision": 2, "projectIds": ["clients", "work"], "pluginIds": ["doc-mode"]}
+        st_ok, _, body_ok = self.call(relay, "/metis-relay/revise", body=json.dumps({"scope": sa2}).encode(), auth=bearer_a)
+        self.assertEqual(st_ok, "200 OK")
+        parsed = json.loads(body_ok)
+        self.assertEqual(parsed["scope"], sa2)
+        self.assertNotIn("password", parsed)
+        self.assertNotIn("relaySecret", parsed)
+        # Target A cannot revise Target B
+        sb2 = {**sb, "revision": 2, "projectIds": ["work"]}
+        self.assertEqual(self.call(relay, "/metis-relay/revise", body=json.dumps({"scope": sb2}).encode(), auth=bearer_a)[0], "403 Forbidden")
+
+    def test_detach_full_profile_workspace_enables_scoped_offers(self):
+        folder = self.root / "detach-workspace"
+        folder.mkdir()
+        relay = PhoneRelay(folder, self.password, "Work")
+        self.assertEqual(self.call(relay, "/metis-relay/register", body=json.dumps(self.registration).encode())[0], "200 OK")
+        offer = {
+            "scope": {"targetId": "5" * 32, "revision": 1, "name": "Phone", "projectIds": ["work"], "pluginIds": []},
+            "projects": [{"id": "work", "title": "Work"}],
+        }
+        # Full-profile workspace blocks scoped offers until detached
+        self.assertEqual(self.call(relay, "/metis-scoped-setup", body=json.dumps(offer).encode())[0], "409 Conflict")
+        # Unauthorized caller cannot detach
+        self.assertEqual(self.call(relay, "/metis-relay/detach-workspace", body=b"{}", auth="Bearer wrong")[0], "403 Forbidden")
+        # Master detaches and preserves a backup file
+        st, _, body = self.call(relay, "/metis-relay/detach-workspace", body=b"{}")
+        self.assertEqual(st, "200 OK")
+        info = json.loads(body)
+        self.assertNotIn("workspaceId", info)
+        self.assertTrue(info["scopeTransportSupported"])
+        self.assertFalse((folder / "phone-workspace.json").exists())
+        self.assertTrue(list(folder.glob("phone-workspace.backup-*.json")))
+        # Scoped offers now succeed
+        self.assertEqual(self.call(relay, "/metis-scoped-setup", body=json.dumps(offer).encode())[0], "200 OK")
+
     def test_two_hosts_forward_to_one_workspace_with_conditional_writes(self):
         home, office = self.register("home"), self.register("office")
         store = {}

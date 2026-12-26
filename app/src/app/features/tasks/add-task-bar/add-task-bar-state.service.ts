@@ -230,21 +230,32 @@ export class AddTaskBarStateService {
     }
   }
 
-  resetAfterAdd(): void {
-    // Only clear input text and tags, preserve project, date, and estimate
-    this._taskInputState.update((state) => ({
-      ...state,
-      tagIds: [],
-      tagIdsFromTxt: [],
-      newTagTitles: [],
-      cleanText: null,
-      attachments: [],
-      repeat: null,
-      deadlineDate: null,
-      deadlineTime: null,
-      deadlineRemindOption: null,
-      priority: null,
-    }));
+  resetAfterAdd(keepBatchOptions: boolean = true): void {
+    // Always clear one-off title/note/attachments and inline #tags typed in text.
+    // When adding multiple tasks in a batch, keep all explicitly picked option chips.
+    this._taskInputState.update((state) =>
+      keepBatchOptions
+        ? {
+            ...state,
+            tagIdsFromTxt: [],
+            newTagTitles: [],
+            cleanText: null,
+            attachments: [],
+          }
+        : {
+            ...state,
+            tagIds: [],
+            tagIdsFromTxt: [],
+            newTagTitles: [],
+            cleanText: null,
+            attachments: [],
+            repeat: null,
+            deadlineDate: null,
+            deadlineTime: null,
+            deadlineRemindOption: null,
+            priority: null,
+          },
+    );
     this.inputTxt.set('');
     this.syntaxHighlight.set(null);
     // Clear the note text but keep the panel expanded so consecutive

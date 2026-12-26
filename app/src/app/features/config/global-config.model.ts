@@ -95,6 +95,16 @@ export type TasksConfig = Readonly<{
    * older data lacks it; readers fall back to `'chevrons'` for missing/unknown.
    */
   priorityIconPreset?: string;
+  /** Keep selected chips (tags, priority, dates, estimate, repeat) while adding multiple tasks. */
+  isKeepAddTaskBarOptions?: boolean;
+  /** Default priority (1=Low, 2=Medium, 3=High) for newly opened add-task bar sessions. */
+  defaultTaskPriority?: 1 | 2 | 3 | null;
+  /** Default planned date for newly opened add-task bar sessions. */
+  defaultTaskDue?: 'none' | 'today' | 'tomorrow';
+  /** Default estimate in milliseconds for newly opened add-task bar sessions. */
+  defaultTaskEstimateMs?: number | null;
+  /** Comma-separated default tag titles applied when opening a new add-task bar session. */
+  defaultTaskTagTitles?: string;
 }>;
 
 export type ShortSyntaxConfig = Readonly<{

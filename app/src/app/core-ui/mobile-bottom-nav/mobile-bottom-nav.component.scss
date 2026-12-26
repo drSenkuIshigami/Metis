@@ -6,7 +6,8 @@
 
 .mobile-bottom-nav {
   position: fixed;
-  bottom: var(--bottom-nav-extra-offset);
+  bottom: var(--bottom-nav-extra-offset, 0px);
+  transform: translateZ(0);
   left: 0;
   right: 0;
   // Background fills the full height incl. the reserved system-bar area; the
@@ -189,4 +190,10 @@
   .mobile-bottom-nav.entrance {
     animation: none;
   }
+}
+
+:host-context(body.isNativeMobile.isKeyboardVisible) .mobile-bottom-nav,
+:host-context(body.isNativeMobile.isAndroidKeyboardShown) .mobile-bottom-nav,
+:host-context(body.isNativeMobile.isAddTaskBarOpen) .mobile-bottom-nav {
+  display: none !important;
 }

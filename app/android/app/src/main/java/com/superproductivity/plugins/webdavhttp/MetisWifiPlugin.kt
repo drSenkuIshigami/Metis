@@ -221,6 +221,32 @@ class MetisWifiPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun reviseScopedHost(call: PluginCall) {
+        GlobalScope.launch(Dispatchers.IO) {
+            try {
+                call.resolve(MetisPhoneWorkspace.reviseScopedOnHost(
+                    context,
+                    call.getString("id") ?: error("Missing host"),
+                    call.getObject("scope") ?: error("Missing scope"),
+                ))
+            } catch (e: Exception) { call.reject(e.message ?: "Unable to update target scope on PC.") }
+        }
+    }
+
+    @PluginMethod
+    fun acceptScopedRevision(call: PluginCall) {
+        GlobalScope.launch(Dispatchers.IO) {
+            try {
+                call.resolve(MetisPhoneWorkspace.acceptScopedRevision(
+                    context,
+                    call.getString("id") ?: error("Missing host"),
+                    call.getObject("scope") ?: error("Missing scope"),
+                ))
+            } catch (_: Exception) { call.reject("Unable to accept updated target scope.") }
+        }
+    }
+
+    @PluginMethod
     fun scopedDeliveryRequest(call: PluginCall) {
         GlobalScope.launch(Dispatchers.IO) {
             try { call.resolve(MetisPhoneWorkspace.scopedDeliveryRequest(context, call.data)) }

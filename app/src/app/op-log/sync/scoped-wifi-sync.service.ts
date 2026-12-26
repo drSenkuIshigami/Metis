@@ -1,6 +1,7 @@
 import { inject, Injectable, Injector } from '@angular/core';
 import { StateSnapshotService } from '../backup/state-snapshot.service';
 import { AppStateSnapshot } from '../core/types/backup.types';
+import { withDefaultModelSlices } from '../model/model-config';
 import {
   ScopedProjectDeliveryStoreService,
   ScopedDeliveryEnvelope,
@@ -12,6 +13,9 @@ import {
 import {
   createScopedProjectChangeBatch,
   planScopedProjectReconciliation,
+  ScopedConflictError,
+  ScopedConflictItem,
+  ScopedConflictResolution,
   ScopedProjectChangeBatch,
 } from './scoped-project-reconciliation';
 import { LockService } from './lock.service';
@@ -25,15 +29,23 @@ import { processDeferredActionsAfterRemoteApply } from './process-deferred-actio
 import { ArchiveDbAdapter } from '../../core/persistence/archive-db-adapter.service';
 import {
   initialProjectionMatches,
+  normalizeBootstrapReminders,
   planScopedProjectBootstrap,
   validateInitialProjection,
 } from './scoped-project-bootstrap';
 import { projectSnapshotForScope } from '../backup/project-snapshot-projection';
+import { planTargetScopeRemoval } from './scoped-scope-revision';
+import { applyScopedArchiveTransition } from './scoped-archive-transitions';
+
+export type ScopedConflictResolver = (
+  conflicts: ScopedConflictItem[],
+) => Promise<ScopedConflictResolution | false>;
 
 export interface ScopedWifiSyncResult {
   received: boolean;
   sent: boolean;
   awaitingAcknowledgement: boolean;
+  conflictKeptLocal?: number;
 }
 
 /** Sync a paired, already-reconciled target through its dedicated mailbox.
@@ -64,13 +76,16 @@ export class ScopedWifiSyncService {
         let envelope = state.bootstrapPending;
         if (!envelope) {
           await this._flush.flushPendingWrites();
-          const snapshot = projectSnapshotForScope(
+          const normalized = normalizeBootstrapReminders(
+            scope,
             await this._snapshots.getStateSnapshotForOperationLogAsync(),
+          );
+          const snapshot = projectSnapshotForScope(
+            normalized,
             scope.projectIds,
+            scope.pluginIds ?? [],
           );
           validateInitialProjection(scope, snapshot);
-          if (snapshot.reminders.length)
-            throw new Error('Initial reminder reconciliation is not supported');
           envelope = await this._journal.stageBootstrapSource(scope, snapshot, targetKey);
         }
         await this._transport.publish(connection, envelope, true);
@@ -142,6 +157,68 @@ export class ScopedWifiSyncService {
     });
   }
 
+  async assertCanReviseScope(connection: ScopedWifiConnection): Promise<void> {
+    return this._locks.request(this._lockName(connection), async () => {
+      const state = await this._journal.getState(connection.scope);
+      if (state.inbound.pending || state.outbound.pending || state.bootstrapPending) {
+        throw new Error('Cannot change scope while deliveries are pending');
+      }
+    });
+  }
+
+  async reviseScope(
+    connection: ScopedWifiConnection,
+    nextScope: ScopedWifiConnection['scope'],
+    applyRemovalOnTarget = false,
+  ): Promise<void> {
+    return this._locks.request(this._lockName(connection), async () => {
+      if (!nextScope.projectIds.length) {
+        throw new Error('Select at least one project for the revised scope');
+      }
+      const state = await this._journal.getState(connection.scope);
+      if (state.inbound.pending || state.outbound.pending || state.bootstrapPending) {
+        throw new Error('Cannot change scope while deliveries are pending');
+      }
+      if (applyRemovalOnTarget && connection.role === 'phone') {
+        await this._flush.flushPendingWrites();
+        const clientId = await this._clientIds.getOrGenerateClientId();
+        await this._locks.request(LOCK_NAMES.OPERATION_LOG, async () => {
+          const release = this._hydration.acquireApplyingRemoteOpsHold();
+          try {
+            await this._locks.request(LOCK_NAMES.TASK_ARCHIVE, async () => {
+              const clock = (await this._opLog.getVectorClock()) ?? {};
+              const current =
+                await this._snapshots.getStateSnapshotForOperationLogAsync();
+              const removal = planTargetScopeRemoval(
+                current,
+                connection.scope,
+                nextScope,
+                clientId,
+                clock,
+                Date.now(),
+              );
+              if (removal.operations.length) {
+                await this._remoteOps.applyNonConflictingOps(
+                  removal.operations,
+                  true,
+                  { skipDeferredActionDrain: true },
+                );
+              }
+              await this._archives.saveArchivesAtomic(
+                removal.archiveYoung,
+                removal.archiveOld,
+              );
+            });
+          } finally {
+            release();
+            await processDeferredActionsAfterRemoteApply(this._injector, true);
+          }
+        });
+      }
+      await this._journal.advanceRevision(connection.scope, nextScope);
+    });
+  }
+
   async establishBaseline(
     connection: ScopedWifiConnection,
     agreed: AppStateSnapshot,
@@ -151,7 +228,10 @@ export class ScopedWifiSyncService {
     );
   }
 
-  async sync(connection: ScopedWifiConnection): Promise<ScopedWifiSyncResult> {
+  async sync(
+    connection: ScopedWifiConnection,
+    onConflict?: ScopedConflictResolver,
+  ): Promise<ScopedWifiSyncResult> {
     return this._locks.request(this._lockName(connection), async () => {
       const { scope, targetKey } = connection;
       if (!(await this._journal.loadBaseline(scope, targetKey)))
@@ -159,6 +239,7 @@ export class ScopedWifiSyncService {
       let state = await this._journal.getState(scope);
       let sent = false;
       let received = false;
+      let conflictKeptLocal = 0;
       if (state.outbound.pending) {
         await this._send(connection, state.outbound.pending);
         sent = true;
@@ -170,7 +251,14 @@ export class ScopedWifiSyncService {
         const envelope = remote ?? state.inbound.pending!;
         const staged = await this._journal.stageInbound(scope, envelope, targetKey);
         if (staged.status === 'pending') {
-          await this._apply(connection, envelope, staged.batch, state.inbound.sequence);
+          const applied = await this._apply(
+            connection,
+            envelope,
+            staged.batch,
+            state.inbound.sequence,
+            onConflict,
+          );
+          conflictKeptLocal = applied.conflictKeptLocal;
           received = true;
         }
         // The journal is already committed when this request runs. If its reply
@@ -194,7 +282,13 @@ export class ScopedWifiSyncService {
           baseline,
           checkpoint,
         );
-        if (batch.changes.length || batch.taskStructure) {
+        if (
+          batch.changes.length ||
+          batch.taskStructure ||
+          batch.archiveTransition ||
+          batch.pluginChanges ||
+          batch.crossScopeMoves
+        ) {
           const envelope = await this._journal.stageOutbound(
             scope,
             batch,
@@ -206,7 +300,12 @@ export class ScopedWifiSyncService {
         }
       }
       state = await this._journal.getState(scope);
-      return { received, sent, awaitingAcknowledgement: !!state.outbound.pending };
+      return {
+        received,
+        sent,
+        awaitingAcknowledgement: !!state.outbound.pending,
+        ...(conflictKeptLocal ? { conflictKeptLocal } : {}),
+      };
     });
   }
 
@@ -226,30 +325,67 @@ export class ScopedWifiSyncService {
     envelope: ScopedDeliveryEnvelope,
     batch: ScopedProjectChangeBatch,
     sequence: number,
-  ): Promise<void> {
+    onConflict?: ScopedConflictResolver,
+  ): Promise<{ conflictKeptLocal: number }> {
     const { scope } = connection;
     const cursor = { targetId: scope.targetId, revision: scope.revision, sequence };
     await this._flush.flushPendingWrites();
     const clientId = await this._clientIds.getOrGenerateClientId();
-    await this._locks.request(LOCK_NAMES.OPERATION_LOG, async () => {
+    return this._locks.request(LOCK_NAMES.OPERATION_LOG, async () => {
       const release = this._hydration.acquireApplyingRemoteOpsHold();
       try {
         const clock = (await this._opLog.getVectorClock()) ?? {};
         const current = await this._snapshots.getStateSnapshotForOperationLogAsync();
-        const plan = planScopedProjectReconciliation(
-          scope,
-          cursor,
-          batch,
-          current,
-          clientId,
-          clock,
-          Date.now(),
-        );
+        let conflictResolution: ScopedConflictResolution | undefined;
+        let conflictKeptLocal = 0;
+        let plan: ReturnType<typeof planScopedProjectReconciliation>;
+        try {
+          plan = planScopedProjectReconciliation(
+            scope,
+            cursor,
+            batch,
+            current,
+            clientId,
+            clock,
+            Date.now(),
+          );
+        } catch (error) {
+          if (!(error instanceof ScopedConflictError) || !onConflict) throw error;
+          const choice = await onConflict(error.conflicts);
+          if (!choice) {
+            throw new Error('Sync cancelled to resolve conflict later.');
+          }
+          conflictResolution = choice;
+          if (choice === 'USE_LOCAL') conflictKeptLocal = error.conflicts.length;
+          plan = planScopedProjectReconciliation(
+            scope,
+            cursor,
+            batch,
+            current,
+            clientId,
+            clock,
+            Date.now(),
+            conflictResolution,
+          );
+        }
         const baselineUpdate = await this._journal.prepareInboundBaseline(
           scope,
           batch,
           connection.targetKey,
         );
+        if (batch.archiveTransition) {
+          await this._locks.request(LOCK_NAMES.TASK_ARCHIVE, async () => {
+            const merged = applyScopedArchiveTransition(
+              withDefaultModelSlices(current),
+              scope.projectIds,
+              batch.archiveTransition!,
+            );
+            await this._archives.saveArchivesAtomic(
+              merged.archiveYoung,
+              merged.archiveOld,
+            );
+          });
+        }
         if (plan.operations.length) {
           await this._remoteOps.applyNonConflictingOps(plan.operations, true, {
             skipDeferredActionDrain: true,
@@ -263,11 +399,13 @@ export class ScopedWifiSyncService {
             clientId,
             clock,
             Date.now(),
+            conflictResolution,
           );
           if (remaining.operations.length)
             throw new Error('Scoped delivery did not fully apply');
         }
         await this._journal.acknowledge(scope, 'inbound', envelope, baselineUpdate);
+        return { conflictKeptLocal };
       } finally {
         release();
         await processDeferredActionsAfterRemoteApply(this._injector, true);

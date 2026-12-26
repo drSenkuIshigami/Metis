@@ -60,16 +60,24 @@ const hash = async (value: string): Promise<string> => {
 };
 
 const fingerprint = async (scope: ProjectSyncScope): Promise<string> => {
+  const pluginIds = scope.pluginIds ?? [];
   if (
     !/^[a-f0-9]{32}$/.test(scope.targetId) ||
     !Number.isSafeInteger(scope.revision) ||
     scope.revision < 1 ||
     new Set(scope.projectIds).size !== scope.projectIds.length ||
-    scope.projectIds.some((id) => typeof id !== 'string' || !id.length)
+    scope.projectIds.some((id) => typeof id !== 'string' || !id.length) ||
+    new Set(pluginIds).size !== pluginIds.length ||
+    pluginIds.some((id) => typeof id !== 'string' || !id.length)
   ) {
     throw new Error('Invalid delivery scope');
   }
-  return hash(JSON.stringify([...scope.projectIds].sort()));
+  return hash(
+    JSON.stringify({
+      projectIds: [...scope.projectIds].sort(),
+      pluginIds: [...pluginIds].sort(),
+    }),
+  );
 };
 
 const assertScope = (scope: ProjectSyncScope, cursor: ScopedProjectCursor): void => {
@@ -111,7 +119,11 @@ export class ScopedProjectDeliveryStoreService implements OnDestroy {
     snapshot: AppStateSnapshot,
     targetKey: string,
   ): Promise<ScopedDeliveryEnvelope> {
-    const projected = projectSnapshotForScope(snapshot, scope.projectIds);
+    const projected = projectSnapshotForScope(
+      snapshot,
+      scope.projectIds,
+      scope.pluginIds ?? [],
+    );
     if (projected.project.ids.length !== scope.projectIds.length)
       throw new Error('Initial selection contains an unavailable project');
     const identity = { targetId: scope.targetId, revision: scope.revision, sequence: 1 };
@@ -413,7 +425,7 @@ export class ScopedProjectDeliveryStoreService implements OnDestroy {
     next: ProjectSyncScope,
   ): Promise<ScopedDeliveryState> {
     const nextFingerprint = await fingerprint(next);
-    if (previous.targetId !== next.targetId || next.revision !== previous.revision + 1)
+    if (previous.targetId !== next.targetId || next.revision <= previous.revision)
       throw new Error('Invalid scope revision transition');
     return this._update(
       previous,

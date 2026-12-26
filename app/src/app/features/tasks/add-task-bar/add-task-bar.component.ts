@@ -1,3 +1,4 @@
+import { getDbDateStr } from '../../../util/get-db-date-str';
 import {
   afterRenderEffect,
   AfterViewInit,
@@ -413,6 +414,7 @@ export class AddTaskBarComponent implements AfterViewInit, OnInit, OnDestroy {
     this._setProjectInitially();
     this._setTagInitially();
     this._setupDefaultDate();
+    this._applyTaskDefaults();
     this.applyViewPrefill();
     this._setupTextParsing();
     this._setupSuggestions();
@@ -483,6 +485,58 @@ export class AddTaskBarComponent implements AfterViewInit, OnInit, OnDestroy {
     }
     if (fields.deadlineDay) {
       this.stateService.updateDeadline(fields.deadlineDay);
+    }
+  }
+
+  private _applyTaskDefaults(): void {
+    if (this.isNoDefaults()) {
+      return;
+    }
+    const tasksCfg = this._globalConfigService.tasks();
+    if (!tasksCfg) {
+      return;
+    }
+    if (tasksCfg.defaultTaskPriority && !this.stateService.state().priority) {
+      this.stateService.updatePriority(tasksCfg.defaultTaskPriority);
+    }
+    if (tasksCfg.defaultTaskEstimateMs && !this.stateService.state().estimate) {
+      this.stateService.updateEstimate(tasksCfg.defaultTaskEstimateMs);
+    }
+    if (
+      (tasksCfg.defaultTaskDue === 'today' ||
+        tasksCfg.defaultTaskDue === 'tomorrow') &&
+      !this.stateService.state().date &&
+      !this.stateService.state().isDateExplicitlyCleared
+    ) {
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      const targetDate =
+        tasksCfg.defaultTaskDue === 'today' ? getDbDateStr() : getDbDateStr(tomorrow);
+      this.stateService.updateDate(targetDate);
+    }
+    const rawTags = tasksCfg.defaultTaskTagTitles?.trim();
+    if (rawTags) {
+      const wanted = new Set(
+        rawTags
+          .split(',')
+          .map((item) => item.trim().toLowerCase())
+          .filter(Boolean),
+      );
+      if (wanted.size > 0) {
+        this._tagService.tags$
+          .pipe(first(), takeUntilDestroyed(this._destroyRef))
+          .subscribe((tags) => {
+            const matchedIds = tags
+              .filter((tag) => wanted.has(tag.title.trim().toLowerCase()))
+              .map((tag) => tag.id);
+            if (matchedIds.length > 0) {
+              this._defaultTagIds = unique([...this._defaultTagIds, ...matchedIds]);
+              this.stateService.updateTagIds(
+                unique([...this.stateService.state().tagIds, ...matchedIds]),
+              );
+            }
+          });
+      }
     }
   }
 
@@ -1113,11 +1167,13 @@ export class AddTaskBarComponent implements AfterViewInit, OnInit, OnDestroy {
   }
 
   private _resetAfterAdd(): void {
-    this.stateService.resetAfterAdd();
-    if (this._defaultTagIds.length > 0) {
+    const keepBatchOptions =
+      this._globalConfigService.tasks()?.isKeepAddTaskBarOptions !== false;
+    this.stateService.resetAfterAdd(keepBatchOptions);
+    if (!keepBatchOptions && this._defaultTagIds.length > 0) {
       this.stateService.updateTagIds(this._defaultTagIds);
     }
-    // Reset parser state but don't reset project/date/estimate
+    // Reset parser state while keeping selected options for consecutive tasks
     this._parserService.resetPreviousResult();
   }
 

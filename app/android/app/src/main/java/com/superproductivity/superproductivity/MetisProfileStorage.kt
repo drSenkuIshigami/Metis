@@ -15,6 +15,9 @@ internal object MetisProfileStorage {
     @Volatile var switching = false
         private set
     private val validName = Regex("[A-Za-z0-9][A-Za-z0-9 _-]{0,39}")
+    private val reservedWindowsName = Regex("^(con|prn|aux|nul|com[1-9]|lpt[1-9])$", RegexOption.IGNORE_CASE)
+    private fun isValidProfileName(value: String): Boolean =
+        value == value.trim() && validName.matches(value) && !reservedWindowsName.matches(value)
     val supported: Boolean get() = Build.VERSION.SDK_INT >= 28
 
     private fun registry(context: Context) =
@@ -23,7 +26,7 @@ internal object MetisProfileStorage {
     fun initialize(context: Context) {
         if (!supported) return
         active = registry(context).getString("active", DEFAULT) ?: DEFAULT
-        check(validName.matches(active))
+        check(isValidProfileName(active))
         if (active != DEFAULT) WebView.setDataDirectorySuffix(name("webview"))
     }
 
@@ -33,16 +36,18 @@ internal object MetisProfileStorage {
     fun profiles(context: Context): List<String> {
         val values = JSONArray(registry(context).getString("names", "[]"))
         return listOf(DEFAULT) + (0 until values.length()).map { values.getString(it) }
-            .filter { validName.matches(it) && !it.equals(DEFAULT, ignoreCase = true) }
+            .filter { isValidProfileName(it) && !it.equals(DEFAULT, ignoreCase = true) }
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
     }
 
     fun status(context: Context): String = JSONObject().put("supported", supported)
         .put("active", active).put("profiles", JSONArray(profiles(context))).toString()
 
     fun resolve(context: Context, requested: String): String {
-        require(supported && validName.matches(requested))
+        val candidate = requested.trim()
+        require(supported && isValidProfileName(candidate))
         val names = profiles(context)
-        val selected = names.firstOrNull { it.equals(requested, ignoreCase = true) } ?: requested
+        val selected = names.firstOrNull { it.equals(candidate, ignoreCase = true) } ?: candidate
         val suffix = selected.replace(' ', '_').lowercase(java.util.Locale.ROOT)
         require(names.none { it != selected && it.replace(' ', '_').lowercase(java.util.Locale.ROOT) == suffix })
         return selected

@@ -544,6 +544,25 @@ export class GlobalThemeService {
     // mobile-web. iOS is handled entirely by IosKeyboardService above.
     if (IS_TOUCH_ONLY && !this._platformService.isIOS()) {
       this._initVisualViewportKeyboardTracking();
+      // Reset stale Android keyboard classes when returning to the app with no focused input.
+      const onVisibilityChange = (): void => {
+        if (this.document.visibilityState !== 'visible') return;
+        const active = this.document.activeElement as HTMLElement | null;
+        const isEditable =
+          !!active &&
+          (active.tagName === 'INPUT' ||
+            active.tagName === 'TEXTAREA' ||
+            active.isContentEditable);
+        if (!isEditable) {
+          this.document.body.classList.remove(BodyClass.isKeyboardVisible);
+          this.document.body.classList.remove(BodyClass.isAndroidKeyboardShown);
+          this.document.body.classList.add(BodyClass.isAndroidKeyboardHidden);
+        }
+      };
+      this.document.addEventListener('visibilitychange', onVisibilityChange);
+      this._destroyRef.onDestroy(() =>
+        this.document.removeEventListener('visibilitychange', onVisibilityChange),
+      );
     }
 
     // Use effect to reactively update animation class

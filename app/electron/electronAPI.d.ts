@@ -28,10 +28,20 @@ import {
   AssistantAccessState,
 } from './shared-with-frontend/assistant-access.model';
 import { JiraElectronApi } from './shared-with-frontend/jira-request.model';
-import { MetisWifiHost } from './shared-with-frontend/metis-wifi-sync.model';
+import {
+  MetisSyncTargetScope,
+  MetisSyncTargetSummary,
+  MetisWifiHost,
+} from './shared-with-frontend/metis-wifi-sync.model';
 
 export interface ElectronAPI {
   startMetisWifiHost(): Promise<MetisWifiHost>;
+  reviseMetisWifiScope(scope: MetisSyncTargetScope): Promise<MetisWifiHost>;
+  listMetisWifiTargets(): Promise<MetisSyncTargetSummary[]>;
+  revokeMetisWifiTarget(
+    targetId: string,
+  ): Promise<{ targetId: string; revoked: boolean }>;
+  detachMetisWifiWorkspace(): Promise<MetisWifiHost>;
   getMetisNetworkPolicy(): Promise<boolean>;
   getMetisCaptureProtection(): Promise<{ supported: boolean; enabled: boolean }>;
   setMetisCaptureProtection(

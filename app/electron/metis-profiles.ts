@@ -14,6 +14,7 @@ const selectionFile = join(directory, 'active-profile');
 const defaultProfile = 'Default';
 const validName = (name: unknown): name is string =>
   typeof name === 'string' &&
+  name === name.trim() &&
   /^[a-z0-9][a-z0-9 _-]{0,39}$/i.test(name) &&
   !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(name);
 let active = defaultProfile;
@@ -49,8 +50,14 @@ export const initMetisProfiles = (): void => {
     if (!supported) return { supported: false, active, profiles: [defaultProfile] };
     mkdirSync(directory, { recursive: true });
     const profiles = readdirSync(directory, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && validName(entry.name))
-      .map((entry) => entry.name);
+      .filter(
+        (entry) =>
+          entry.isDirectory() &&
+          validName(entry.name) &&
+          entry.name.toLowerCase() !== defaultProfile.toLowerCase(),
+      )
+      .map((entry) => entry.name)
+      .sort((a, b) => a.localeCompare(b));
     return { supported: true, active, profiles: [defaultProfile, ...profiles] };
   });
   ipcMain.handle('METIS_PROFILE_SWITCH', (event, requested: unknown) => {

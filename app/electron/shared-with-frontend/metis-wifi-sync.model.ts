@@ -1,14 +1,18 @@
 export interface MetisWifiPairing {
   v: 1;
   id: string;
+  label?: string;
   profile?: string;
   hubSupported?: boolean;
   workspaceId?: string;
   scope?: MetisSyncTargetScope;
+  previousScope?: MetisSyncTargetScope;
   scopeReady?: boolean;
   scopeTransportSupported?: boolean;
   scopeOffer?: MetisScopeOffer;
   bootstrapSource?: 'pc' | 'phone';
+  revoked?: boolean;
+  targetsCount?: number;
   url: string;
   userName: string;
   password: string;
@@ -23,6 +27,25 @@ export interface MetisSyncTargetScope {
   name: string;
   projectIds: string[];
   pluginIds: string[];
+}
+
+export interface MetisSyncTargetSummary {
+  workspaceId: string;
+  scope: MetisSyncTargetScope;
+  previousScope?: MetisSyncTargetScope;
+  scopeReady: boolean;
+  revoked: boolean;
+  bootstrapSource: 'pc' | 'phone';
+  password?: string;
+  relaySecret?: string;
+  encryptKey: string;
+}
+
+export interface MetisScopedHostSummary {
+  id: string;
+  label: string;
+  scope?: MetisSyncTargetScope;
+  bootstrapSource?: 'pc' | 'phone';
 }
 
 export interface MetisScopeOffer {

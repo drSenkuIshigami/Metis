@@ -5,13 +5,18 @@ import { request } from 'node:https';
 import { access, cp, readFile, rm, writeFile } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
-import { MetisWifiHost } from './shared-with-frontend/metis-wifi-sync.model';
+import {
+  MetisSyncTargetScope,
+  MetisSyncTargetSummary,
+  MetisWifiHost,
+} from './shared-with-frontend/metis-wifi-sync.model';
 import { getActiveMetisProfile } from './metis-profiles';
 
 let child: ChildProcess | undefined;
 let pending: Promise<MetisWifiHost> | undefined;
 let address: string | undefined;
 let host: MetisWifiHost | undefined;
+let masterPassword: string | undefined;
 let lastOrigin: string | undefined;
 
 const selectAddress = (): string => {
@@ -95,6 +100,7 @@ const spawnHost = async (nextAddress: string): Promise<MetisWifiHost> => {
     });
   }
   host = undefined;
+  masterPassword = undefined;
   address = nextAddress;
 
   const executable = await prepareHostExecutable();
@@ -139,6 +145,7 @@ const spawnHost = async (nextAddress: string): Promise<MetisWifiHost> => {
           throw new Error('Invalid Wi-Fi host response.');
         }
         host = result;
+        masterPassword = result.password;
         lastOrigin = new URL(result.url).origin;
         output = '';
         clearTimeout(timeout);
@@ -160,6 +167,7 @@ const spawnHost = async (nextAddress: string): Promise<MetisWifiHost> => {
       if (child === processHandle) {
         child = undefined;
         host = undefined;
+        masterPassword = undefined;
       }
       reject(new Error('The Wi-Fi host stopped.'));
     });
@@ -209,10 +217,13 @@ const refreshWorkspace = async (pairing: MetisWifiHost): Promise<MetisWifiHost> 
               | 'encryptKey'
               | 'password'
               | 'scope'
+              | 'previousScope'
               | 'scopeReady'
               | 'scopeTransportSupported'
               | 'scopeOffer'
               | 'bootstrapSource'
+              | 'revoked'
+              | 'targetsCount'
             >;
             if (
               status.workspaceId &&
@@ -236,10 +247,173 @@ const refreshWorkspace = async (pairing: MetisWifiHost): Promise<MetisWifiHost> 
   });
 };
 
+const postMasterJson = async <T>(
+  pairing: MetisWifiHost,
+  path: string,
+  body: unknown,
+  maxBytes = 65536,
+): Promise<T> => {
+  if (!masterPassword) throw new Error('Host master authorization unavailable.');
+  const url = new URL(path, pairing.url);
+  const ca = new X509Certificate(Buffer.from(pairing.ca, 'base64')).toString();
+  const payload = JSON.stringify(body ?? {});
+  return new Promise((resolve, reject) => {
+    const req = request(
+      url,
+      {
+        method: 'POST',
+        ca,
+        timeout: 10000,
+        headers: {
+          Authorization: `Basic ${Buffer.from(`metis:${masterPassword}`).toString('base64')}`,
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+        },
+      },
+      (response) => {
+        let raw = '';
+        response.setEncoding('utf8');
+        response.on('data', (chunk: string) => {
+          raw += chunk;
+          if (raw.length > maxBytes) req.destroy(new Error('Invalid host response.'));
+        });
+        response.on('end', () => {
+          try {
+            if (response.statusCode !== 200)
+              throw new Error(`Host request rejected (${response.statusCode}).`);
+            resolve(JSON.parse(raw) as T);
+          } catch (error) {
+            reject(error);
+          }
+        });
+      },
+    );
+    req.on('error', reject);
+    req.on('timeout', () => req.destroy(new Error('Wi-Fi host request timed out.')));
+    req.write(payload);
+    req.end();
+  });
+};
+
+const reviseScope = async (
+  pairing: MetisWifiHost,
+  nextScope: MetisSyncTargetScope,
+): Promise<MetisWifiHost> => {
+  if (
+    !nextScope ||
+    !/^[a-f0-9]{32}$/.test(nextScope.targetId) ||
+    !Number.isSafeInteger(nextScope.revision) ||
+    nextScope.revision < 2 ||
+    !Array.isArray(nextScope.projectIds) ||
+    !nextScope.projectIds.length ||
+    (pairing.scope &&
+      pairing.scope.targetId === nextScope.targetId &&
+      nextScope.revision !== pairing.scope.revision + 1)
+  ) {
+    throw new Error('Invalid scope revision transition.');
+  }
+  const status = await postMasterJson<Partial<MetisWifiHost>>(
+    pairing,
+    'metis-relay/revise',
+    { scope: nextScope },
+    8192,
+  );
+  if (!status.scope || status.scope.revision !== nextScope.revision)
+    throw new Error('Unexpected scope revision response.');
+  const updated = { ...pairing, ...status };
+  if (
+    host?.id === pairing.id &&
+    (!pairing.scope || pairing.scope.targetId === nextScope.targetId)
+  ) {
+    host = updated;
+  }
+  return updated;
+};
+
+const listTargets = async (
+  pairing: MetisWifiHost,
+): Promise<MetisSyncTargetSummary[]> => {
+  if (!pairing.hubSupported) return [];
+  const data = await postMasterJson<{ targets?: MetisSyncTargetSummary[] }>(
+    pairing,
+    'metis-relay/targets',
+    {},
+    256 * 1024,
+  );
+  return Array.isArray(data.targets) ? data.targets : [];
+};
+
+const revokeTarget = async (
+  pairing: MetisWifiHost,
+  targetId: string,
+): Promise<{ targetId: string; revoked: boolean }> => {
+  if (!/^[a-f0-9]{32}$/.test(targetId)) {
+    throw new Error('Invalid target identifier.');
+  }
+  await postMasterJson(pairing, 'metis-relay/targets/revoke', { targetId }, 8192);
+  if (host?.id === pairing.id && host.scope?.targetId === targetId) {
+    host = { ...host, revoked: true, scopeReady: false };
+  }
+  return { targetId, revoked: true };
+};
+
 export const initMetisWifiHost = (): void => {
   ipcMain.handle('METIS_WIFI_HOST', async (event) => {
     if (event.senderFrame !== event.sender.mainFrame) throw new Error('Invalid sender.');
     return refreshWorkspace(await startHost());
+  });
+  ipcMain.handle(
+    'METIS_WIFI_REVISE_SCOPE',
+    async (
+      event,
+      requestPayload:
+        | MetisSyncTargetScope
+        | { targetId: string; scope: MetisSyncTargetScope },
+    ) => {
+      if (event.senderFrame !== event.sender.mainFrame) throw new Error('Invalid sender.');
+      const nextScope =
+        'scope' in requestPayload ? requestPayload.scope : requestPayload;
+      if (
+        'targetId' in requestPayload &&
+        'scope' in requestPayload &&
+        requestPayload.targetId !== nextScope.targetId
+      ) {
+        throw new Error('Scope target mismatch.');
+      }
+      const current = await refreshWorkspace(await startHost());
+      return reviseScope(current, nextScope);
+    },
+  );
+  ipcMain.handle('METIS_WIFI_LIST_TARGETS', async (event) => {
+    if (event.senderFrame !== event.sender.mainFrame) throw new Error('Invalid sender.');
+    const current = await refreshWorkspace(await startHost());
+    return listTargets(current);
+  });
+  ipcMain.handle('METIS_WIFI_REVOKE_TARGET', async (event, targetId: string) => {
+    if (event.senderFrame !== event.sender.mainFrame) throw new Error('Invalid sender.');
+    const current = await refreshWorkspace(await startHost());
+    return revokeTarget(current, targetId);
+  });
+  ipcMain.handle('METIS_WIFI_DETACH_WORKSPACE', async (event) => {
+    if (event.senderFrame !== event.sender.mainFrame) throw new Error('Invalid sender.');
+    const current = await refreshWorkspace(await startHost());
+    const status = await postMasterJson<Partial<MetisWifiHost>>(
+      current,
+      'metis-relay/detach-workspace',
+      {},
+      8192,
+    );
+    const updated: MetisWifiHost = {
+      ...current,
+      ...status,
+      workspaceId: undefined,
+      scope: undefined,
+      previousScope: undefined,
+      scopeReady: undefined,
+      revoked: undefined,
+    };
+    if (host?.id === current.id) host = updated;
+    return updated;
   });
   app.on('before-quit', () => child?.kill());
 };
