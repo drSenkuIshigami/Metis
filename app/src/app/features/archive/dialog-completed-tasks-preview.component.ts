@@ -54,11 +54,18 @@ export const twoMonthsAgo = (now: Date): string => {
           type="date"
           #date
           [value]="cutoff()"
-          [max]="today"
+          [max]="tomorrow"
           [disabled]="busy()"
           (change)="cutoff.set(date.value)"
         />
       </label>
+      <button
+        mat-button
+        [disabled]="busy()"
+        (click)="cutoff.set(tomorrow)"
+      >
+        Include today
+      </button>
       @if (error()) {
         <p role="alert">{{ error() }}</p>
       }
@@ -71,8 +78,8 @@ export const twoMonthsAgo = (now: Date): string => {
         </p>
         @if (result.skipped) {
           <p>
-            {{ result.skipped }} skipped. Tasks linked to external issues, active tasks
-            and incomplete trees are protected.
+            {{ result.skipped }} skipped. Check for unfinished or newer subtasks, active
+            tracking, external issue links or missing task references.
           </p>
         }
         @if (count()) {
@@ -84,14 +91,17 @@ export const twoMonthsAgo = (now: Date): string => {
               <summary>{{ group.label }} ({{ group.tasks.length }})</summary>
               <ul>
                 @for (task of group.tasks; track task.id) {
-                  <li>{{ task.title }} · {{ dayOf(task.doneOn!) }}</li>
+                  <li>
+                    {{ task.title }} ·
+                    {{ task.doneOn ? dayOf(task.doneOn) : 'Completed with parent' }}
+                  </li>
                 }
               </ul>
             </details>
           }
         }
       } @else {
-        <p>Choose a date up to today.</p>
+        <p>Choose a date up to tomorrow.</p>
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
@@ -127,7 +137,7 @@ export class DialogCompletedTasksPreviewComponent implements OnInit {
       ? (this.snapshot()?.project.entities[this.projectId]?.title ?? this.projectId)
       : 'this profile',
   );
-  readonly today = getDbDateStr();
+  readonly tomorrow = getDbDateStr(new Date().setDate(new Date().getDate() + 1));
   readonly cutoff = signal(twoMonthsAgo(new Date()));
   readonly loading = signal(true);
   readonly error = signal('');
@@ -137,7 +147,7 @@ export class DialogCompletedTasksPreviewComponent implements OnInit {
     const day = this.cutoff();
     const timestamp = new Date(day + 'T00:00:00').getTime();
     const data = this.snapshot();
-    if (!data || !Number.isFinite(timestamp) || day > this.today) return null;
+    if (!data || !Number.isFinite(timestamp) || day > this.tomorrow) return null;
     const plan = planCompletedTaskCleanup(data, timestamp, this.projectId);
     return {
       ...plan,

@@ -36,6 +36,23 @@ describe('Completed task cleanup', () => {
     ).toEqual(['old', 'parent', 'child']);
   });
 
+  it('uses the completed root date for missing child timestamps but protects unfinished or later children', () => {
+    const data = withDefaultModelSlices({});
+    const parent = { ...old, id: 'parent', subTaskIds: ['child'] };
+    const child = { ...old, id: 'child', parentId: parent.id, doneOn: undefined };
+    data.task.entities = { parent, child };
+    const result = planCompletedTaskCleanup(data, 100, 'work');
+    expect(result.live).toEqual([parent, child]);
+    expect(result.skipped).toBe(0);
+    data.task.entities['child'] = { ...child, isDone: false };
+    expect(planCompletedTaskCleanup(data, 100, 'work').live).toEqual([]);
+    data.task.entities['child'] = { ...child, doneOn: 100 };
+    expect(planCompletedTaskCleanup(data, 100, 'work').live).toEqual([]);
+    data.task.entities = {};
+    data.archiveOld.task.entities = { parent, child };
+    expect(planCompletedTaskCleanup(data, 100, 'work').archived.length).toBe(2);
+  });
+
   it('requires confirmation and rechecks the preview before deleting', async () => {
     const snapshot = withDefaultModelSlices({});
     snapshot.task.entities = { old };

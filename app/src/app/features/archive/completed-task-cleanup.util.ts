@@ -33,12 +33,17 @@ export const planCompletedTaskCleanup = (
       }
     }
   }
-  const matches = (task: Task): boolean =>
-    (!projectId || task.projectId === projectId) &&
-    task.isDone &&
-    !!task.doneOn &&
-    Number.isFinite(task.doneOn) &&
-    task.doneOn < cutoff;
+  const matches = (task: Task, parentCompletion?: number): boolean => {
+    const completion = task.doneOn ?? parentCompletion;
+    return (
+      (!projectId || task.projectId === projectId) &&
+      task.isDone &&
+      !!completion &&
+      Number.isFinite(completion) &&
+      completion < cutoff
+    );
+  };
+  // Count tasks with a known completion date once, even if the tree is skipped.
   for (const task of tasks.values()) {
     if (matches(task)) result.skipped++;
   }
@@ -54,7 +59,7 @@ export const planCompletedTaskCleanup = (
       const task = tasks.get(id);
       if (
         !task ||
-        !matches(task) ||
+        !matches(task, root.doneOn) ||
         tree.has(id) ||
         duplicates.has(id) ||
         !task.projectId ||
@@ -85,7 +90,7 @@ export const planCompletedTaskCleanup = (
       if (tier) result.archived.push({ tier, task });
       else result.live.push(task);
     }
-    result.skipped -= tree.size;
+    result.skipped -= [...tree.values()].filter((task) => matches(task)).length;
   }
   return result;
 };

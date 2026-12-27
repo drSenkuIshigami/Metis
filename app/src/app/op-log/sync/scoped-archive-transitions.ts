@@ -164,7 +164,7 @@ export const buildScopedArchiveTransition = (
         });
       } else if (
         task.isDone &&
-        Number.isFinite(task.doneOn) &&
+        (Number.isFinite(task.doneOn) || (task.doneOn == null && !!task.parentId)) &&
         !after.task.entities[id] &&
         !after.archiveYoung.task.entities[id] &&
         !after.archiveOld.task.entities[id]
@@ -254,7 +254,8 @@ export const validateScopedArchiveTransition = (
     if (
       !TIERS.includes(entry.tier) ||
       !entry.task?.isDone ||
-      !Number.isFinite(entry.task.doneOn)
+      (!Number.isFinite(entry.task.doneOn) &&
+        !(entry.task.doneOn == null && entry.task.parentId))
     ) {
       throw new Error('Invalid archived task deletion');
     }
