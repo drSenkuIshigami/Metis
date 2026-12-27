@@ -39,7 +39,9 @@ export const initSystemIpc = (): void => {
     const result = await dialog.showSaveDialog(getWin(), {
       defaultPath: filename,
       filters: [
-        { name: 'JSON Files', extensions: ['json'] },
+        filename.toLowerCase().endsWith('.csv')
+          ? { name: 'CSV Files', extensions: ['csv'] }
+          : { name: 'JSON Files', extensions: ['json'] },
         { name: 'All Files', extensions: ['*'] },
       ],
     });

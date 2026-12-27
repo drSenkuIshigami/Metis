@@ -307,7 +307,9 @@ export const createScopedProjectChangeBatch = (
   }
   const beforeFull = withDefaultModelSlices(before);
   const afterFull = withDefaultModelSlices(after);
-  const crossScopeMoves = archiveTransition
+  const changesLiveMembership =
+    archiveTransition?.archived.length || archiveTransition?.restored.length;
+  const crossScopeMoves = changesLiveMembership
     ? undefined
     : buildCrossScopeMoves(beforeFull, afterFull, scope.projectIds);
   const moveNormalizedBefore = crossScopeMoves ? structuredClone(beforeFull) : beforeFull;
@@ -372,7 +374,7 @@ export const createScopedProjectChangeBatch = (
     next.tag = nextMembership.tag;
     next.section = nextMembership.section;
   }
-  const taskStructure = archiveTransition
+  const taskStructure = changesLiveMembership
     ? undefined
     : buildScopedTaskStructure(
         moveNormalizedBefore,
@@ -756,7 +758,8 @@ export const planScopedProjectReconciliation = (
         const refTask =
           batch.archiveTransition.archived[0]?.task ??
           batch.archiveTransition.restored[0]?.task ??
-          batch.archiveTransition.movedBetweenTiers[0]?.task;
+          batch.archiveTransition.movedBetweenTiers[0]?.task ??
+          batch.archiveTransition.deleted?.[0]?.task;
         const localEntity = refTask ? currentSlices.task.entities[refTask.id] : undefined;
         conflicts.push({
           entity: 'task',

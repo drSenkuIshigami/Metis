@@ -10,7 +10,10 @@ import { TaskArchiveService } from '../../features/archive/task-archive.service'
 import { Task, TaskWithSubTasks } from '../../features/tasks/task.model';
 import { ArchiveModel } from '../../features/archive/archive.model';
 import { TaskSharedActions } from '../../root-store/meta/task-shared.actions';
-import { flushYoungToOld } from '../../features/archive/store/archive.actions';
+import {
+  deleteCompletedFromArchive,
+  flushYoungToOld,
+} from '../../features/archive/store/archive.actions';
 import { deleteTag, deleteTags } from '../../features/tag/store/tag.actions';
 import { TimeTrackingService } from '../../features/time-tracking/time-tracking.service';
 import { loadAllData } from '../../root-store/meta/load-all-data.action';
@@ -289,6 +292,36 @@ describe('ArchiveOperationHandler', () => {
   });
 
   describe('handleOperation', () => {
+    it('applies confirmed archive deletions locally and on replay, preserving other projects', async () => {
+      const work = {
+        ...createMockTaskWithSubTasks('work-task'),
+        projectId: 'work',
+        isDone: true,
+        doneOn: 1,
+      };
+      const personal = { ...work, id: 'private-task', projectId: 'personal' };
+      const young = createEmptyArchiveModel();
+      young.task.ids.push(work.id, personal.id);
+      young.task.entities[work.id] = work;
+      young.task.entities[personal.id] = personal;
+      mockArchiveDbAdapter.loadArchiveYoung.and.resolveTo(young);
+      const local = deleteCompletedFromArchive([{ tier: 'archiveOld', task: work }]);
+      await service.handleOperation(local);
+      const [nextYoung, nextOld] =
+        mockArchiveDbAdapter.saveArchivesAtomic.calls.mostRecent().args;
+      expect(nextYoung.task.ids).toEqual([personal.id]);
+      mockArchiveDbAdapter.loadArchiveYoung.and.resolveTo(nextYoung);
+      mockArchiveDbAdapter.loadArchiveOld.and.resolveTo(nextOld);
+      await service.handleOperation({
+        ...local,
+        meta: { ...local.meta, isRemote: true },
+      });
+      expect(mockArchiveDbAdapter.saveArchivesAtomic).toHaveBeenCalledWith(
+        nextYoung,
+        nextOld,
+      );
+    });
+
     it('replays a scoped archive transfer without moving unrelated tasks or duplicating retries', async () => {
       const work = { ...createMockTaskWithSubTasks('work-task'), projectId: 'work' };
       const personal = {

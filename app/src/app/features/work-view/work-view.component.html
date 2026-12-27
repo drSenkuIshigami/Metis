@@ -612,6 +612,24 @@
                 [isIconBefore]="true"
                 [isGroup]="true"
               >
+                @if (showCompletedMenu()) {
+                  <ng-container actions>
+                    <button mat-icon-button [matMenuTriggerFor]="completedMenu"
+                      aria-label="Completed task options" (click)="$event.stopPropagation()">
+                      <mat-icon>more_vert</mat-icon>
+                    </button>
+                    <mat-menu #completedMenu="matMenu">
+                      <button mat-menu-item (click)="exportCompletedTasks()">
+                        <mat-icon>download</mat-icon>
+                        Export completed tasks as CSV
+                      </button>
+                      <button mat-menu-item (click)="removeCompletedTasks()">
+                        <mat-icon>delete_sweep</mat-icon>
+                        Remove completed tasks
+                      </button>
+                    </mat-menu>
+                  </ng-container>
+                }
                 @if (isDoneListBuilt()) {
                   <task-list
                     class="tour-doneList"

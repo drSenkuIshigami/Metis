@@ -24,6 +24,7 @@ export interface ScopedArchiveTierMove {
 
 export interface ScopedArchiveTransition {
   archived: ScopedArchiveEntry[];
+  deleted?: ScopedArchiveEntry[];
   restored: ScopedArchiveEntry[];
   movedBetweenTiers: ScopedArchiveTierMove[];
 }
@@ -41,6 +42,7 @@ export const scopedArchiveOperation = (
   entityType: 'TASK',
   entityIds: [
     ...transition.archived,
+    ...(transition.deleted ?? []),
     ...transition.restored,
     ...transition.movedBetweenTiers,
   ].map(({ task }) => task.id),
@@ -104,6 +106,7 @@ export const buildScopedArchiveTransition = (
   const oldAfter = selectedTasksInTier(after.archiveOld, selected);
 
   const archived: ScopedArchiveEntry[] = [];
+  const deleted: ScopedArchiveEntry[] = [];
   const restored: ScopedArchiveEntry[] = [];
   const movedBetweenTiers: ScopedArchiveTierMove[] = [];
 
@@ -159,11 +162,24 @@ export const buildScopedArchiveTransition = (
           to: otherTier,
           task: structuredClone(nextTask),
         });
+      } else if (
+        task.isDone &&
+        Number.isFinite(task.doneOn) &&
+        !after.task.entities[id] &&
+        !after.archiveYoung.task.entities[id] &&
+        !after.archiveOld.task.entities[id]
+      ) {
+        deleted.push({ tier, task: structuredClone(task) });
       }
     }
   }
 
-  if (!archived.length && !restored.length && !movedBetweenTiers.length) {
+  if (
+    !archived.length &&
+    !restored.length &&
+    !movedBetweenTiers.length &&
+    !deleted.length
+  ) {
     return undefined;
   }
   const byId = <T extends { task: Task }>(a: T, b: T): number =>
@@ -171,7 +187,13 @@ export const buildScopedArchiveTransition = (
   archived.sort(byId);
   restored.sort(byId);
   movedBetweenTiers.sort(byId);
-  return { archived, restored, movedBetweenTiers };
+  deleted.sort(byId);
+  return {
+    archived,
+    restored,
+    movedBetweenTiers,
+    ...(deleted.length ? { deleted } : {}),
+  };
 };
 
 /** Strip accounted-for archive transitions from detached base/next snapshots so
@@ -190,6 +212,7 @@ export const normalizeScopedArchiveTransition = (
     delete base.task.entities[task.id];
     base.task.ids = base.task.ids.filter((value) => value !== task.id);
   }
+  for (const { tier, task } of transition.deleted ?? []) removeTask(base[tier], task.id);
   for (const { tier, task } of transition.restored) {
     removeTask(base[tier], task.id);
     delete next.task.entities[task.id];
@@ -225,6 +248,16 @@ export const validateScopedArchiveTransition = (
   };
   for (const entry of transition.archived) {
     if (!TIERS.includes(entry.tier)) throw new Error('Invalid archive tier');
+    check(entry.task);
+  }
+  for (const entry of transition.deleted ?? []) {
+    if (
+      !TIERS.includes(entry.tier) ||
+      !entry.task?.isDone ||
+      !Number.isFinite(entry.task.doneOn)
+    ) {
+      throw new Error('Invalid archived task deletion');
+    }
     check(entry.task);
   }
   for (const entry of transition.restored) {
@@ -301,6 +334,29 @@ export const applyScopedArchiveTransition = (
     if (!live) tasksRestored.push(structuredClone(task));
   }
 
+  const deletedIds = new Set((transition.deleted ?? []).map(({ task }) => task.id));
+  if (deletedIds.size) {
+    for (const model of [archiveYoung, archiveOld]) {
+      for (const task of Object.values(model.task.entities)) {
+        if (
+          task &&
+          !deletedIds.has(task.id) &&
+          (task.subTaskIds.some((id) => deletedIds.has(id)) ||
+            deletedIds.has(task.parentId ?? '') ||
+            deletedIds.has(task.archivedParentId ?? ''))
+        ) {
+          throw new Error('Concurrent scoped archive conflict with a surviving task');
+        }
+      }
+    }
+    for (const { task } of transition.deleted ?? []) {
+      if (current.task.entities[task.id])
+        throw new Error('Concurrent scoped archive conflict with a restored task');
+      // A local age-based flush may already have moved this task to the other tier.
+      remove(archiveYoung, task);
+      remove(archiveOld, task);
+    }
+  }
   for (const { from, to, task } of transition.movedBetweenTiers) {
     remove(models[from], task);
     upsert(models[to], task);

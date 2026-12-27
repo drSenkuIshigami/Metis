@@ -449,9 +449,16 @@ export const getHeadlineCol = (col: WorklogColTypes): string => {
 export const formatText = (
   headlineCols: string[],
   rows: (string | number | undefined)[][],
+  separator: ';' | ',' = ';',
 ): string => {
+  const encode = (value: string | number | undefined): string => {
+    const field = escapeCsvField(value);
+    return separator === ',' && field.includes(',') && !field.startsWith('"')
+      ? `"${field}"`
+      : field;
+  };
   let txt = '';
-  txt += headlineCols.map(escapeCsvField).join(';') + LINE_SEPARATOR;
-  txt += rows.map((cols) => cols.map(escapeCsvField).join(';')).join(LINE_SEPARATOR);
+  txt += headlineCols.map(encode).join(separator) + LINE_SEPARATOR;
+  txt += rows.map((cols) => cols.map(encode).join(separator)).join(LINE_SEPARATOR);
   return txt;
 };

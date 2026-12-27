@@ -44,6 +44,17 @@
       </button>
     }
 
+    @if (isDesktop && isForProject) {
+      <button mat-menu-item (click)="exportProjectCsv()">
+        <mat-icon>download</mat-icon>
+        <span>Export project as CSV</span>
+      </button>
+      <button mat-menu-item (click)="removeCompletedTasks()">
+        <mat-icon>delete_sweep</mat-icon>
+        <span>Remove completed tasks</span>
+      </button>
+    }
+
     <button
       (click)="shareTasksAsMarkdown()"
       mat-menu-item

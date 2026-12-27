@@ -22,6 +22,9 @@ import {
   viewChild,
 } from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
+import { IS_ELECTRON } from '../../app.constants';
+import { DialogCompletedTasksPreviewComponent } from '../archive/dialog-completed-tasks-preview.component';
+import { DialogTaskCsvExportComponent } from '../tasks/dialog-task-csv-export.component';
 import { MatMenuModule } from '@angular/material/menu';
 
 import { TaskService } from '../tasks/task.service';
@@ -850,6 +853,22 @@ export class WorkViewComponent implements OnInit, OnChanges, OnDestroy {
 
   resetBreakTimer(): void {
     this.takeABreakService.resetTimer();
+  }
+
+  readonly showCompletedMenu = computed(() => IS_ELECTRON && this.isProjectContext());
+
+  removeCompletedTasks(): void {
+    const projectId = this.workContextService.activeWorkContextId;
+    if (projectId)
+      this._matDialog.open(DialogCompletedTasksPreviewComponent, { data: { projectId } });
+  }
+
+  exportCompletedTasks(): void {
+    const projectId = this.workContextService.activeWorkContextId;
+    if (projectId)
+      this._matDialog.open(DialogTaskCsvExportComponent, {
+        data: { projectId, completedOnly: true },
+      });
   }
 
   async moveDoneToArchive(): Promise<void> {

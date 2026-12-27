@@ -1,6 +1,7 @@
 import { createAction } from '@ngrx/store';
 import { PersistentActionMeta } from '../../../op-log/core/persistent-action.interface';
-import { OpType } from '../../../op-log/core/operation.types';
+import { ActionType, OpType } from '../../../op-log/core/operation.types';
+import type { ScopedArchiveEntry } from '../../../op-log/sync/scoped-archive-transitions';
 
 /**
  * Non-persistent action dispatched after remote archive-affecting operations
@@ -55,6 +56,22 @@ export const compressArchive = createAction(
       isPersistent: true,
       entityType: 'ALL',
       opType: OpType.Batch,
+    } satisfies PersistentActionMeta,
+  }),
+);
+
+// Use the same archive operation for the confirmed local cleanup and remote replay.
+export const deleteCompletedFromArchive = createAction(
+  ActionType.ARCHIVE_SCOPED_TRANSFER,
+  (deleted: ScopedArchiveEntry[]) => ({
+    projectIds: [...new Set(deleted.map(({ task }) => task.projectId))],
+    transition: { archived: [], restored: [], movedBetweenTiers: [], deleted },
+    meta: {
+      isPersistent: true,
+      entityType: 'TASK',
+      entityIds: deleted.map(({ task }) => task.id),
+      opType: OpType.Batch,
+      isBulk: true,
     } satisfies PersistentActionMeta,
   }),
 );

@@ -69,6 +69,34 @@ describe('Scoped project reconciliation', () => {
     };
   };
 
+  it('round-trips mixed live and archived deletions without exporting excluded records', () => {
+    const before = snapshot();
+    before.task.entities['workTask'] = {
+      ...before.task.entities['workTask']!,
+      isDone: true,
+      doneOn: 1,
+    };
+    const archived = { ...before.task.entities['workTask']!, id: 'old' };
+    before.archiveOld.task.ids.push('old');
+    before.archiveOld.task.entities['old'] = archived;
+    const after = structuredClone(before);
+    after.task.ids = ['personalTask'];
+    delete after.task.entities['workTask'];
+    after.project.entities['work'] = { ...after.project.entities['work']!, taskIds: [] };
+    after.archiveOld.task.ids = [];
+    delete after.archiveOld.task.entities['old'];
+    const batch = createScopedProjectChangeBatch(scope, cursor, before, after);
+    expect(batch.taskStructure?.deleted.map((task) => task.id)).toEqual(['workTask']);
+    expect(batch.archiveTransition?.deleted?.map(({ task }) => task.id)).toEqual(['old']);
+    expect(JSON.stringify(batch)).not.toContain('personalTask');
+    const rebased = rebaseScopedProjection(scope, before, batch);
+    expect(rebased.task.entities['workTask']).toBeUndefined();
+    expect(rebased.archiveOld.task.entities['old']).toBeUndefined();
+    const next = createScopedProjectChangeBatch(scope, cursor, rebased, after);
+    expect(next.taskStructure).toBeUndefined();
+    expect(next.archiveTransition).toBeUndefined();
+  });
+
   it('only exports selected project changes and prepares a native patch', () => {
     const before = snapshot();
     const after = snapshot('Updated work', 'Private changed title');

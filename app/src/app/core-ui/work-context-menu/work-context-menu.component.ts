@@ -13,6 +13,9 @@ import { T } from 'src/app/t.const';
 import { TODAY_TAG } from '../../features/tag/tag.const';
 import { DialogConfirmComponent } from '../../ui/dialog-confirm/dialog-confirm.component';
 import { MatDialog } from '@angular/material/dialog';
+import { IS_ELECTRON } from '../../app.constants';
+import { DialogTaskCsvExportComponent } from '../../features/tasks/dialog-task-csv-export.component';
+import { DialogCompletedTasksPreviewComponent } from '../../features/archive/dialog-completed-tasks-preview.component';
 import { TagService } from '../../features/tag/tag.service';
 import { first, map } from 'rxjs/operators';
 import { WorkContextService } from '../../features/work-context/work-context.service';
@@ -451,6 +454,20 @@ export class WorkContextMenuComponent implements OnInit, OnChanges {
   }
 
   protected readonly INBOX_PROJECT = INBOX_PROJECT;
+
+  readonly isDesktop = IS_ELECTRON;
+
+  exportProjectCsv(): void {
+    this._matDialog.open(DialogTaskCsvExportComponent, {
+      data: { projectId: this.contextId, completedOnly: false },
+    });
+  }
+
+  removeCompletedTasks(): void {
+    this._matDialog.open(DialogCompletedTasksPreviewComponent, {
+      data: { projectId: this.contextId },
+    });
+  }
 
   async shareTasksAsMarkdown(): Promise<void> {
     const { status, markdown, contextTitle } =

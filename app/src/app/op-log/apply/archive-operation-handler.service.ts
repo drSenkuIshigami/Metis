@@ -268,7 +268,7 @@ export class ArchiveOperationHandler implements ArchiveSideEffectPort<Persistent
       transition: ScopedArchiveTransition;
     },
   ): Promise<void> {
-    if (!action.meta?.isRemote) return;
+    if (!action.meta?.isRemote && !action.transition.deleted?.length) return;
     await this._lockService.request(LOCK_NAMES.TASK_ARCHIVE, async () => {
       const archiveYoung =
         (await this._archiveDbAdapter.loadArchiveYoung()) ?? createEmptyArchiveModel();
