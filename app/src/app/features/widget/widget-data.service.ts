@@ -5,7 +5,10 @@ import { IS_ANDROID_WEB_VIEW } from '../../util/is-android-web-view';
 import { androidInterface } from '../android/android-interface';
 import { WidgetBridge } from './widget-bridge';
 import { WIDGET_DATA_KEY, WidgetData } from './widget-data.model';
-import { resolveRemoteCurrentTask, selectWidgetData } from './store/widget.selectors';
+import {
+  resolveRemoteCurrentTask,
+  selectEnrichedWidgetData,
+} from './store/widget.selectors';
 import { selectTaskEntities } from '../tasks/store/task.selectors';
 import { TrackingPresenceService } from '../tracking-presence/tracking-presence.service';
 import { Log } from '../../core/log';
@@ -56,7 +59,7 @@ export class WidgetDataService {
       }
       // Read inside the serialized section so a later trigger always writes a
       // state at least as fresh as the push before it.
-      const data = await firstValueFrom(this._store.select(selectWidgetData));
+      const data = await firstValueFrom(this._store.select(selectEnrichedWidgetData));
       // The selector only knows about local tracking; when nothing is tracked here,
       // fall back to the last-known remote tracking-presence session (SuperSync
       // only) so the widget can still say "tracking on <device>".

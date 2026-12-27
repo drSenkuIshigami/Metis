@@ -192,6 +192,16 @@
   }
 }
 
+// Keep the bottom navigation pinned in place while the Wi-Fi Sync dialog is open
+// so Android scroll-block / viewport recalculation never shifts it mid-frame.
+:host-context(html.cdk-global-scrollblock) .mobile-bottom-nav,
+:host-context(body.metis-wifi-dialog-open) .mobile-bottom-nav {
+  position: fixed !important;
+  bottom: var(--bottom-nav-extra-offset, 0px) !important;
+  transform: translate3d(0, 0, 0) !important;
+  transition: none !important;
+}
+
 :host-context(body.isNativeMobile.isKeyboardVisible) .mobile-bottom-nav,
 :host-context(body.isNativeMobile.isAndroidKeyboardShown) .mobile-bottom-nav,
 :host-context(body.isNativeMobile.isAddTaskBarOpen) .mobile-bottom-nav {

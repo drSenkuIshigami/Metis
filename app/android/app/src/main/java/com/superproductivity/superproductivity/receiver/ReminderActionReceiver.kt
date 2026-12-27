@@ -9,6 +9,8 @@ import com.superproductivity.superproductivity.service.ReminderAlarmStore
 import com.superproductivity.superproductivity.service.ReminderNotificationHelper
 import com.superproductivity.superproductivity.widget.ReminderDoneQueue
 import com.superproductivity.superproductivity.widget.ReminderSnoozeQueue
+import com.superproductivity.superproductivity.widget.TaskListWidgetProvider
+import com.superproductivity.superproductivity.widget.WidgetDoneQueue
 
 /**
  * Handles reminder snooze action in the background by simply rescheduling the alarm.
@@ -19,6 +21,7 @@ class ReminderActionReceiver : BroadcastReceiver() {
     companion object {
         const val TAG = "ReminderActionReceiver"
         const val ACTION_SNOOZE = "com.superproductivity.REMINDER_SNOOZE"
+        const val ACTION_SNOOZE_30M = "com.superproductivity.REMINDER_SNOOZE_30M"
         const val ACTION_SNOOZE_1H = "com.superproductivity.REMINDER_SNOOZE_1H"
         const val ACTION_DONE = "com.superproductivity.REMINDER_DONE"
         const val EXTRA_NOTIFICATION_ID = "notification_id"
@@ -30,6 +33,7 @@ class ReminderActionReceiver : BroadcastReceiver() {
         const val EXTRA_IS_ONGOING = "is_ongoing"
 
         const val SNOOZE_DURATION_MS = 10 * 60 * 1000L // 10 minutes
+        const val SNOOZE_DURATION_30M_MS = 30 * 60 * 1000L // 30 minutes
         const val SNOOZE_DURATION_1H_MS = 60 * 60 * 1000L // 1 hour
     }
 
@@ -55,6 +59,17 @@ class ReminderActionReceiver : BroadcastReceiver() {
 
                 // Reschedule alarm for 10 minutes from now
                 val newTriggerTime = System.currentTimeMillis() + SNOOZE_DURATION_MS
+                snooze(context, notificationId, reminderId, relatedId, title, reminderType, useAlarmStyle, isOngoing, newTriggerTime)
+            }
+
+            ACTION_SNOOZE_30M -> {
+                Log.d(TAG, "Snooze 30m: notificationId=$notificationId")
+
+                if (notificationId != -1) {
+                    NotificationManagerCompat.from(context).cancel(notificationId)
+                }
+
+                val newTriggerTime = System.currentTimeMillis() + SNOOZE_DURATION_30M_MS
                 snooze(context, notificationId, reminderId, relatedId, title, reminderType, useAlarmStyle, isOngoing, newTriggerTime)
             }
 
@@ -84,8 +99,14 @@ class ReminderActionReceiver : BroadcastReceiver() {
                     ReminderAlarmStore.remove(context, notificationId)
                 }
 
-                // Queue task ID for the frontend to pick up
+                // Queue task ID for the frontend and reflect immediately in home-screen widgets
                 ReminderDoneQueue.addTaskId(context, relatedId)
+                WidgetDoneQueue.setTarget(context, relatedId, true)
+                try {
+                    TaskListWidgetProvider.refreshAll(context)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to refresh widgets after reminder done", e)
+                }
             }
         }
     }

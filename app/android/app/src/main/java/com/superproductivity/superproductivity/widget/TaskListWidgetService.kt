@@ -4,7 +4,10 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Paint
 import android.util.Log
+import android.util.TypedValue
+import android.view.View
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
 import com.superproductivity.superproductivity.App
@@ -12,8 +15,6 @@ import com.superproductivity.superproductivity.R
 
 class TaskListWidgetService : RemoteViewsService() {
     override fun onGetViewFactory(intent: Intent): RemoteViewsFactory {
-        // One factory per widget instance: the adapter intent carries the widget id
-        // (and a Uri unique to it), and each instance may show a different source.
         return TaskListRemoteViewsFactory(
             applicationContext,
             intent.getIntExtra(
@@ -30,43 +31,49 @@ private class TaskListRemoteViewsFactory(
 ) : RemoteViewsService.RemoteViewsFactory {
 
     private var tasks: List<WidgetTask> = emptyList()
-
-    /** The project a row tap opens; null on a Today widget. */
+    private var config: WidgetConfig = WidgetConfig()
     private var projectIdToOpen: String? = null
+    private var snapshotDayStr: String? = null
 
     override fun onCreate() {}
 
     override fun onDataSetChanged() {
         projectIdToOpen = null
+        snapshotDayStr = null
         if (WidgetPrivacy.isHidden(context) || !WidgetProfileSelection.matchesActive(context, appWidgetId)) {
             tasks = emptyList()
             return
         }
+        config = WidgetConfigStore.load(context, appWidgetId)
         val snapshot = try {
             val json = (context.applicationContext as App).keyValStore
                 .get(WidgetData.KEYVAL_KEY, "{}")
-            val selectedProjectId = TaskListWidgetProvider.selectedProjectId(context, appWidgetId)
-            // Same check as the header, so rows and header fall back to Today together.
-            projectIdToOpen = selectedProjectId?.takeIf {
-                WidgetData.projectTitle(json, it) != null
+            snapshotDayStr = WidgetData.parseMeta(json, System.currentTimeMillis()).dayStr
+            if (config.sourceType == WidgetSourceType.PROJECT) {
+                projectIdToOpen = config.sourceId?.takeIf {
+                    WidgetData.projectTitle(json, it) != null
+                }
             }
-            WidgetData.parse(
-                json,
-                WidgetDoneQueue.peek(context),
-                projectIdToOpen,
-                WidgetDoneQueue.peekDoneTapTimes(context)
+            WidgetData.parseForConfig(
+                json = json,
+                pendingDoneTargets = WidgetDoneQueue.peek(context),
+                config = config,
+                doneTapTimes = WidgetDoneQueue.peekDoneTapTimes(context)
             )
         } catch (e: Exception) {
             Log.e(TAG, "Failed to parse widget data", e)
             emptyList()
         }
-        // Separate try: an unreadable inbox must not hide the snapshot's tasks.
         tasks = try {
-            WidgetData.withPendingCaptures(
-                snapshot,
-                CaptureInbox.forContext(context).pendingJson(),
-                projectIdToOpen
-            )
+            if (config.sourceType == WidgetSourceType.TODAY || config.sourceType == WidgetSourceType.PROJECT) {
+                WidgetData.withPendingCaptures(
+                    snapshot,
+                    CaptureInbox.forContext(context).pendingJson(),
+                    projectIdToOpen
+                )
+            } else {
+                snapshot
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to read pending quick adds", e)
             snapshot
@@ -77,7 +84,9 @@ private class TaskListRemoteViewsFactory(
         tasks = emptyList()
     }
 
-    override fun getCount(): Int = if (WidgetPrivacy.isHidden(context) || !WidgetProfileSelection.matchesActive(context, appWidgetId)) 0 else tasks.size
+    override fun getCount(): Int =
+        if (WidgetPrivacy.isHidden(context) || !WidgetProfileSelection.matchesActive(context, appWidgetId)) 0
+        else tasks.size
 
     override fun getViewAt(position: Int): RemoteViews {
         val rv = RemoteViews(context.packageName, R.layout.widget_task_row)
@@ -87,44 +96,84 @@ private class TaskListRemoteViewsFactory(
         }
 
         val task = tasks[position]
+        val palette = WidgetThemePalette.resolve(context, config)
+
         rv.setTextViewText(R.id.widget_task_title, task.title)
+        rv.setTextViewTextSize(R.id.widget_task_title, TypedValue.COMPLEX_UNIT_SP, config.fontSize.sp)
         rv.setTextColor(
             R.id.widget_task_title,
-            context.getColor(if (task.isDone) R.color.widget_ink_muted else R.color.widget_ink)
+            if (task.isDone) palette.inkMuted else palette.ink
         )
+        val paintFlags = if (task.isDone) {
+            Paint.ANTI_ALIAS_FLAG or Paint.STRIKE_THRU_TEXT_FLAG
+        } else {
+            Paint.ANTI_ALIAS_FLAG
+        }
+        rv.setInt(R.id.widget_task_title, "setPaintFlags", paintFlags)
+
         rv.setImageViewResource(
             R.id.widget_done_checkbox,
             if (task.isDone) R.drawable.ic_widget_check_done else R.drawable.ic_widget_check_outline
         )
-
-        // Project dot: tint with the project color, hide entirely for
-        // project-less tasks instead of showing a meaningless default color
-        val color = task.projectColor?.let {
-            try {
-                Color.parseColor(it)
-            } catch (e: Exception) {
-                null
-            }
+        val checkTint = when {
+            task.isDone -> palette.accent
+            task.priority == 3 -> Color.parseColor("#EF4444")
+            task.priority == 2 -> Color.parseColor("#F59E0B")
+            task.priority == 1 -> Color.parseColor("#3B82F6")
+            else -> palette.inkMuted
         }
-        if (color != null) {
-            rv.setViewVisibility(R.id.widget_project_dot, android.view.View.VISIBLE)
-            rv.setInt(R.id.widget_project_dot, "setColorFilter", color)
+        rv.setInt(R.id.widget_done_checkbox, "setColorFilter", checkTint)
+
+        val dueBadge = WidgetData.formatDueBadge(task, snapshotDayStr)
+        if (dueBadge != null) {
+            rv.setViewVisibility(R.id.widget_task_due, View.VISIBLE)
+            rv.setTextViewText(R.id.widget_task_due, dueBadge)
+            rv.setTextColor(
+                R.id.widget_task_due,
+                if (task.isOverdue) Color.parseColor("#EF4444") else palette.inkMuted
+            )
         } else {
-            rv.setViewVisibility(R.id.widget_project_dot, android.view.View.GONE)
+            rv.setViewVisibility(R.id.widget_task_due, View.GONE)
         }
 
-        // Checkbox toggles to the opposite of the DISPLAYED state; anywhere else
-        // on the row opens the widget's list in the app (its project, or Today).
-        // A pending quick add has no task to toggle yet, so its checkbox opens
-        // the list too, and the app imports the task there. The label names the
-        // task and the outcome: every row's checkbox would otherwise read the
-        // same to a screen reader.
+        val dotColor = task.projectColor?.let {
+            try { Color.parseColor(it) } catch (_: Exception) { null }
+        }
+        if (dotColor != null) {
+            rv.setViewVisibility(R.id.widget_project_dot, View.VISIBLE)
+            rv.setInt(R.id.widget_project_dot, "setColorFilter", dotColor)
+        } else {
+            rv.setViewVisibility(R.id.widget_project_dot, View.GONE)
+        }
+
         val openList = Intent().apply {
             putExtra(TaskListWidgetProvider.EXTRA_OPEN_APP, true)
             projectIdToOpen?.let {
                 putExtra(TaskListWidgetProvider.EXTRA_OPEN_PROJECT_ID, it)
             }
         }
+
+        if (config.showTrackingButton && !task.isDone && !task.isPending) {
+            rv.setViewVisibility(R.id.widget_task_track, View.VISIBLE)
+            rv.setImageViewResource(
+                R.id.widget_task_track,
+                if (task.isRunning) R.drawable.ic_pause else R.drawable.ic_stat_play
+            )
+            rv.setInt(
+                R.id.widget_task_track,
+                "setColorFilter",
+                if (task.isRunning) palette.accent else palette.inkMuted
+            )
+            val trackIntent = if (task.isRunning) {
+                Intent().putExtra(TaskListWidgetProvider.EXTRA_PAUSE_TRACKING, true)
+            } else {
+                Intent(openList).putExtra(TaskListWidgetProvider.EXTRA_OPEN_TASK_ID, task.id)
+            }
+            rv.setOnClickFillInIntent(R.id.widget_task_track, trackIntent)
+        } else {
+            rv.setViewVisibility(R.id.widget_task_track, View.GONE)
+        }
+
         val action = WidgetData.checkboxActionFor(task)
         rv.setOnClickFillInIntent(
             R.id.widget_done_checkbox,

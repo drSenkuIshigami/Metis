@@ -28,6 +28,25 @@ export interface WidgetTask {
    * add: there is no task to toggle, so its checkbox opens the app.
    */
   isPending?: true;
+  /** Optional YYYY-MM-DD due day (additive v:1 field). */
+  dueDay?: string;
+  /** Optional epoch ms due time (additive v:1 field). */
+  dueWithTime?: number;
+  /** True when dueDay/dueWithTime is earlier than today/now. */
+  isOverdue?: boolean;
+  /** Normalized priority: 1=low, 2=medium, 3=high. */
+  priority?: 1 | 2 | 3;
+  /** Optional tag IDs linked to the task (capped for payload size). */
+  tagIds?: string[];
+  /** True when this task is currently tracked locally. */
+  isRunning?: boolean;
+}
+
+export interface WidgetTag {
+  id: string;
+  title: string;
+  color?: string;
+  tasks: WidgetTask[];
 }
 
 /** What the device already knows about one day after the snapshot's own. */
@@ -127,4 +146,12 @@ export interface WidgetData {
    * before. An old persisted v:1 snapshot may lack this additive field.
    */
   nextDays: WidgetDay[];
+  /** Optional additive tag lists for tag-filtered widgets. */
+  tags?: WidgetTag[];
+  /** Optional additive map of tag colors for chip/dot rendering. */
+  tagColors?: { [tagId: string]: string };
+  /** Optional additive list of overdue open tasks across projects. */
+  overdueTasks?: WidgetTask[];
+  /** Optional additive list of open tasks across visible projects (capped). */
+  allOpenTasks?: WidgetTask[];
 }

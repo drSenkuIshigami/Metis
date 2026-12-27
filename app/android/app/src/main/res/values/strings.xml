@@ -80,4 +80,63 @@
   <string name="shortcut_add_task">New task</string>
   <string name="shortcut_today">Today</string>
   <string name="shortcut_inbox">Inbox</string>
+
+  <!-- Phase 1: Reliability checklist & optional LAN Wi-Fi relay service -->
+  <string name="reliability_title">Reliability Check</string>
+  <string name="reliability_back">Back</string>
+  <string name="reliability_section_checks">System permissions &amp; health</string>
+  <string name="reliability_section_preferences">Notification &amp; sync behavior</string>
+  <string name="reliability_status_ok">Configured</string>
+  <string name="reliability_open">Open</string>
+  <string name="reliability_enable">Enable</string>
+  <string name="reliability_allow">Allow</string>
+  <string name="reliability_notifications_title">Notifications</string>
+  <string name="reliability_notifications_desc">Required for reminders, tracking controls, and optional relay status.</string>
+  <string name="reliability_exact_alarms_title">Exact alarms</string>
+  <string name="reliability_exact_alarms_desc">Allows task reminders to fire on time instead of being delayed.</string>
+  <string name="reliability_battery_title">Battery optimization</string>
+  <string name="reliability_battery_desc">Exempt Metis so Android does not pause alarms or background sync.</string>
+  <string name="reliability_autostart_title">Autostart (%1$s)</string>
+  <string name="reliability_webview_title">Android WebView</string>
+  <string name="reliability_webview_unknown">WebView package could not be detected.</string>
+  <string name="reliability_sticky_title">Sticky reminders</string>
+  <string name="reliability_sticky_desc">Keep reminder notifications pinned until you tap Done or Snooze.</string>
+  <string name="reliability_snooze_30_title">Use 30m quick snooze</string>
+  <string name="reliability_snooze_30_desc">Changes the quick snooze notification button from 10m to 30m.</string>
+  <string name="reliability_wifi_relay_title">Keep Wi-Fi relay alive in background</string>
+  <string name="reliability_wifi_relay_desc">Opt-in: keeps a quiet notification so your PC can sync while Metis is backgrounded.</string>
+
+  <string name="wifi_relay_channel_name">Wi-Fi sync relay</string>
+  <string name="wifi_relay_channel_desc">Optional background relay keeping local LAN sync reachable.</string>
+  <string name="wifi_relay_notif_title">Wi-Fi Sync active</string>
+  <string name="wifi_relay_notif_text">Ready for paired PC sync</string>
+  <string name="wifi_relay_stop">Stop</string>
+
+  <!-- Phase 2: Configurable TickTick-style widgets -->
+  <string name="widget_source_overdue">Overdue</string>
+  <string name="widget_source_all">All open</string>
+  <string name="widget_cfg_source">Task list source</string>
+  <string name="widget_cfg_hide_done">Hide completed tasks</string>
+  <string name="widget_cfg_show_track">Show Play / Pause button on tasks</string>
+  <string name="widget_cfg_sort">Sort order</string>
+  <string name="widget_sort_default">Default order</string>
+  <string name="widget_sort_due">Due date</string>
+  <string name="widget_sort_priority">Priority</string>
+  <string name="widget_sort_title">Title (A–Z)</string>
+  <string name="widget_cfg_font_size">Font size</string>
+  <string name="widget_font_small">Small</string>
+  <string name="widget_font_normal">Normal</string>
+  <string name="widget_font_large">Large</string>
+  <string name="widget_cfg_theme">Theme</string>
+  <string name="widget_theme_system">Follow system</string>
+  <string name="widget_theme_light">Light</string>
+  <string name="widget_theme_dark">Dark</string>
+  <string name="widget_theme_dynamic">Material You (Android 12+)</string>
+  <string name="widget_cfg_opacity">Background opacity</string>
+  <string name="widget_cfg_opacity_pct">Background opacity (%1$d%%)</string>
+  <string name="widget_cfg_cancel">Cancel</string>
+  <string name="widget_cfg_save">Save</string>
+  <string name="widget_tracking_pause">Pause tracking</string>
+  <string name="widget_tracking_done">Mark tracked task done</string>
+  <string name="widget_task_track">Start or pause task timer</string>
 </resources>

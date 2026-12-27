@@ -7,6 +7,8 @@ import android.util.Log
 import com.superproductivity.superproductivity.service.BackgroundSyncCredentialStore
 import com.superproductivity.superproductivity.service.ReminderNotificationHelper
 import com.superproductivity.superproductivity.service.SyncReminderScheduler
+import com.superproductivity.superproductivity.widget.QuickCaptureWidgetProvider
+import com.superproductivity.superproductivity.widget.TaskListWidgetProvider
 
 /**
  * Re-registers all saved alarms after device reboot or app update.
@@ -30,6 +32,13 @@ class BootReceiver : BroadcastReceiver() {
 
         val count = ReminderNotificationHelper.rescheduleAllFromStore(context)
         Log.d(TAG, "Re-registered $count alarms")
+
+        try {
+            TaskListWidgetProvider.refreshAll(context)
+            QuickCaptureWidgetProvider.refreshAll(context)
+        } catch (e: Exception) {
+            Log.w(TAG, "Widget refresh after boot failed", e)
+        }
 
         // Re-schedule the background sync worker if credentials are configured.
         // Off the main thread: the first credential read opens the encrypted

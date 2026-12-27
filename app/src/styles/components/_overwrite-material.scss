@@ -207,6 +207,109 @@ body .mat-mdc-dialog-surface {
 // scrolls (the flex layout above). Three classes: enough to beat the global
 // 96vw cap, and still below the iOS keyboard rule, which keeps capping the
 // height to what the keyboard leaves.
+// Wi-Fi Sync dialog: smooth state-colored outer border, glow, and soft tint
+// (working = blue pulse, success = emerald, warning = amber, error = rose),
+// fading back to neutral after a few seconds once sync finishes.
+@keyframes metis-wifi-pulse-border {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 1px rgba(59, 130, 246, 0.55),
+      0 0 18px rgba(59, 130, 246, 0.28);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2px rgba(59, 130, 246, 0.85),
+      0 0 28px rgba(59, 130, 246, 0.45);
+  }
+}
+
+.cdk-overlay-pane.mat-mdc-dialog-panel.metis-wifi-dialog-panel {
+  max-height: calc(100dvh - 32px);
+
+  .mat-mdc-dialog-surface {
+    border: 2px solid transparent;
+    transition:
+      border-color 320ms ease,
+      box-shadow 450ms ease,
+      background-color 450ms ease;
+  }
+
+  &[data-sync-state='working'] .mat-mdc-dialog-surface {
+    border-color: rgba(59, 130, 246, 0.82);
+    animation: metis-wifi-pulse-border 1.6s ease-in-out infinite;
+  }
+
+  &[data-sync-state='success'] .mat-mdc-dialog-surface {
+    border-color: rgba(16, 185, 129, 0.9);
+    box-shadow:
+      0 0 0 1px rgba(16, 185, 129, 0.5),
+      0 0 28px rgba(16, 185, 129, 0.34);
+    background-image: linear-gradient(
+      180deg,
+      rgba(16, 185, 129, 0.08) 0%,
+      transparent 40%
+    );
+  }
+
+  &[data-sync-state='warning'] .mat-mdc-dialog-surface {
+    border-color: rgba(245, 158, 11, 0.92);
+    box-shadow:
+      0 0 0 1px rgba(245, 158, 11, 0.52),
+      0 0 28px rgba(245, 158, 11, 0.32);
+    background-image: linear-gradient(
+      180deg,
+      rgba(245, 158, 11, 0.09) 0%,
+      transparent 40%
+    );
+  }
+
+  &[data-sync-state='error'] .mat-mdc-dialog-surface {
+    border-color: rgba(239, 68, 68, 0.92);
+    box-shadow:
+      0 0 0 1px rgba(239, 68, 68, 0.52),
+      0 0 28px rgba(239, 68, 68, 0.34);
+    background-image: linear-gradient(
+      180deg,
+      rgba(239, 68, 68, 0.09) 0%,
+      transparent 40%
+    );
+  }
+
+  .metis-wifi-status-banner {
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--separator-color, rgba(128, 128, 128, 0.3));
+    transition:
+      border-color 300ms ease,
+      background-color 300ms ease;
+
+    &[data-sync-state='working'] {
+      border-color: rgba(59, 130, 246, 0.55);
+      background: rgba(59, 130, 246, 0.1);
+    }
+    &[data-sync-state='success'] {
+      border-color: rgba(16, 185, 129, 0.65);
+      background: rgba(16, 185, 129, 0.12);
+    }
+    &[data-sync-state='warning'] {
+      border-color: rgba(245, 158, 11, 0.65);
+      background: rgba(245, 158, 11, 0.12);
+    }
+    &[data-sync-state='error'] {
+      border-color: rgba(239, 68, 68, 0.65);
+      background: rgba(239, 68, 68, 0.12);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cdk-overlay-pane.mat-mdc-dialog-panel.metis-wifi-dialog-panel[data-sync-state='working']
+    .mat-mdc-dialog-surface {
+    animation: none;
+  }
+}
+
 .cdk-overlay-pane.mat-mdc-dialog-panel.fullscreen-xs-dialog {
   @include media-queries.mq(xs, max) {
     --mat-dialog-container-shape: 0;

@@ -12,6 +12,7 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
   <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
   <!--
     Android 11+ package visibility: without these the PackageManager fallback in
@@ -231,6 +232,21 @@
         android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
         android:value="focus_timer" />
     </service>
+
+    <service
+      android:name=".service.MetisWifiRelayService"
+      android:enabled="true"
+      android:exported="false"
+      android:foregroundServiceType="specialUse">
+      <property
+        android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+        android:value="lan_sync_relay" />
+    </service>
+
+    <activity
+      android:name=".ReliabilityCheckActivity"
+      android:exported="false"
+      android:theme="@style/AppTheme.NoActionBar" />
 
     <receiver
       android:name=".receiver.ReminderAlarmReceiver"

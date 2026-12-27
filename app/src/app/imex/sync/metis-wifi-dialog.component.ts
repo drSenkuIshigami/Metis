@@ -1,6 +1,16 @@
-import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import {
+  Component,
+  computed,
+  DestroyRef,
+  effect,
+  ElementRef,
+  inject,
+  OnInit,
+  signal,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Store } from '@ngrx/store';
+import { NoopScrollStrategy } from '@angular/cdk/overlay';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -19,6 +29,7 @@ import { SyncProviderManager } from '../../op-log/sync-providers/provider-manage
 import { SyncProviderId, SyncStatus } from '../../op-log/sync-exports';
 import { SyncWrapperService } from './sync-wrapper.service';
 import { IS_ELECTRON } from '../../app.constants';
+import { IS_ANDROID_NATIVE } from '../../util/is-native-platform';
 import { androidInterface } from '../../features/android/android-interface';
 import { selectAllProjects } from '../../features/project/store/project.selectors';
 import { selectPluginMetadataFeatureState } from '../../plugins/store/plugin-metadata.reducer';
@@ -34,6 +45,11 @@ import { ScopedConflictItem } from '../../op-log/sync/scoped-project-reconciliat
 import { ConflictReason } from '../../op-log/sync-providers/provider.const';
 import { DialogSyncConflictComponent } from './dialog-sync-conflict/dialog-sync-conflict.component';
 import { DialogConflictResolutionResult } from './sync.model';
+import {
+  classifyWifiSyncStatus,
+  SYNC_FEEDBACK_HOLD_MS,
+  SyncFeedbackState,
+} from './metis-wifi-dialog-state.util';
 
 const wifi = registerPlugin<{
   scan(): Promise<{ text?: string }>;
@@ -56,6 +72,7 @@ const wifi = registerPlugin<{
   }): Promise<MetisWifiPairing>;
   renameWorkspaceHost(options: { id: string; label: string }): Promise<void>;
   disconnectWorkspaceHost(options: { id: string }): Promise<void>;
+  openReliabilityCheck(): Promise<void>;
 }>('MetisWifi');
 
 const PAIR_ID = 'metis-wifi-paired-id';
@@ -879,7 +896,13 @@ const basePluginId = (rawId: string): string => {
         </section>
       }
       @if (status()) {
-        <p role="status">{{ status() }}</p>
+        <p
+          role="status"
+          class="metis-wifi-status-banner"
+          [attr.data-sync-state]="syncFeedbackState()"
+        >
+          {{ status() }}
+        </p>
       }
       @if (pairingNotice()) {
         <p role="status">{{ pairingNotice() }}</p>
@@ -907,6 +930,13 @@ const basePluginId = (rawId: string): string => {
         <button
           mat-button
           [disabled]="busy()"
+          (click)="openReliabilityCheck()"
+        >
+          Reliability
+        </button>
+        <button
+          mat-button
+          [disabled]="busy()"
           (click)="scan()"
         >
           Scan QR code
@@ -931,6 +961,54 @@ const basePluginId = (rawId: string): string => {
 })
 export class MetisWifiDialogComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
+  private readonly hostElRef = inject(ElementRef<HTMLElement>);
+  private syncFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
+  readonly syncFeedbackState = signal<SyncFeedbackState>('idle');
+
+  private readonly _syncFeedbackEffect = effect(() => {
+    const nextState = classifyWifiSyncStatus(this.busy(), this.status());
+    this.syncFeedbackState.set(nextState);
+    if (this.syncFeedbackTimer !== null) {
+      clearTimeout(this.syncFeedbackTimer);
+      this.syncFeedbackTimer = null;
+    }
+    if (nextState === 'success' || nextState === 'warning' || nextState === 'error') {
+      const holdMs = SYNC_FEEDBACK_HOLD_MS[nextState];
+      this.syncFeedbackTimer = setTimeout(() => {
+        this.syncFeedbackState.set('idle');
+        this.syncFeedbackTimer = null;
+      }, holdMs);
+    }
+  });
+
+  private readonly _applyPanelStateEffect = effect(() => {
+    const state = this.syncFeedbackState();
+    const hostEl = this.hostElRef.nativeElement;
+    hostEl.setAttribute('data-sync-state', state);
+    const panelEl = hostEl.closest('.cdk-overlay-pane.metis-wifi-dialog-panel');
+    if (panelEl) {
+      panelEl.setAttribute('data-sync-state', state);
+    }
+  });
+
+  constructor() {
+    document.body.classList.add('metis-wifi-dialog-open');
+    this.destroyRef.onDestroy(() => {
+      if (this.syncFeedbackTimer !== null) {
+        clearTimeout(this.syncFeedbackTimer);
+        this.syncFeedbackTimer = null;
+      }
+      document.body.classList.remove('metis-wifi-dialog-open');
+    });
+  }
+
+  async openReliabilityCheck(): Promise<void> {
+    try {
+      await wifi.openReliabilityCheck();
+    } catch {
+      this.status.set('Could not open Reliability Check.');
+    }
+  }
   private failedPairingId?: string;
   private readonly manager = inject(SyncProviderManager);
   private readonly config = inject(GlobalConfigService);
@@ -2453,3 +2531,14 @@ export class MetisWifiDialogComponent implements OnInit {
     );
   }
 }
+
+export const openMetisWifiDialog = (dialog: MatDialog): void => {
+  dialog.open(MetisWifiDialogComponent, {
+    panelClass: 'metis-wifi-dialog-panel',
+    ...(IS_ANDROID_NATIVE && {
+      autoFocus: false,
+      restoreFocus: false,
+      scrollStrategy: new NoopScrollStrategy(),
+    }),
+  });
+};

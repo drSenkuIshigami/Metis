@@ -14,7 +14,20 @@ data class WidgetTask(
      * A quick add the app has not imported yet, or a recurring task it has not
      * created yet; either way there is no task to toggle.
      */
-    val isPending: Boolean = false
+    val isPending: Boolean = false,
+    val dueDay: String? = null,
+    val dueWithTime: Long? = null,
+    val isOverdue: Boolean = false,
+    val priority: Int? = null,
+    val tagIds: List<String> = emptyList(),
+    val isRunning: Boolean = false
+)
+
+/** A tag a widget instance can be pointed at (additive v:1 field). */
+data class WidgetTag(
+    val id: String,
+    val title: String,
+    val color: String? = null
 )
 
 /**
@@ -150,17 +163,178 @@ object WidgetData {
             val color = projectId?.let { pId ->
                 projectColors?.takeIf { !it.isNull(pId) }?.optString(pId, null)
             }
-            result.add(
-                WidgetTask(
-                    id = id,
-                    title = task.getString("title"),
-                    isDone = isDone,
-                    projectColor = color,
-                    isPending = task.optBoolean("isPending", false)
-                )
-            )
+            result.add(parseTaskJson(task, id, isDone, color))
         }
         return result
+    }
+
+    private fun parseTaskJson(
+        task: JSONObject,
+        id: String,
+        isDone: Boolean,
+        projectColor: String?
+    ): WidgetTask {
+        val dueDay = if (task.isNull("dueDay")) null else task.optString("dueDay").takeIf { it.isNotEmpty() }
+        val dueWithTime = task.optLong("dueWithTime", 0L).takeIf { it > 0L }
+        val priority = if (task.has("priority") && !task.isNull("priority")) {
+            task.optInt("priority", 0).takeIf { it in 1..3 }
+        } else {
+            null
+        }
+        val tagIds = task.optJSONArray("tagIds")?.let { arr ->
+            (0 until arr.length()).mapNotNull { idx -> arr.optString(idx).takeIf { it.isNotEmpty() } }
+        } ?: emptyList()
+        return WidgetTask(
+            id = id,
+            title = task.getString("title"),
+            isDone = isDone,
+            projectColor = projectColor,
+            isPending = task.optBoolean("isPending", false),
+            dueDay = dueDay,
+            dueWithTime = dueWithTime,
+            isOverdue = task.optBoolean("isOverdue", false),
+            priority = priority,
+            tagIds = tagIds,
+            isRunning = task.optBoolean("isRunning", false)
+        )
+    }
+
+    /** Parses tasks according to a widget's [WidgetConfig] (supports Today/Overdue/Project/Tag/All). */
+    fun parseForConfig(
+        json: String,
+        pendingDoneTargets: Map<String, Boolean>,
+        config: WidgetConfig,
+        doneTapTimes: Map<String, Long> = emptyMap(),
+        nowMs: Long = System.currentTimeMillis()
+    ): List<WidgetTask> {
+        val root = JSONObject(json)
+        if (root.optInt("v", -1) != SUPPORTED_VERSION) {
+            return emptyList()
+        }
+        val projectColors = root.optJSONObject("projectColors")
+        val tasksArray: JSONArray? = when (config.sourceType) {
+            WidgetSourceType.PROJECT ->
+                config.sourceId?.let { usableProject(root, it)?.optJSONArray("tasks") }
+                    ?: activeDay(root, nowMs).optJSONArray("tasks")
+            WidgetSourceType.TAG ->
+                config.sourceId?.let { usableTag(root, it)?.optJSONArray("tasks") }
+                    ?: activeDay(root, nowMs).optJSONArray("tasks")
+            WidgetSourceType.OVERDUE ->
+                root.optJSONArray("overdueTasks") ?: JSONArray()
+            WidgetSourceType.ALL ->
+                root.optJSONArray("allOpenTasks") ?: activeDay(root, nowMs).optJSONArray("tasks")
+            WidgetSourceType.TODAY ->
+                activeDay(root, nowMs).optJSONArray("tasks")
+        }
+        if (tasksArray == null) return emptyList()
+
+        val parsed = mutableListOf<WidgetTask>()
+        for (i in 0 until tasksArray.length()) {
+            val task = tasksArray.getJSONObject(i)
+            val id = task.getString("id")
+            val isDone = pendingDoneTargets[id] ?: task.optBoolean("isDone", false)
+            val projectId = if (task.isNull("projectId")) null else task.optString("projectId", null)
+            val color = projectId?.let { pId ->
+                projectColors?.takeIf { !it.isNull(pId) }?.optString(pId, null)
+            }
+            parsed.add(parseTaskJson(task, id, isDone, color))
+        }
+
+        val allowDoneGrace = config.sourceType != WidgetSourceType.TODAY
+        return filterAndSort(
+            tasks = parsed,
+            hideDone = config.hideDone,
+            sortOrder = config.sortOrder,
+            doneTapTimes = doneTapTimes,
+            nowMs = nowMs,
+            allowDoneGrace = allowDoneGrace
+        )
+    }
+
+    /** Pure filter/sort helper (unit-testable without Android Context). */
+    fun filterAndSort(
+        tasks: List<WidgetTask>,
+        hideDone: Boolean,
+        sortOrder: WidgetSortOrder,
+        doneTapTimes: Map<String, Long> = emptyMap(),
+        nowMs: Long = System.currentTimeMillis(),
+        allowDoneGrace: Boolean = false
+    ): List<WidgetTask> {
+        val filtered = tasks.filter { task ->
+            if (!task.isDone) return@filter true
+            if (allowDoneGrace && isInDoneGrace(doneTapTimes[task.id] ?: 0L, nowMs)) {
+                return@filter true
+            }
+            !hideDone && !allowDoneGrace
+        }
+        return when (sortOrder) {
+            WidgetSortOrder.DEFAULT -> filtered
+            WidgetSortOrder.PRIORITY -> filtered.sortedWith(
+                compareBy<WidgetTask> { it.isDone }
+                    .thenByDescending { it.priority ?: 0 }
+                    .thenBy { it.title.lowercase(Locale.ROOT) }
+            )
+            WidgetSortOrder.DUE -> filtered.sortedWith(
+                compareBy<WidgetTask> { it.isDone }
+                    .thenByDescending { it.isOverdue }
+                    .thenBy { dueSortKey(it) }
+                    .thenBy { it.title.lowercase(Locale.ROOT) }
+            )
+            WidgetSortOrder.TITLE -> filtered.sortedWith(
+                compareBy<WidgetTask> { it.isDone }
+                    .thenBy { it.title.lowercase(Locale.ROOT) }
+            )
+        }
+    }
+
+    private fun dueSortKey(task: WidgetTask): String = when {
+        task.dueWithTime != null -> String.format(Locale.US, "0_%015d", task.dueWithTime)
+        task.dueDay != null -> "1_${task.dueDay}"
+        else -> "9_zzzz"
+    }
+
+    private fun usableTag(root: JSONObject, tagId: String): JSONObject? {
+        val tags = root.optJSONArray("tags") ?: return null
+        return (0 until tags.length())
+            .mapNotNull { tags.optJSONObject(it) }
+            .firstOrNull { it.optString("id") == tagId && it.optString("title").isNotEmpty() }
+    }
+
+    /** The tags available for tag-filtered widgets. */
+    fun parseTags(json: String): List<WidgetTag> {
+        val root = JSONObject(json)
+        if (root.optInt("v", -1) != SUPPORTED_VERSION) {
+            return emptyList()
+        }
+        val tags = root.optJSONArray("tags") ?: return emptyList()
+        return (0 until tags.length()).mapNotNull { i ->
+            val obj = tags.optJSONObject(i) ?: return@mapNotNull null
+            val id = obj.optString("id").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val title = obj.optString("title").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val color = if (obj.isNull("color")) null else obj.optString("color").takeIf { it.isNotEmpty() }
+            WidgetTag(id, title, color)
+        }
+    }
+
+    fun tagTitle(json: String, tagId: String): String? {
+        val root = JSONObject(json)
+        if (root.optInt("v", -1) != SUPPORTED_VERSION) {
+            return null
+        }
+        return usableTag(root, tagId)?.optString("title")?.takeIf { it.isNotEmpty() }
+    }
+
+    /** Short compact chip label for due date / overdue state. */
+    fun formatDueBadge(task: WidgetTask, todayStr: String?): String? {
+        if (task.isDone) return null
+        if (task.isOverdue) {
+            return task.dueDay?.let { "Overdue · ${it.takeLast(5)}" } ?: "Overdue"
+        }
+        task.dueWithTime?.let { ms ->
+            return SimpleDateFormat("HH:mm", Locale.US).format(java.util.Date(ms))
+        }
+        val day = task.dueDay ?: return null
+        return if (todayStr != null && day == todayStr) "Today" else day.takeLast(5)
     }
 
     /**

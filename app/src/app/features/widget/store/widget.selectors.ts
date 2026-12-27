@@ -21,8 +21,10 @@ import {
   WidgetData,
   WidgetDay,
   WidgetProject,
+  WidgetTag,
   WidgetTask,
 } from '../widget-data.model';
+import { selectTagFeatureState } from '../../tag/store/tag.reducer';
 import { Task } from '../../tasks/task.model';
 import { sortDoneTasksByDoneDate } from '../../work-context/work-context.util';
 import {
@@ -187,6 +189,57 @@ const orderTodayTasksLikeTodayScreen = (
 
 /** Rows a widget can show for a project or a next day; the native list's MAX_TASKS. */
 const MAX_WIDGET_PROJECT_TASKS = 20;
+const MAX_WIDGET_TAG_TASKS = 20;
+const MAX_WIDGET_OVERDUE_TASKS = 20;
+const MAX_WIDGET_ALL_OPEN_TASKS = 40;
+
+export const normalizeWidgetPriority = (
+  priority: Task['priority'],
+): 1 | 2 | 3 | undefined => {
+  if (priority === 3 || priority === 'high') return 3;
+  if (priority === 2 || priority === 'medium') return 2;
+  if (priority === 1 || priority === 'low') return 1;
+  return undefined;
+};
+
+const enrichWidgetTask = (
+  base: WidgetTask,
+  task: Task,
+  dayStr: string,
+  currentTaskId: string | null,
+): WidgetTask => {
+  const enriched: WidgetTask = { ...base };
+  const dueWithTime =
+    typeof task.dueWithTime === 'number' && task.dueWithTime > 0
+      ? task.dueWithTime
+      : undefined;
+  const dueDay =
+    !dueWithTime && typeof task.dueDay === 'string' && task.dueDay.length > 0
+      ? task.dueDay
+      : undefined;
+  if (dueWithTime) {
+    enriched.dueWithTime = dueWithTime;
+    if (!task.isDone && dueWithTime < Date.now()) {
+      enriched.isOverdue = true;
+    }
+  } else if (dueDay) {
+    enriched.dueDay = dueDay;
+    if (!task.isDone && dueDay < dayStr) {
+      enriched.isOverdue = true;
+    }
+  }
+  const priority = normalizeWidgetPriority(task.priority);
+  if (priority) {
+    enriched.priority = priority;
+  }
+  if (Array.isArray(task.tagIds) && task.tagIds.length > 0) {
+    enriched.tagIds = task.tagIds.slice(0, 5);
+  }
+  if (currentTaskId && task.id === currentTaskId) {
+    enriched.isRunning = true;
+  }
+  return enriched;
+};
 
 /**
  * Done tasks per project kept for the native tap grace (see selectWidgetData).
@@ -247,9 +300,14 @@ export const selectWidgetData = createSelector(
       return widgetTask;
     };
     const toWidgetTask = (task: Task): WidgetTask =>
-      withProject(
-        { id: task.id, title: task.title, isDone: task.isDone },
-        task.projectId,
+      enrichWidgetTask(
+        withProject(
+          { id: task.id, title: task.title, isDone: task.isDone },
+          task.projectId,
+        ),
+        task,
+        dayStr,
+        currentTaskId,
       );
 
     for (const task of orderTodayTasksLikeTodayScreen(todayTaskIds, taskEntities, {
@@ -340,6 +398,78 @@ export const selectWidgetData = createSelector(
       currentTask: buildLocalCurrentTask(currentTaskId, taskEntities),
       projects,
       nextDays,
+    };
+  },
+);
+
+/**
+ * Additive widget snapshot adding tag lists, overdue tasks, and all-open tasks
+ * for configurable TickTick-style widgets while keeping `selectWidgetData`'s
+ * projector signature unchanged for existing unit tests.
+ */
+export const selectEnrichedWidgetData = createSelector(
+  selectWidgetData,
+  selectTagFeatureState,
+  selectTaskEntities,
+  selectCurrentTaskId,
+  (base, tagState, taskEntities, currentTaskId): WidgetData => {
+    const toTask = (task: Task): WidgetTask =>
+      enrichWidgetTask(
+        {
+          id: task.id,
+          title: task.title,
+          isDone: task.isDone,
+          ...(task.projectId ? { projectId: task.projectId } : {}),
+        },
+        task,
+        base.dayStr,
+        currentTaskId,
+      );
+
+    const tagColors: { [tagId: string]: string } = {};
+    const tags: WidgetTag[] = [];
+    for (const id of tagState.ids as string[]) {
+      if (id === TODAY_TAG.id) continue;
+      const tag = tagState.entities[id];
+      if (!tag) continue;
+      const color = tag.theme?.primary || tag.color || undefined;
+      if (color) {
+        tagColors[tag.id] = color;
+      }
+      const tagTasks: WidgetTask[] = [];
+      for (const taskId of tag.taskIds || []) {
+        const task = taskEntities[taskId];
+        if (!task || task.isDone) continue;
+        tagTasks.push(toTask(task));
+        if (tagTasks.length >= MAX_WIDGET_TAG_TASKS) break;
+      }
+      tags.push({
+        id: tag.id,
+        title: tag.title,
+        ...(color ? { color } : {}),
+        tasks: tagTasks,
+      });
+    }
+
+    const overdueTasks: WidgetTask[] = [];
+    const allOpenTasks: WidgetTask[] = [];
+    for (const task of Object.values(taskEntities)) {
+      if (!task || task.isDone || task.parentId) continue;
+      const wTask = toTask(task);
+      if (wTask.isOverdue && overdueTasks.length < MAX_WIDGET_OVERDUE_TASKS) {
+        overdueTasks.push(wTask);
+      }
+      if (allOpenTasks.length < MAX_WIDGET_ALL_OPEN_TASKS) {
+        allOpenTasks.push(wTask);
+      }
+    }
+
+    return {
+      ...base,
+      ...(tags.length ? { tags } : {}),
+      ...(Object.keys(tagColors).length ? { tagColors } : {}),
+      ...(overdueTasks.length ? { overdueTasks } : {}),
+      ...(allOpenTasks.length ? { allOpenTasks } : {}),
     };
   },
 );

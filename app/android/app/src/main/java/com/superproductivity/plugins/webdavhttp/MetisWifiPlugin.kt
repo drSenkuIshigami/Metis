@@ -344,6 +344,28 @@ class MetisWifiPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun openReliabilityCheck(call: PluginCall) {
+        val currentActivity = activity
+        if (currentActivity == null) {
+            call.reject("Activity unavailable.")
+            return
+        }
+        currentActivity.runOnUiThread {
+            try {
+                currentActivity.startActivity(
+                    android.content.Intent(
+                        currentActivity,
+                        com.superproductivity.superproductivity.ReliabilityCheckActivity::class.java,
+                    ),
+                )
+                call.resolve()
+            } catch (e: Exception) {
+                call.reject("Unable to open Reliability Check.")
+            }
+        }
+    }
+
+    @PluginMethod
     fun discover(call: PluginCall) {
         GlobalScope.launch(Dispatchers.IO) {
             val id = MetisWifiTrust.saved(context, "id")

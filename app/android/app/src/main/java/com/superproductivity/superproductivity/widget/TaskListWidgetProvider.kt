@@ -20,6 +20,8 @@ import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import com.superproductivity.superproductivity.App
 import com.superproductivity.superproductivity.CapacitorMainActivity
 import com.superproductivity.superproductivity.R
+import com.superproductivity.superproductivity.service.ReminderAlarmStore
+import com.superproductivity.superproductivity.service.ReminderNotificationHelper
 
 /**
  * Home screen widget listing Today's tasks, or the open tasks of one project picked
@@ -41,7 +43,10 @@ class TaskListWidgetProvider : AppWidgetProvider() {
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         super.onDeleted(context, appWidgetIds)
-        appWidgetIds.forEach { WidgetProfileSelection.set(context, it, null) }
+        appWidgetIds.forEach {
+            WidgetProfileSelection.set(context, it, null)
+            WidgetConfigStore.delete(context, it)
+        }
         prefs(context).edit().apply {
             appWidgetIds.forEach { remove(selectionKey(it)) }
             apply()
@@ -64,12 +69,30 @@ class TaskListWidgetProvider : AppWidgetProvider() {
         // outcomes arrive here; the fill-in extras decide which one was tapped.
         val taskId = intent.getStringExtra(EXTRA_TASK_ID)
         when {
+            intent.getBooleanExtra(EXTRA_PAUSE_TRACKING, false) -> {
+                com.superproductivity.superproductivity.receiver.NotificationActionReceiver.handle(
+                    context,
+                    com.superproductivity.superproductivity.service.TrackingForegroundService.ACTION_PAUSE
+                )
+                refreshAll(context)
+            }
+
             taskId != null -> {
                 // Target state computed at render time from the DISPLAYED state
                 // (incl. pending overlay), so repeated taps toggle back and forth.
                 val setDone = intent.getBooleanExtra(EXTRA_SET_DONE, true)
                 Log.d(TAG, "Toggle done from widget: taskId=$taskId setDone=$setDone")
                 WidgetDoneQueue.setTarget(context, taskId, setDone)
+                if (setDone) {
+                    try {
+                        val removedIds = ReminderAlarmStore.removeByRelatedId(context, taskId)
+                        for (notifId in removedIds) {
+                            ReminderNotificationHelper.cancelReminder(context, notifId)
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed to cancel reminders for completed widget task", e)
+                    }
+                }
                 // Re-render so the pending-done overlay shows the checked box. Full
                 // refresh, not rows-only: the tap cannot change the blob, but the
                 // verdict is a function of *now*, and this is the one interaction that
@@ -125,6 +148,8 @@ class TaskListWidgetProvider : AppWidgetProvider() {
         const val EXTRA_SET_DONE = "WIDGET_SET_DONE"
         const val EXTRA_OPEN_APP = "WIDGET_OPEN_APP"
         const val EXTRA_OPEN_PROJECT_ID = "WIDGET_OPEN_PROJECT_ID"
+        const val EXTRA_OPEN_TASK_ID = "WIDGET_OPEN_TASK_ID"
+        const val EXTRA_PAUSE_TRACKING = "WIDGET_PAUSE_TRACKING"
         private const val ACTION_DONE_GRACE_REFRESH =
             "com.superproductivity.superproductivity.WIDGET_DONE_GRACE_REFRESH"
 
@@ -357,7 +382,8 @@ class TaskListWidgetProvider : AppWidgetProvider() {
                 // A selection can outlive its project (deleted, archived or hidden,
                 // possibly on another device): header and list then both fall back
                 // to Today, and the selection is kept so un-hiding restores it.
-                val projectId = selectedProjectId(context, appWidgetId)
+                val config = WidgetConfigStore.load(context, appWidgetId)
+                val projectId = if (config.sourceType == WidgetSourceType.PROJECT) config.sourceId else null
                 val projectTitle = projectId?.let { id ->
                     snapshot.json?.let { json ->
                         try {
@@ -368,13 +394,28 @@ class TaskListWidgetProvider : AppWidgetProvider() {
                         }
                     }
                 }
+                val header: CharSequence = when (config.sourceType) {
+                    WidgetSourceType.PROJECT -> projectTitle ?: snapshot.todayHeader
+                    WidgetSourceType.TAG -> {
+                        val tagLabel = config.sourceId?.let { tid ->
+                            snapshot.json?.let { json ->
+                                try { WidgetData.tagTitle(json, tid) } catch (_: Exception) { null }
+                            }
+                        }
+                        tagLabel?.let { "#$it" } ?: snapshot.todayHeader
+                    }
+                    WidgetSourceType.OVERDUE -> context.getString(R.string.widget_source_overdue)
+                    WidgetSourceType.ALL -> context.getString(R.string.widget_source_all)
+                    WidgetSourceType.TODAY -> snapshot.todayHeader
+                }
                 updateWidget(
                     context,
                     appWidgetManager,
                     appWidgetId,
-                    header = projectTitle ?: snapshot.todayHeader,
+                    header = header,
                     projectIdToOpen = projectId.takeIf { projectTitle != null },
-                    currentTask = snapshot.currentTask
+                    currentTask = snapshot.currentTask,
+                    config = config
                 )
             }
             // setRemoteAdapter alone does not re-invoke the factory's onDataSetChanged()
@@ -389,9 +430,18 @@ class TaskListWidgetProvider : AppWidgetProvider() {
             appWidgetId: Int,
             header: CharSequence,
             projectIdToOpen: String?,
-            currentTask: WidgetCurrentTask?
+            currentTask: WidgetCurrentTask?,
+            config: WidgetConfig = WidgetConfig()
         ) {
             val views = RemoteViews(context.packageName, R.layout.widget_task_list)
+            val palette = WidgetThemePalette.resolve(context, config)
+
+            views.setInt(R.id.widget_bg_layer, "setColorFilter", palette.background)
+            views.setInt(R.id.widget_brand_icon, "setColorFilter", palette.accent)
+            views.setTextColor(R.id.widget_header_title, palette.ink)
+            views.setInt(R.id.widget_add, "setColorFilter", palette.ink)
+            views.setInt(R.id.widget_separator, "setBackgroundColor", palette.separator)
+            views.setTextColor(R.id.widget_empty, palette.inkMuted)
 
             views.setTextViewText(R.id.widget_header_title, header)
             views.setTextViewText(R.id.widget_empty, context.getString(R.string.widget_empty))
@@ -400,6 +450,10 @@ class TaskListWidgetProvider : AppWidgetProvider() {
 
             if (currentTask != null) {
                 views.setViewVisibility(R.id.widget_tracking_row, View.VISIBLE)
+                views.setTextColor(R.id.widget_tracking_title, palette.ink)
+                views.setTextColor(R.id.widget_tracking_device, palette.inkMuted)
+                views.setInt(R.id.widget_tracking_pause, "setColorFilter", palette.ink)
+                views.setInt(R.id.widget_tracking_done, "setColorFilter", palette.accent)
                 views.setTextViewText(
                     R.id.widget_tracking_title,
                     context.getString(R.string.widget_tracking_title, currentTask.title)
@@ -407,6 +461,22 @@ class TaskListWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(
                     R.id.widget_tracking_device,
                     context.getString(R.string.widget_tracking_device, currentTask.deviceLabel)
+                )
+                views.setOnClickPendingIntent(
+                    R.id.widget_tracking_pause,
+                    com.superproductivity.superproductivity.receiver.NotificationActionReceiver.pendingIntent(
+                        context,
+                        com.superproductivity.superproductivity.service.TrackingForegroundService.ACTION_PAUSE,
+                        appWidgetId xor 0x41000000
+                    )
+                )
+                views.setOnClickPendingIntent(
+                    R.id.widget_tracking_done,
+                    com.superproductivity.superproductivity.receiver.NotificationActionReceiver.pendingIntent(
+                        context,
+                        com.superproductivity.superproductivity.service.TrackingForegroundService.ACTION_DONE,
+                        appWidgetId xor 0x42000000
+                    )
                 )
             } else {
                 views.setViewVisibility(R.id.widget_tracking_row, View.GONE)

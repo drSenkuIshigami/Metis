@@ -260,9 +260,12 @@ object ReminderNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // Snooze 10m - handled by BroadcastReceiver, no app needed
+        // Configurable quick snooze (10m default, or 30m preset) - handled by BroadcastReceiver
+        val snoozeMinutes = ReminderReliabilityPrefs.getMiddleSnoozeMinutes(context)
+        val use30m = snoozeMinutes == ReminderReliabilityPrefs.SNOOZE_30M
+        val snoozeLabel = if (use30m) "Snooze 30m" else "Snooze 10m"
         val snoozeIntent = Intent(context, ReminderActionReceiver::class.java).apply {
-            action = ReminderActionReceiver.ACTION_SNOOZE
+            action = if (use30m) ReminderActionReceiver.ACTION_SNOOZE_30M else ReminderActionReceiver.ACTION_SNOOZE
             putExtra("METIS_PROFILE", com.superproductivity.superproductivity.MetisProfileStorage.active)
             putExtra(ReminderActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
             putExtra(ReminderActionReceiver.EXTRA_REMINDER_ID, reminderId)
@@ -295,6 +298,7 @@ object ReminderNotificationHelper {
         )
 
         val category = if (useAlarmStyle) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER
+        val effectiveOngoing = isOngoing || ReminderReliabilityPrefs.isStickyRemindersEnabled(context)
 
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_stat_sp)
@@ -306,12 +310,12 @@ object ReminderNotificationHelper {
                 else -> "Task reminder"
             })
             .setContentIntent(contentPendingIntent)
-            .setAutoCancel(true)
+            .setAutoCancel(!effectiveOngoing)
             .addAction(0, "Done", donePendingIntent)
-            .addAction(0, "Snooze 10m", snoozePendingIntent)
+            .addAction(0, snoozeLabel, snoozePendingIntent)
             .addAction(0, "Snooze 1h", snooze1hPendingIntent)
             .setGroup(GROUP_KEY)
-            .setOngoing(isOngoing)
+            .setOngoing(effectiveOngoing)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(category)
 
@@ -342,7 +346,7 @@ object ReminderNotificationHelper {
             // Show summary notification for grouping
             val summaryNotification = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(R.drawable.ic_stat_sp)
-                .setContentTitle("Super Productivity")
+                .setContentTitle("Metis")
                 .setContentText("Task reminders")
                 .setGroup(GROUP_KEY)
                 .setGroupSummary(true)

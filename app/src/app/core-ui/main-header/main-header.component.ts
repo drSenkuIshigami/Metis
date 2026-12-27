@@ -34,6 +34,7 @@ import { MatIcon } from '@angular/material/icon';
 import { MatTooltip } from '@angular/material/tooltip';
 import { TranslatePipe } from '@ngx-translate/core';
 import { SimpleCounterButtonComponent } from '../../features/simple-counter/simple-counter-button/simple-counter-button.component';
+import { Overlay } from '@angular/cdk/overlay';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { LongPressDirective } from '../../ui/longpress/longpress.directive';
 import { isOnline$ } from '../../util/is-online';
@@ -54,7 +55,9 @@ import { FocusButtonComponent } from './focus-button/focus-button.component';
 import { EmlDropDirective } from '../../core/drop-paste-input/eml-drop.directive';
 import { wheelDeltaPx } from '../../util/wheel-delta-px';
 import { openSyncSettingsDialog } from '../../imex/sync/open-sync-settings-dialog';
-import { MetisWifiDialogComponent } from '../../imex/sync/metis-wifi-dialog.component';
+import { openMetisWifiDialog } from '../../imex/sync/metis-wifi-dialog.component';
+import { SwipetimesFocusDialogComponent } from '../../features/time-tracking/swipetimes-focus-bar/swipetimes-focus-bar.component';
+import { SwipetimesSessionTrackerService } from '../../features/time-tracking/swipetimes-session-tracker.service';
 import { IS_ELECTRON } from '../../app.constants';
 import { IS_ANDROID_NATIVE } from '../../util/is-native-platform';
 
@@ -97,8 +100,17 @@ export class MainHeaderComponent implements OnDestroy {
     void lockLocalApp();
   }
   readonly showWifiSync = IS_ELECTRON || IS_ANDROID_NATIVE;
+  private readonly _overlay = inject(Overlay);
+  readonly showFocusTimeline = IS_ANDROID_NATIVE;
+  openFocusTimeline(): void {
+    this.matDialog.open(SwipetimesFocusDialogComponent, {
+      autoFocus: false,
+      restoreFocus: false,
+      scrollStrategy: this._overlay.scrollStrategies.noop(),
+    });
+  }
   openWifiSync(): void {
-    this.matDialog.open(MetisWifiDialogComponent);
+    openMetisWifiDialog(this.matDialog);
   }
   private readonly _elRef = inject(ElementRef<HTMLElement>);
   private readonly _destroyRef = inject(DestroyRef);
@@ -484,6 +496,7 @@ export class MainHeaderComponent implements OnDestroy {
   }
 
   constructor() {
+    if (this.showFocusTimeline) inject(SwipetimesSessionTrackerService).init();
     /**
      * Widening past 600px removes the trigger, so the open flag must not
      * outlive it — or the tray springs open by itself the next time the window

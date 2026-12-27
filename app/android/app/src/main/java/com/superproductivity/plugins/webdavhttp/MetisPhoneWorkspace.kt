@@ -436,11 +436,28 @@ internal object MetisPhoneWorkspace {
     }
 
     @Synchronized
-    fun stopAllRelays() {
+    fun hasActiveRelays(): Boolean = relays.ids().isNotEmpty()
+
+    fun stopAllRelays(context: Context? = null, stopService: Boolean = true) {
         relays.pause()
+        if (stopService && context != null) {
+            com.superproductivity.superproductivity.service.MetisWifiRelayService.stop(context)
+        }
     }
 
-    fun onForeground() {
+    fun onBackground(context: Context) {
+        val keepAlive = com.superproductivity.superproductivity.service.ReminderReliabilityPrefs.isKeepWifiRelayAlive(context)
+        if (keepAlive && !MetisProfileStorage.switching && relays.ids().isNotEmpty()) {
+            com.superproductivity.superproductivity.service.MetisWifiRelayService.start(context)
+            return
+        }
+        stopAllRelays(context)
+    }
+
+    fun onForeground(context: Context? = null) {
+        if (context != null) {
+            com.superproductivity.superproductivity.service.MetisWifiRelayService.stop(context)
+        }
         if (!MetisProfileStorage.switching) relays.resume()
     }
 

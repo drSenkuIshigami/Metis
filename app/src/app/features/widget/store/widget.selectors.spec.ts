@@ -1,7 +1,9 @@
 import {
   buildLocalCurrentTask,
   getWidgetValidUntil,
+  normalizeWidgetPriority,
   resolveRemoteCurrentTask,
+  selectEnrichedWidgetData,
   selectWidgetData,
 } from './widget.selectors';
 import { getDbDateStr } from '../../../util/get-db-date-str';
@@ -142,6 +144,60 @@ describe('selectWidgetData', () => {
       projects: [],
       nextDays: [],
     });
+  });
+
+  it('normalizes numeric and string task priorities', () => {
+    expect(normalizeWidgetPriority(3)).toBe(3);
+    expect(normalizeWidgetPriority('high')).toBe(3);
+    expect(normalizeWidgetPriority(2)).toBe(2);
+    expect(normalizeWidgetPriority('medium')).toBe(2);
+    expect(normalizeWidgetPriority(1)).toBe(1);
+    expect(normalizeWidgetPriority('low')).toBe(1);
+    expect(normalizeWidgetPriority(null)).toBeUndefined();
+    expect(normalizeWidgetPriority(undefined)).toBeUndefined();
+  });
+
+  it('enriches widget snapshot with overdue, tags, and allOpenTasks', () => {
+    const enriched = selectEnrichedWidgetData.projector(
+      {
+        v: 1,
+        dayStr: DAY,
+        validUntil: VALID_UNTIL,
+        tasks: [],
+        projectColors: {},
+        currentTask: null,
+        projects: [],
+        nextDays: [],
+      },
+      {
+        ids: ['tag1'],
+        entities: {
+          tag1: {
+            id: 'tag1',
+            title: 'Focus',
+            color: '#22c55e',
+            theme: { primary: '#22c55e' },
+            taskIds: ['t1'],
+          },
+        },
+      } as any,
+      {
+        t1: {
+          id: 't1',
+          title: 'Overdue Task',
+          isDone: false,
+          dueDay: '2020-01-01',
+          priority: 'high',
+          tagIds: ['tag1'],
+        },
+      } as any,
+      't1',
+    );
+    expect(enriched.tags?.[0].title).toBe('Focus');
+    expect(enriched.overdueTasks?.[0].isOverdue).toBe(true);
+    expect(enriched.overdueTasks?.[0].priority).toBe(3);
+    expect(enriched.overdueTasks?.[0].isRunning).toBe(true);
+    expect(enriched.allOpenTasks?.length).toBe(1);
   });
 
   it('should skip today ids without a task entity', () => {

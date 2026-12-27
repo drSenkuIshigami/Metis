@@ -88,6 +88,33 @@ object ReminderAlarmStore {
         prefs.edit().putString(KEY_ALARMS, filtered.toString()).commit()
     }
 
+    /**
+     * Removes all scheduled alarms linked to [relatedId] (task/note ID) and
+     * returns their notification IDs so callers can cancel any active alerts.
+     */
+    @Synchronized
+    fun removeByRelatedId(context: Context, relatedId: String): List<Int> {
+        val prefs = getPrefs(context)
+        val existing = prefs.getString(KEY_ALARMS, null) ?: return emptyList()
+        val array = JSONArray(existing)
+        val filtered = JSONArray()
+        val removedIds = mutableListOf<Int>()
+
+        for (i in 0 until array.length()) {
+            val obj = array.getJSONObject(i)
+            if (obj.optString("relatedId") == relatedId) {
+                removedIds.add(obj.getInt("notificationId"))
+            } else {
+                filtered.put(obj)
+            }
+        }
+
+        if (removedIds.isNotEmpty()) {
+            prefs.edit().putString(KEY_ALARMS, filtered.toString()).commit()
+        }
+        return removedIds
+    }
+
     @Synchronized
     fun getAll(context: Context): List<AlarmData> {
         val prefs = getPrefs(context)

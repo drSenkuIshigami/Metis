@@ -126,6 +126,13 @@
             <mat-icon>lock</mat-icon>
           </button>
         }
+        @if (showFocusTimeline) {
+          <button mat-icon-button class="secondary-header-action"
+                  aria-label="Focus Timeline" matTooltip="Quick Switch &amp; Timeline"
+                  (click)="openFocusTimeline()">
+            <mat-icon>timeline</mat-icon>
+          </button>
+        }
         @if (showWifiSync) {
           <button mat-icon-button class="secondary-header-action"
                   aria-label="Wi-Fi Sync" matTooltip="Wi-Fi Sync" (click)="openWifiSync()">
