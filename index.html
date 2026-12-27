@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Metis — Private, offline-first productivity for Windows and Android</title>
-  <meta name="description" content="Metis v0.2.0 brings unlimited nested tasks, Android widgets, encrypted local Wi-Fi sync, optional database encryption and privacy controls to Windows and Android.">
+  <meta name="description" content="Metis v0.3.0 adds selective Wi-Fi sync, Windows CSV export and an Android Focus Timer widget to the open-source task manager.">
   <meta name="robots" content="index, follow">
   <link rel="canonical" href="https://drsenkuishigami.github.io/Metis/">
   <link rel="icon" type="image/png" href="metis-icon.png">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Metis v0.2.0 — Private, offline-first productivity">
-  <meta property="og:description" content="Tasks, notes and calendars across Windows and Android, with encrypted local Wi-Fi sync, Android widgets and optional privacy controls.">
+  <meta property="og:title" content="Metis v0.3.0 — Private, offline-first productivity">
+  <meta property="og:description" content="Sync your full workspace at home and choose which projects to share at work. Try the Android Focus Timer and export Windows tasks to CSV.">
   <meta property="og:url" content="https://drsenkuishigami.github.io/Metis/">
   <meta property="og:image" content="https://drsenkuishigami.github.io/Metis/desktop.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -19,12 +19,12 @@
       "@context": "https://schema.org",
       "@type": "SoftwareApplication",
       "name": "Metis",
-      "softwareVersion": "0.2.0",
+      "softwareVersion": "0.3.0",
       "applicationCategory": "ProductivityApplication",
       "operatingSystem": "Windows, Android",
-      "description": "Open-source, offline-first productivity software with nested tasks, Android widgets and local Wi-Fi synchronization.",
+      "description": "Offline task management with selective Wi-Fi sync, Windows CSV export and an Android Focus Timer widget.",
       "url": "https://drsenkuishigami.github.io/Metis/",
-      "downloadUrl": "https://github.com/drSenkuIshigami/Metis/releases/tag/v0.2.0",
+      "downloadUrl": "https://github.com/drSenkuIshigami/Metis/releases/tag/v0.3.0",
       "codeRepository": "https://github.com/drSenkuIshigami/Metis",
       "author": {
         "@type": "Person",
@@ -98,6 +98,7 @@
   <header>
     <a class="brand" href="https://drsenkuishigami.github.io/Metis/"><img src="metis-icon.png" alt="">Metis</a>
     <nav aria-label="Main navigation">
+      <a href="#sync">Wi-Fi sync</a>
       <a href="#features">Features</a>
       <a href="#privacy">Privacy</a>
       <a href="#download">Download</a>
@@ -107,18 +108,18 @@
   </header>
   <main>
     <section class="hero">
-      <a class="release" href="https://github.com/drSenkuIshigami/Metis/releases/tag/v0.2.0">Metis v0.2.0 now available</a>
-      <h1>A private second brain for everyday life.</h1>
-      <p class="lede">Capture ideas, organize tasks, plan your time and keep your personal information under your control. Metis is an offline-first, open-source productivity app for Windows and Android, with encrypted synchronization over your own Wi-Fi network.</p>
+      <a class="release" href="https://github.com/drSenkuIshigami/Metis/releases/tag/v0.3.0">Metis v0.3.0 now available</a>
+      <h1>Your tasks, on the devices you choose.</h1>
+      <p class="lede">Plan offline on Windows and Android. Sync your full workspace at home and send just your work projects to a second PC over local Wi-Fi.</p>
       <div class="actions">
-        <a class="button" href="https://github.com/drSenkuIshigami/Metis/releases/download/v0.2.0/Metis.exe">Download Windows EXE</a>
-        <a class="button secondary" href="https://github.com/drSenkuIshigami/Metis/releases/download/v0.2.0/Metis.apk">Download Android APK</a>
+        <a class="button" href="https://github.com/drSenkuIshigami/Metis/releases/download/v0.3.0/Metis.exe">Download Windows EXE</a>
+        <a class="button secondary" href="https://github.com/drSenkuIshigami/Metis/releases/download/v0.3.0/Metis.apk">Download Android APK</a>
       </div>
-      <p class="small">Free · MIT licensed · No mandatory cloud account · <a href="https://github.com/drSenkuIshigami/Metis/releases/tag/v0.2.0">Release notes</a></p>
+      <p class="small">Free · MIT licensed · No mandatory cloud account · <a href="https://github.com/drSenkuIshigami/Metis/releases/tag/v0.3.0">Release notes</a></p>
     </section>
 
     <section aria-labelledby="preview-heading">
-      <h2 id="preview-heading">One workspace, two devices</h2>
+      <h2 id="preview-heading">Metis on desktop and mobile</h2>
       <div class="screens">
         <figure>
           <img src="desktop.png" alt="Metis desktop interface with demonstration tasks">
@@ -132,6 +133,26 @@
       <p class="small">Metis browser previews using sample tasks. The mobile preview shows the app at phone width.</p>
     </section>
 
+    <section id="sync">
+      <h2>One phone, two PCs</h2>
+      <p>Open Wi-Fi Sync on Windows and scan the QR code with Android. Choose full sync for your home PC. On a second PC, try the selective sync preview with a single project.</p>
+      <div class="features">
+        <article class="card">
+          <h3>At home</h3>
+          <p>Use Full sync to keep your phone and home PC up to date with your entire profile.</p>
+        </article>
+        <article class="card">
+          <h3>At work</h3>
+          <p>On your phone, select the Work project and tap Pair &amp; sync selected. Keep Wi-Fi Sync open on the PC during the first import.</p>
+        </article>
+        <article class="card">
+          <h3>On your phone</h3>
+          <p>Find and sync checks each enabled PC and shows its result. It tries selective connections first. Run it again to forward new changes from Home to Work.</p>
+        </article>
+      </div>
+      <p class="small">Try the preview with sample data and a backup. A selected plugin can share records from across your profile, including references to other projects. <a href="https://github.com/drSenkuIshigami/Metis/blob/v0.3.0/lan-sync/SELECTIVE-SYNC.md#device-checks">Read the two-PC checklist</a>.</p>
+    </section>
+
     <section id="features">
       <h2>Make room for what matters</h2>
       <p>Organize your responsibilities, remember important details and build a daily workflow that works offline.</p>
@@ -141,12 +162,12 @@
           <p>Break projects into tasks and subtasks across multiple levels, with task details, backup and sync support.</p>
         </article>
         <article class="card">
-          <h3>Local Wi-Fi synchronization</h3>
-          <p>Pair Windows and Android with a QR code over the same Wi-Fi network or phone hotspot.</p>
+          <h3>Export and clean up on Windows</h3>
+          <p>Export a project or completed tasks to CSV by date range. Review completed tasks before deleting them across synced devices.</p>
         </article>
         <article class="card">
           <h3>Reminders, time and focus</h3>
-          <p>Schedule tasks, set reminders and deadlines, track time and use focus sessions.</p>
+          <p>Set reminders and deadlines. Switch tasks in Focus &amp; Timeline and review the time spent on each task that day. The session timeline stays on your device.</p>
         </article>
         <article class="card">
           <h3>Three calendar systems</h3>
@@ -165,18 +186,22 @@
     </section>
 
     <section id="widgets">
-      <h2>Two Android widgets, right on your home screen</h2>
+      <h2>Three Android home-screen widgets</h2>
       <div class="features">
         <article class="card">
           <h3>Today's Tasks</h3>
-          <p>See daily tasks or a project's tasks, mark them complete and add new ones. The list refreshes after synchronization.</p>
+          <p>Choose today, overdue tasks, a project, a tag or all open tasks. Adjust the sort order, font size and theme.</p>
         </article>
         <article class="card">
           <h3>Quick Capture</h3>
           <p>Capture a task or note offline from your home screen. Captures are imported when Metis next opens and can then sync.</p>
         </article>
+        <article class="card">
+          <h3>Focus Timer</h3>
+          <p>See the task you are working on and the elapsed time. Pause tracking, finish the task or add a new one from the widget.</p>
+        </article>
       </div>
-      <p>After installing v0.2.0, long-press your Android home screen, open the widget picker and look for Metis. With local app protection or screen capture protection enabled, widgets hide sensitive content and direct capture into the app.</p>
+      <p>Open Reliability Check in Metis to review reminder permissions and add widgets, or long-press your Android home screen and look for Metis in the widget picker. With local app protection or screen capture protection enabled, widgets hide sensitive content and direct capture into the app.</p>
     </section>
 
     <section id="privacy" class="privacy">
@@ -212,26 +237,26 @@
     </section>
 
     <section id="download">
-      <h2>Download Metis v0.2.0</h2>
+      <h2>Download Metis v0.3.0</h2>
       <div class="features downloads">
         <article class="card">
           <h3>Windows</h3>
           <p>Portable x64 executable, with the local Wi-Fi host bundled. Download and run it.</p>
-          <a class="button" href="https://github.com/drSenkuIshigami/Metis/releases/download/v0.2.0/Metis.exe">Download Metis.exe</a>
+          <a class="button" href="https://github.com/drSenkuIshigami/Metis/releases/download/v0.3.0/Metis.exe">Download Metis.exe</a>
         </article>
         <article class="card">
           <h3>Android</h3>
-          <p>Install the test-signed APK to use Metis and its Android home-screen widgets.</p>
-          <a class="button" href="https://github.com/drSenkuIshigami/Metis/releases/download/v0.2.0/Metis.apk">Download Metis.apk</a>
+          <p>Sideload the debug-signed APK. Wi-Fi workspace sync requires Android 9 or newer.</p>
+          <a class="button" href="https://github.com/drSenkuIshigami/Metis/releases/download/v0.3.0/Metis.apk">Download Metis.apk</a>
         </article>
       </div>
-      <p><a href="https://github.com/drSenkuIshigami/Metis/releases/tag/v0.2.0">Release notes</a> · <a href="https://github.com/drSenkuIshigami/Metis/releases/download/v0.2.0/SHA256SUMS.txt">SHA-256 checksums</a> · <a href="https://github.com/drSenkuIshigami/Metis#readme">Installation and build guide</a></p>
-      <p class="small">The APK signature and release asset checksums were verified. The Windows executable is unsigned. The Android APK is available for sideloading, and device feedback on the new widgets and layout fixes is welcome.</p>
+      <p><a href="https://github.com/drSenkuIshigami/Metis/releases/tag/v0.3.0">Release notes</a> · <a href="https://github.com/drSenkuIshigami/Metis/releases/download/v0.3.0/SHA256SUMS.txt">SHA-256 checksums</a> · <a href="https://github.com/drSenkuIshigami/Metis#readme">Installation and build guide</a></p>
+      <p class="small">The Windows executable is unsigned. The Android APK uses the same signing certificate as v0.2.0. Back up your data before upgrading.</p>
     </section>
 
     <section aria-labelledby="community-heading">
       <h2 id="community-heading">Help shape the next release</h2>
-      <p>Metis is an independent, open-source project based on <a href="https://github.com/super-productivity/super-productivity">Super Productivity</a>. Ideas, contributions and bug reports using sample data are welcome as we build toward integrated notebooks, additional Android widgets and other personal management tools.</p>
+      <p>Metis is an independent, open-source project based on <a href="https://github.com/super-productivity/super-productivity">Super Productivity</a>. Ideas, contributions and bug reports using sample data are welcome as we build toward integrated notebooks and more reliable synchronization across devices.</p>
       <p><a href="https://github.com/drSenkuIshigami/Metis">Explore source code</a> · <a href="https://github.com/drSenkuIshigami/Metis/issues">Report an issue</a> · <a href="https://github.com/drSenkuIshigami/Metis/discussions">Join the community</a></p>
     </section>
   </main>
