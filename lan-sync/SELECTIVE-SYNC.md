@@ -1,24 +1,26 @@
 # Selective Wi-Fi sync roadmap
 
-**Status · Source preview for Windows and Android**
+**Status · Preview in Metis v0.3.0 for Windows and Android**
 
 The goal is to carry a Work task from an office PC to a phone and then to a home PC, while keeping personal projects off the office PC. The phone can use a different selection for each paired device. A full-profile connection and a selective connection can coexist.
 
 [Try the Home–Phone–Work setup](../README.md#selective-sync-preview) · [Wi-Fi setup](README.md) · [Device checks](#device-checks) · [Protocol notes](#protocol-notes)
 
-## What works in the source build
+## What works in the preview
 
 | Area | Current behavior |
 | --- | --- |
 | Pairing | Windows can offer projects, or Android can choose projects to send to Windows. The receiving device imports the selection alongside its local projects. |
 | Profiles | **Profiles to sync** controls which profiles reconnect and sync with each device. Pair each profile separately using matching names. |
 | Projects and plugins | Each selective connection has a name, a project list and a choice of supported synced plugin records. Users can revise the selection or revoke the connection. |
-| Delivery | Each target has its own encrypted mailbox, baseline and pending deliveries. The phone queues incoming Work edits independently for full-profile delivery to Home. |
+| Delivery | **Find and sync** tries each enabled PC and reports its status. Each target has its own encrypted mailbox, baseline and pending deliveries. The phone queues incoming Work edits independently for full-profile delivery to Home. |
 | Task edits | Task creation and updates support titles, notes, estimates, completion, reminders, due dates, deadlines, priorities, tags and time entries. Project titles and note content also sync. |
-| Structure and archives | Whole task trees can move across the selection boundary. Deleting a tracked subtask under a surviving parent checks the parent totals. Archive transfers are checked before acknowledgement. Retrying a failed bootstrap journal commit skips the archive upload when the imported snapshot already matches. |
+| Structure and archives | Archive and restore changes can travel with task creation, deletion or moves. Whole task trees can move across the selection boundary. Deleting a tracked subtask under a surviving parent checks the parent totals. Archive transfers are checked before acknowledgement. Retrying a failed bootstrap journal commit skips the archive upload when the imported snapshot already matches. |
 | Feedback | Windows shows the delivery error. An empty exchange reports **No changes exchanged for the selected projects.** |
 
-**Verification so far.** Full sync and initial project import worked in device testing. Checking off a task on Windows then failed to update Android. Commit [`232c8e4`](https://github.com/drSenkuIshigami/Metis/commit/232c8e48f517d4215fd4341da7f6a166fc6fca49) addressed that failure. All 41 focused tests passed across reconciliation, task structure, delivery and the Wi-Fi dialog. The expanded suite passed 93 Angular tests and 22 relay tests, including HTTPS. The Windows Wi-Fi host packaged and launched. The rebuilt apps still need the physical-device round trip below.
+**v0.3.0 checks.** The [sync changes](https://github.com/drSenkuIshigami/Metis/commit/09f7db54d2cfa2206538504160b3bef42836fc69) passed 77 focused tests. If **Keep local** cannot send an archive change back safely, the incoming delivery stays pending. The two-PC device checks remain open.
+
+**Earlier verification.** Full sync and initial project import worked in device testing. Checking off a task on Windows then failed to update Android. Commit [`232c8e4`](https://github.com/drSenkuIshigami/Metis/commit/232c8e48f517d4215fd4341da7f6a166fc6fca49) addressed that failure. All 41 focused tests passed across reconciliation, task structure, delivery and the Wi-Fi dialog. The expanded suite passed 93 Angular tests and 22 relay tests, including HTTPS. The Windows Wi-Fi host packaged and launched. The rebuilt apps still need the physical-device round trip below.
 
 ## Remaining work
 
@@ -34,7 +36,7 @@ Windows project offers use a target-specific registration token that expires aft
 
 ## Device checks
 
-Build both apps from the same revision with [Build-Metis.bat](../Build-Metis.bat). Use sample records and a backup. Keep Wi-Fi Sync open on the active Windows PC and Android phone.
+Use the [v0.3.0 downloads](https://github.com/drSenkuIshigami/Metis/releases/tag/v0.3.0) or build both apps from the same revision with [Build-Metis.bat](../Build-Metis.bat). Use sample records and a backup. Keep Wi-Fi Sync open on the active Windows PC and Android phone.
 
 1. **Full sync.** Pair Home PC with the phone. Create *Work* and *Personal* projects. Edit each from both devices, reconnect and verify the changes.
 2. **Selective pairing.** Pair Work PC with the phone using only *Work*. Check the imported tasks and notes. Verify that a project already local to Work PC stays there. Repeat with a Windows project offer.
@@ -59,7 +61,7 @@ The relay provisions independent target passwords, encryption keys and relay tok
 
 - Include selected projects, their complete nested task trees, project notes, task attachments stored in supported synced records, and the dependent records necessary for scheduling and task integrity.
 - Define explicit handling for cross-project tags, dependencies, Today ordering, repeat configurations, archived tasks and shared references. Do not include unrelated tasks simply because they share a tag.
-- Include synced plugin records only for explicitly selected plugin IDs. Preserve local-only plugin preferences, credentials and plugin installation decisions on the device.
+- Include synced plugin records only for explicitly selected plugin IDs. A selected plugin can include references to unselected projects. Preserve local-only plugin preferences, credentials and plugin installation decisions on the device.
 - Filter before serialization and encryption. Filtering the UI after downloading the complete workspace exposes excluded data to the target device.
 
 ### Bidirectional reconciliation

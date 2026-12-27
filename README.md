@@ -8,7 +8,7 @@
 
 Metis is an open-source task manager for Windows and Android. Capture an idea from your phone, break a project into subtasks on your PC, and review the time you spent. You can do all of that without a cloud account.
 
-[**Download Metis**](https://github.com/drSenkuIshigami/Metis/releases/latest) · [Website](https://drsenkuishigami.github.io/Metis/) · [Community](https://github.com/drSenkuIshigami/Metis/discussions) · [Privacy](PRIVACY.md)
+[**Windows x64**](https://github.com/drSenkuIshigami/Metis/releases/download/v0.3.0/Metis.exe) · [**Android APK**](https://github.com/drSenkuIshigami/Metis/releases/download/v0.3.0/Metis.apk) · [Release notes](https://github.com/drSenkuIshigami/Metis/releases/tag/v0.3.0) · [Website](https://drsenkuishigami.github.io/Metis/) · [Community](https://github.com/drSenkuIshigami/Metis/discussions) · [Privacy](PRIVACY.md)
 
 [Wi-Fi sync](#wi-fi-sync) · [Selective sync preview](#selective-sync-preview) · [Features](#productivity-features) · [Build from source](#development)
 
@@ -28,7 +28,7 @@ See the [Wi-Fi pairing guide](lan-sync/README.md) for setup, reconnecting and tr
 
 ## Selective sync preview
 
-**Try selective sync with matching Windows and Android builds from source.** Use sample projects for the first pairing and keep a backup of your existing data.
+**Selective sync is a preview in Metis v0.3.0.** Install matching Windows and Android downloads. Use sample projects for the first pairing and keep a backup of your existing data.
 
 Say you keep a *Home renovation* project and a *Work* project on your phone. You want both at home, but only *Work* at the office.
 
@@ -41,22 +41,23 @@ At the office, open **Wi-Fi Sync** on the PC and scan its QR code on Android. Se
 
 If the project starts on Windows, select it there and choose **Offer selected projects** before scanning. Confirm the selection on Android.
 
+**Plugin data follows the plugin ID.** Selecting a plugin shares its synced records across the profile, including possible references to other projects. Leave it unchecked to share only the selected project data. If the receiving PC already has conflicting data, the initial import pauses for review.
+
 **Try the round trip.** Check off a Work task on the office PC. Sync the PC, then the phone. At home, connect the phone to Home PC and sync both. Look for the completed task on Home PC and verify that *Home renovation* stayed off the office PC.
 
 - **Profiles** — Use **Profiles to sync** for each device. Pair each profile separately. Metis skips unchecked profiles during reconnect and sync.
 - **Projects and plugins** — Edit the selection for a paired device or revoke its access. Removing a project from the selection keeps the source project. Previously exported copies and backups remain wherever they were saved.
-- **Current limits** — The source build supports completion, scheduling, time entries, tags and whole task trees. Some concurrent structural edits and tasks with external issue links can still stop a transfer. See the [selective sync roadmap and test checklist](lan-sync/SELECTIVE-SYNC.md).
+- **Current limits** — Selective sync supports completion, scheduling, time entries, tags and whole task trees. Mixed archive and task changes can travel together. Some concurrent structural edits and tasks with external issue links can still stop a transfer. See the [selective sync roadmap and test checklist](lan-sync/SELECTIVE-SYNC.md).
 
-## What's new in v0.2.0
+## What's new in v0.3.0
 
-- 🌳 **Unlimited nested tasks** with task details, backup and synchronization support across nesting levels.
-- 📱 **Android widgets** for today's tasks and instant task or note capture.
-- 🔐 **Local privacy controls** including optional database encryption, app lock, Android biometrics, Local Network Only mode and screen capture protection.
-- 📅 **Three calendar systems** — Gregorian, Solar Hijri and Lunar Hijri.
-- 💻 **Portable Windows Wi-Fi sync** with the local host bundled in the executable.
-- 🎨 **Metis icons and interface improvements** including settings spacing and Android viewport recovery.
+- **Sync each PC independently.** Android's **Find and sync** tries every enabled PC, starting with selective connections, and reports each result. If Home sends new changes to your phone, run it again to pass those changes to Work.
+- **Export tasks on Windows.** Open a project's menu and choose **Export project as CSV**, or use the completed tasks menu. Filter by creation, completion or due date. Leave both dates blank to include all dates.
+- **Remove completed tasks on Windows.** Choose **Remove completed tasks**, set a cutoff and review the list. Check the confirmation before deleting. Deletions can reach other devices through sync.
+- **Use the Android Focus Timer widget** to see the active task, pause tracking or mark it done. Customize task lists by project, tag or due status. **Reliability Check** helps you review reminder permissions and add widgets.
+- **Review your day in Focus & Timeline.** Switch tasks and see the time spent on each one. The session timeline stays on the device.
 
-See the [v0.2.0 release notes](https://github.com/drSenkuIshigami/Metis/releases/tag/v0.2.0) for downloads and details.
+[Release notes and downloads](https://github.com/drSenkuIshigami/Metis/releases/tag/v0.3.0) · [Previous release](https://github.com/drSenkuIshigami/Metis/releases/tag/v0.2.0)
 
 ## Productivity features
 
@@ -77,16 +78,17 @@ Keep your priorities visible and capture ideas as soon as they occur, even when 
 
 | Widget | What you can do |
 | --- | --- |
-| ✅ **Today's Tasks** | View today's tasks or choose a project, mark tasks complete and add tasks. The list refreshes after synchronization. |
+| ✅ **Today's Tasks** | Choose today, overdue tasks, a project, a tag or all open tasks. Mark tasks complete and add tasks. The list refreshes after synchronization. |
 | ⚡ **Quick Capture** | Add a task or note directly from the Android home screen. Offline captures are imported when Metis next opens and then participate in normal sync. |
+| ⏱️ **Focus Timer** | View the current task and elapsed time, pause or finish the task, or add a new one. |
 
-After installing v0.2.0, long-press an empty area of your Android home screen, open the widget picker and look for Metis.
+After installing v0.3.0, long-press an empty area of your Android home screen, open the widget picker and look for Metis.
 
 **Widget privacy:** When local app protection or screen capture protection is enabled, Metis hides sensitive widget content and directs capture actions into the app. Local app protection also prevents new task snapshots from being stored for the widget.
 
 ## Privacy by choice
 
-Use Metis locally, even when you have no internet connection. Metis v0.2.0 includes these privacy controls, which you can configure independently on Windows and Android.
+Use Metis locally, even when you have no internet connection. Metis includes these privacy controls, which you can configure independently on Windows and Android.
 
 | Feature | Protection |
 | --- | --- |
@@ -102,18 +104,18 @@ Configure these options under **Settings → General → Local Security**. Encry
 
 ## Download and get started
 
-[**Download Metis v0.2.0**](https://github.com/drSenkuIshigami/Metis/releases/tag/v0.2.0).
+[**Download Metis v0.3.0**](https://github.com/drSenkuIshigami/Metis/releases/tag/v0.3.0).
 
-- 💻 **Windows** — [Download the portable executable](https://github.com/drSenkuIshigami/Metis/releases/download/v0.2.0/Metis.exe).
-- 📱 **Android** — [Download the APK for sideloading](https://github.com/drSenkuIshigami/Metis/releases/download/v0.2.0/Metis.apk).
-- 🔎 **Integrity** — [Download SHA-256 checksums](https://github.com/drSenkuIshigami/Metis/releases/download/v0.2.0/SHA256SUMS.txt).
+- 💻 **Windows** — [Download the portable executable](https://github.com/drSenkuIshigami/Metis/releases/download/v0.3.0/Metis.exe).
+- 📱 **Android** — [Download the APK for sideloading](https://github.com/drSenkuIshigami/Metis/releases/download/v0.3.0/Metis.apk).
+- 🔎 **Integrity** — [Download SHA-256 checksums](https://github.com/drSenkuIshigami/Metis/releases/download/v0.3.0/SHA256SUMS.txt).
 - 🔐 **Privacy** — Visit Local Security to choose the protections that suit your device.
 
-The Windows executable is unsigned. The Android APK is available for sideloading. For the selective sync preview, [build both apps from the same revision](#development).
+The Windows executable is unsigned. The Android APK is a debug-signed build for sideloading. Wi-Fi workspace sync requires Android 9 or newer. The app may show the upstream version 20.3.2 in system settings.
 
 ## Where Metis is heading
 
-The next sync milestone is a reliable round trip from Work PC through Android to Home PC, with each device keeping its own selection.
+The next sync milestone is to verify the Work PC → Android → Home PC round trip on real devices, including interrupted transfers and conflicting edits.
 
 | Area | Direction |
 | --- | --- |
@@ -124,7 +126,7 @@ The next sync milestone is a reliable round trip from Work PC through Android to
 | 🌱 **Habits and goals** | Build on existing community plugins for habit tracking, goals and personal progress. |
 | 💰 **Finance** | Explore personal expense tracking and budgeting, alongside our independent [Personal Ledger](https://github.com/drSenkuIshigami/personal-ledger) plugin for customer balances and settlements. |
 
-Additional Android widgets, integrated notebooks, context-based reminders and budgeting are planned improvements. Personal Ledger is available as a separate preview plugin for Metis and Super Productivity.
+Personal Ledger is available as a separate preview plugin for Metis and Super Productivity.
 
 ## Development
 
