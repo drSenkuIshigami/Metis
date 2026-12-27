@@ -11,6 +11,7 @@ import { uuidv7 } from '../../util/uuid-v7';
 import { CURRENT_SCHEMA_VERSION } from '../persistence/schema-migration.service';
 import { isValidEntityId } from '../validation/is-valid-entity-id';
 import { projectSnapshotForScope } from '../backup/project-snapshot-projection';
+import { TODAY_TAG } from '../../features/tag/tag.const';
 
 interface TaskPlacement {
   id: string;
@@ -162,9 +163,53 @@ export const isScopedTaskTimestamp = (value: unknown): boolean =>
   value == null ||
   (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0);
 
+export const isScopedDayString = (value: unknown): boolean =>
+  value == null || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value));
+
+export const isScopedPriority = (value: unknown): boolean =>
+  value == null ||
+  value === 1 ||
+  value === 2 ||
+  value === 3 ||
+  value === 'low' ||
+  value === 'medium' ||
+  value === 'high';
+
+export const isScopedTagIds = (value: unknown): value is string[] =>
+  Array.isArray(value) &&
+  value.length <= 200 &&
+  value.every(
+    (id) =>
+      typeof id === 'string' &&
+      id.length >= 1 &&
+      id.length <= 128 &&
+      id !== TODAY_TAG.id &&
+      !Object.hasOwn(Object.prototype, id) &&
+      !/[\x00-\x1f]/.test(id),
+  ) &&
+  new Set(value).size === value.length;
+
+export const isScopedTimeSpentOnDay = (value: unknown): value is TimeSpentOnDay => {
+  if (value == null) return true;
+  if (typeof value !== 'object' || Array.isArray(value)) return false;
+  for (const [day, amount] of Object.entries(value as Record<string, unknown>)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0)
+      return false;
+  }
+  return true;
+};
+
+export const taskLabel = (
+  task: { id: string; title?: string } | undefined,
+  fallbackId: string,
+): string => {
+  const title = task?.title?.trim();
+  return title ? `"${title}" (${fallbackId})` : fallbackId;
+};
+
 // Reconstruct new entities from explicitly supported fields. New tasks with
-// recurrence, tags, scheduling or issue metadata need their dependent records
-// reconciled before they can safely use this path.
+// recurrence or external issue metadata remain guarded with blocking-task context.
 const newTaskFrom = (task: Task, node: TaskPlacement): Task => {
   if (
     !task ||
@@ -175,13 +220,36 @@ const newTaskFrom = (task: Task, node: TaskPlacement): Task => {
     !isScopedTaskTimestamp(task.wontDoOn) ||
     !isScopedTaskTimestamp(task.remindAt) ||
     !isScopedTaskTimestamp(task.deadlineRemindAt) ||
+    !isScopedDayString(task.dueDay) ||
+    !isScopedTaskTimestamp(task.dueWithTime) ||
+    !isScopedDayString(task.deadlineDay) ||
+    !isScopedTaskTimestamp(task.deadlineWithTime) ||
+    !isScopedPriority(task.priority) ||
+    !isScopedTagIds(task.tagIds ?? []) ||
+    !isScopedTimeSpentOnDay(task.timeSpentOnDay ?? {}) ||
+    !Number.isFinite(task.timeSpent ?? 0) ||
+    (task.timeSpent ?? 0) < 0 ||
     (task.notes !== undefined && typeof task.notes !== 'string') ||
     !Number.isFinite(task.timeEstimate) ||
     task.timeEstimate < 0 ||
     !Number.isSafeInteger(task.created) ||
     task.created < 0
   )
-    throw new Error('Invalid scoped task creation');
+    throw new Error(`Invalid scoped task creation for ${taskLabel(task, node.id)}`);
+  if (task.issueProviderId || task.issueId || task.issueType || task.reminderId) {
+    const reasons = [
+      task.issueProviderId || task.issueId || task.issueType
+        ? 'external issue metadata'
+        : '',
+      task.reminderId ? 'legacy reminder' : '',
+    ]
+      .filter(Boolean)
+      .join(' and ');
+    throw new Error(
+      `Unsupported scoped task creation for ${taskLabel(task, node.id)}: ${reasons}`,
+    );
+  }
+  const normalizedDay = normalizeTimeSpentOnDay(task.timeSpentOnDay ?? {});
   const normalized: Task = {
     ...DEFAULT_TASK,
     id: node.id,
@@ -189,17 +257,31 @@ const newTaskFrom = (task: Task, node: TaskPlacement): Task => {
     title: task.title,
     created: task.created,
     isDone: task.isDone,
-    doneOn: task.doneOn,
-    wontDoOn: task.wontDoOn,
-    remindAt: task.remindAt,
-    deadlineRemindAt: task.deadlineRemindAt,
+    ...(task.doneOn !== undefined ? { doneOn: task.doneOn } : {}),
+    ...(task.wontDoOn !== undefined ? { wontDoOn: task.wontDoOn } : {}),
+    ...(task.remindAt !== undefined ? { remindAt: task.remindAt } : {}),
+    ...(task.deadlineRemindAt !== undefined
+      ? { deadlineRemindAt: task.deadlineRemindAt }
+      : {}),
+    ...(task.dueDay !== undefined ? { dueDay: task.dueDay } : {}),
+    ...(task.dueWithTime !== undefined ? { dueWithTime: task.dueWithTime } : {}),
+    ...(task.deadlineDay !== undefined ? { deadlineDay: task.deadlineDay } : {}),
+    ...(task.deadlineWithTime !== undefined
+      ? { deadlineWithTime: task.deadlineWithTime }
+      : {}),
+    ...(task.priority !== undefined ? { priority: task.priority } : {}),
+    tagIds: [...(task.tagIds ?? [])],
+    timeSpent: task.timeSpent ?? 0,
+    timeSpentOnDay: normalizedDay,
     timeEstimate: task.timeEstimate,
     ...(task.notes !== undefined ? { notes: task.notes } : {}),
     ...(node.parentId ? { parentId: node.parentId } : {}),
     subTaskIds: [...node.subTaskIds],
   };
   if (!deepEqual(content(task), content(normalized)) || !deepEqual(placement(task), node))
-    throw new Error('Unsupported scoped task creation data');
+    throw new Error(
+      `Unsupported scoped task creation data for ${taskLabel(task, node.id)}`,
+    );
   return normalized;
 };
 
@@ -306,9 +388,9 @@ const parentDepth = (id: string, tasks: Map<string, TaskPlacement>): number => {
   return depth;
 };
 
-/** Compute verified parent time rollups for reparenting when no tracked task
- * is deleted. Returns undefined if no parent time change is needed; throws if
- * deletion transfers time or if a parent's after totals disagree with its children. */
+/** Compute verified parent time rollups for reparenting and tracked subtask
+ * deletion under a surviving parent. Throws if a parent's after totals disagree
+ * with the rollup of its remaining children. */
 const buildParentTimeUpdates = (
   before: AppDataComplete,
   after: AppDataComplete,
@@ -317,16 +399,6 @@ const buildParentTimeUpdates = (
 ): ScopedParentTimeUpdate[] | undefined => {
   const affectedParents = collectAffectedParents(previous, next);
   if (!affectedParents.size) return undefined;
-  const hasTrackedDelete = [...previous.keys()].some(
-    (id) =>
-      !next.has(id) &&
-      previous.get(id)?.parentId &&
-      next.has(previous.get(id)!.parentId!) &&
-      hasNonZeroTime(before.task.entities[id]),
-  );
-  if (hasTrackedDelete) {
-    throw new Error('Unsupported scoped parent time reconciliation');
-  }
   const hasAnyTime =
     [...affectedParents].some(
       (id) =>
@@ -364,7 +436,9 @@ const buildParentTimeUpdates = (
       afterTask.timeEstimate !== rollup.timeEstimate ||
       !deepEqual(actualDay, rollup.timeSpentOnDay)
     ) {
-      throw new Error('Unsupported scoped parent time reconciliation');
+      throw new Error(
+        `Unsupported scoped parent time reconciliation for ${taskLabel(afterTask, id)}`,
+      );
     }
     const update: ScopedParentTimeUpdate = { id, ...rollup };
     computed.set(id, update);
@@ -392,16 +466,6 @@ const verifyParentTimeUpdates = (
     return;
   }
   const affectedParents = collectAffectedParents(previous, next);
-  const hasTrackedDelete = [...previous.keys()].some(
-    (id) =>
-      !next.has(id) &&
-      previous.get(id)?.parentId &&
-      next.has(previous.get(id)!.parentId!) &&
-      hasNonZeroTime(current.task.entities[id]),
-  );
-  if (hasTrackedDelete) {
-    throw new Error('Unsupported scoped parent time reconciliation');
-  }
   const seen = new Set<string>();
   const byUpdate = new Map<string, ScopedParentTimeUpdate>();
   for (const entry of updates) {
@@ -454,11 +518,15 @@ const verifyParentTimeUpdates = (
         expected.timeEstimate !== rollup.timeEstimate ||
         !deepEqual(expected.timeSpentOnDay, rollup.timeSpentOnDay)
       ) {
-        throw new Error('Unsupported scoped parent time reconciliation');
+        throw new Error(
+          `Unsupported scoped parent time reconciliation for ${taskLabel(currentTask, id)}`,
+        );
       }
       computed.set(id, expected);
     } else if (changed) {
-      throw new Error('Unsupported scoped parent time reconciliation');
+      throw new Error(
+        `Unsupported scoped parent time reconciliation for ${taskLabel(currentTask, id)}`,
+      );
     }
   }
 };
@@ -493,7 +561,9 @@ const assertSafeParentTime = (
         task.timeEstimate !== 0 ||
         Object.values(task.timeSpentOnDay ?? {}).some((time) => time !== 0))
     )
-      throw new Error('Unsupported scoped parent time reconciliation');
+      throw new Error(
+        `Unsupported scoped parent time reconciliation for ${taskLabel(task, id)}`,
+      );
   }
 };
 
@@ -630,6 +700,7 @@ export const planScopedTaskStructure = (
   clientId: string,
   vectorClock: VectorClock,
   timestamp: number,
+  acceptRemoteDeletion = false,
 ): { operations: Operation[]; vectorClock: VectorClock } => {
   const selected = new Set(projectIds);
   const previous = validateGraph(transition.before, selected);
@@ -697,6 +768,7 @@ export const planScopedTaskStructure = (
       throw new Error('Scoped task identity already exists outside the graph');
   for (const node of expectedDeleted)
     if (
+      !acceptRemoteDeletion &&
       !deepEqual(content(current.task.entities[node.id]!), content(deleted.get(node.id)!))
     )
       throw new Error('Concurrent scoped task deletion conflict');

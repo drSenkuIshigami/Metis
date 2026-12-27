@@ -102,7 +102,13 @@ export const normalizeBootstrapReminders = (
     const relatedId = reminder['relatedId'];
     if (type === 'NOTE') {
       if (typeof relatedId === 'string' && selectedNoteIds.has(relatedId)) {
-        throw new Error('Initial note reminder reconciliation is not supported');
+        const note = clone.note.entities[relatedId];
+        const noteLabel = note?.id
+          ? `note "${note.content.slice(0, 40).trim() || relatedId}" (${relatedId})`
+          : `note ${relatedId}`;
+        throw new Error(
+          `Initial note reminder reconciliation is not supported for ${noteLabel}`,
+        );
       }
       continue;
     }
@@ -357,8 +363,18 @@ export const planScopedProjectBootstrap = (
   while (stack.length) {
     const id = stack.pop()!;
     const task = assertEntity(source.task.entities[id], id, isTask);
-    if (task.issueProviderId || task.issueId || task.issueType || task.reminderId)
-      throw new Error('Initial task has unsupported external issue or reminder data');
+    if (task.issueProviderId || task.issueId || task.issueType || task.reminderId) {
+      const reasons = [
+        task.issueProviderId || task.issueId || task.issueType
+          ? 'external issue metadata'
+          : '',
+        task.reminderId ? 'legacy reminder' : '',
+      ]
+        .filter(Boolean)
+        .join(' and ');
+      const label = task.title?.trim() ? `"${task.title.trim()}" (${id})` : id;
+      throw new Error(`Initial task ${label} has unsupported ${reasons}`);
+    }
     if (local.archiveYoung.task.entities[id] || local.archiveOld.task.entities[id])
       throw new Error('Initial task identity collides with an archive');
     const existing = local.task.entities[id];

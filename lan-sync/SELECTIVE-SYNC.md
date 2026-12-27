@@ -14,23 +14,23 @@ The goal is to carry a Work task from an office PC to a phone and then to a home
 | Profiles | **Profiles to sync** controls which profiles reconnect and sync with each device. Pair each profile separately using matching names. |
 | Projects and plugins | Each selective connection has a name, a project list and a choice of supported synced plugin records. Users can revise the selection or revoke the connection. |
 | Delivery | Each target has its own encrypted mailbox, baseline and pending deliveries. The phone queues incoming Work edits independently for full-profile delivery to Home. |
-| Task edits | Titles, notes, estimates, completion, reopening, completion timestamps, reminder changes and automatic removal of the in-progress tag are supported. Project titles and note content also sync. |
-| Structure and archives | Supported tasks can be created, deleted, reordered, reparented or moved. Archive transfers are checked before acknowledgement. Retrying a failed bootstrap journal commit skips the archive upload when the imported snapshot already matches. |
+| Task edits | Task creation and updates support titles, notes, estimates, completion, reminders, due dates, deadlines, priorities, tags and time entries. Project titles and note content also sync. |
+| Structure and archives | Whole task trees can move across the selection boundary. Deleting a tracked subtask under a surviving parent checks the parent totals. Archive transfers are checked before acknowledgement. Retrying a failed bootstrap journal commit skips the archive upload when the imported snapshot already matches. |
 | Feedback | Windows shows the delivery error. An empty exchange reports **No changes exchanged for the selected projects.** |
 
-**Verification so far.** Full sync and initial project import worked in device testing. Checking off a task on Windows then failed to update Android. Commit [`232c8e4`](https://github.com/drSenkuIshigami/Metis/commit/232c8e48f517d4215fd4341da7f6a166fc6fca49) addressed that failure. All 41 focused tests passed across reconciliation, task structure, delivery and the Wi-Fi dialog. The rebuilt apps still need the physical-device round trip below.
+**Verification so far.** Full sync and initial project import worked in device testing. Checking off a task on Windows then failed to update Android. Commit [`232c8e4`](https://github.com/drSenkuIshigami/Metis/commit/232c8e48f517d4215fd4341da7f6a166fc6fca49) addressed that failure. All 41 focused tests passed across reconciliation, task structure, delivery and the Wi-Fi dialog. The expanded suite passed 93 Angular tests and 22 relay tests, including HTTPS. The Windows Wi-Fi host packaged and launched. The rebuilt apps still need the physical-device round trip below.
 
 ## Remaining work
 
 | Priority | Work | Done when |
 | --- | --- | --- |
 | 1 | Verify completion and reopening | A task checked on Windows appears done on Android. Reopening it on Android updates Windows. A repeat sync sends no duplicate edit. |
-| 2 | Support everyday edits | Due dates, timed schedules, time entries and ordinary tag changes round-trip, including on newly created tasks. Shared tag membership and time totals for excluded projects stay intact. |
+| 2 | Verify everyday edits | Due dates, timed schedules, time entries and ordinary tag changes round-trip, including on newly created tasks. Shared tag membership and time totals for excluded projects stay intact. |
 | 3 | Resolve conflicts consistently | The dialog identifies the task and fields and shows real edit times when available. Both choices work for mixed batches, including structural, archive, plugin and cross-project changes. **Keep local** preserves the local version of every conflicting change. |
-| 4 | Handle more task lifecycles | A nested tree can cross a selection boundary safely. Tracked subtask deletion updates parent totals. Unsupported reminders, issue links and simultaneous archive edits identify the blocking task. |
+| 4 | Verify task lifecycles | A nested tree can cross a selection boundary safely. Tracked subtask deletion updates parent totals. Unsupported reminders, issue links and simultaneous archive edits identify the blocking task. |
 | 5 | Verify isolation and recovery | The device checks below pass with independent Home and Work deliveries, including interrupted transfers and changes to the selection. |
 
-Before release, also limit pairing offers to short-lived registration credentials and clean up superseded or revoked mailboxes without losing pending data.
+Windows project offers use a target-specific registration token that expires after 15 minutes. Scope changes and revocation clean up obsolete mailboxes while retaining pending deliveries.
 
 ## Device checks
 
@@ -42,7 +42,8 @@ Build both apps from the same revision with [Build-Metis.bat](../Build-Metis.bat
 4. **Independent delivery.** With Home offline, make another Work edit and sync it to the phone. Later sync the phone and Home PC. Verify the edit appears there and that *Personal* never appeared in the Work PC's data, archive or recovery files.
 5. **Profiles and add-ons.** Pair a second profile separately. Disable it for Work and verify that reconnect skips it. Change a selected plugin record in both directions and verify that excluded plugin records stay local.
 6. **Scope changes.** Add and remove a project while a device is offline. Reconnect and confirm the revision. Check that removing a project preserves the source and that stale credentials cannot read a different target or the full workspace.
-7. **Conflicts and retries.** Edit the same task on two devices. Exercise both conflict choices. Interrupt a transfer after applying it but before acknowledgement, reconnect and check for duplicate operations. Repeat with a task moving between archive tiers.
+7. **Everyday edits.** Create a task with a due date, deadline, priority, new tag and time entry. Change its schedule and remove the last reference to the tag. Sync both ways and check that the next sync sends no duplicate. Move a whole tree across the selection boundary and verify parent totals after deleting a tracked subtask.
+8. **Conflicts and retries.** Edit the same task on two devices. Exercise both conflict choices. Interrupt a transfer after applying it but before acknowledgement, reconnect and check for duplicate operations. Repeat with a task moving between archive tiers.
 
 ## Protocol notes
 
@@ -71,7 +72,7 @@ Scoped field reconciliation derives batches from projected snapshots, validates 
 
 The device-local delivery journal persists separate inbound and outbound sequences per target and revision. Pending messages and their outbound baseline checkpoints are encrypted with the target key before writing and retained until the matching acknowledgement commits. Receiving the latest committed message again is idempotent, and a scope revision cannot advance while a delivery is pending.
 
-Scoped task-tree reconciliation prepares native create, delete, reparent, project-move and ordering operations. Both graph endpoints must have valid project/root/parent membership. Deleting a task requires its current content to match the sender's baseline, and structural conflicts in an affected project stop the batch. Independent changes in other selected projects and shared tag members from excluded projects are preserved. Single-task cross-scope moves, incremental archive transitions, legacy TASK reminder migration during bootstrap, and verified tracked parent-time rollups on reparenting are implemented. Multi-task cross-scope tree moves, legacy NOTE reminders, tracked subtask deletions, and newly created tasks with unsupported dependent metadata remain guarded.
+Scoped task-tree reconciliation prepares native create, delete, reparent, project-move and ordering operations. Both graph endpoints must have valid project/root/parent membership. A concurrent edit to a task marked for deletion prompts for a choice. Conflicting project layouts can still stop the batch. Independent changes in other selected projects and shared tag members from excluded projects are preserved. Complete trees can cross a selection boundary. Split trees, legacy NOTE reminders and unsupported dependent metadata still stop delivery. Bootstrap migrates legacy TASK reminders. Reparenting and deleting tracked subtasks require verified parent time totals.
 
 Scoped Wi-Fi delivery uses a dedicated HTTPS mailbox route for each target, revision and direction. A PC's target password and the phone's native relay token authorize opposite directions. The relay persists encrypted deliveries until the matching receiver acknowledgement, and cannot route the scoped request into legacy or full-profile DAV. The client coordinates the delivery journal, scoped projection and existing crash-safe operation apply path under target and operation-log locks. Accepted inbound changes rebase the encrypted outbound checkpoints to avoid echoing them, while independent unsent edits remain available for delivery.
 

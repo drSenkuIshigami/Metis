@@ -311,6 +311,51 @@ describe('ScopedWifiSyncService', () => {
     expect(transport.publish).not.toHaveBeenCalled();
   });
 
+  it('keeps local edits and skips a mixed archive transition without losing delivery state', async () => {
+    const archived = { ...DEFAULT_TASK, id: 'archived', projectId: 'work', created: 1 };
+    current.archiveYoung.task.ids.push(archived.id);
+    current.archiveYoung.task.entities[archived.id] = archived;
+    await service.establishBaseline(connection, current);
+    const remote = structuredClone(current);
+    remote.task.entities['workTask'] = {
+      ...remote.task.entities['workTask']!,
+      title: 'Remote edit',
+    };
+    remote.archiveYoung.task.ids = [];
+    delete remote.archiveYoung.task.entities[archived.id];
+    remote.archiveOld.task.ids.push(archived.id);
+    remote.archiveOld.task.entities[archived.id] = archived;
+    const batch = createScopedProjectChangeBatch(
+      scope,
+      { ...scope, sequence: 0 },
+      current,
+      remote,
+    );
+    current.task.entities['workTask'] = {
+      ...current.task.entities['workTask']!,
+      title: 'Local edit',
+    };
+    transport.receive.and.resolveTo(await incomingEnvelope(batch));
+    const save = spyOn(
+      TestBed.inject(ArchiveDbAdapter),
+      'saveArchivesAtomic',
+    ).and.resolveTo();
+    const result = await service.sync(connection, async () => 'USE_LOCAL');
+    expect(result.conflictKeptLocal).toBe(1);
+    expect(result.sent).toBeTrue();
+    expect(save).not.toHaveBeenCalled();
+    expect(remoteOps.applyNonConflictingOps).not.toHaveBeenCalled();
+    expect(current.archiveYoung.task.entities[archived.id]).toEqual(archived);
+    expect(current.task.entities['workTask']!.title).toBe('Local edit');
+    expect(transport.acknowledge).toHaveBeenCalledTimes(1);
+    const outbound = transport.publish.calls.mostRecent().args[1];
+    const reply = await TestBed.inject(
+      OperationEncryptionService,
+    ).decryptPayload<ScopedProjectChangeBatch>(outbound.ciphertext, targetKey);
+    expect(reply.archiveTransition?.movedBetweenTiers[0].to).toBe('archiveYoung');
+    expect(reply.changes[0].after).toBe('Local edit');
+  });
+
   it('keeps the PC archive intact on a failed live update and verifies storage before ack', async () => {
     await service.establishBaseline(connection, current);
     const after = snapshot();
@@ -390,6 +435,7 @@ describe('ScopedWifiSyncService', () => {
         field: 'title',
         before: 'Initial',
         after: 'First work edit',
+        title: 'First work edit',
       },
     ]);
     current = snapshot('Second work edit', 'Second private edit');
@@ -415,6 +461,7 @@ describe('ScopedWifiSyncService', () => {
         field: 'title',
         before: 'First work edit',
         after: 'Second work edit',
+        title: 'Second work edit',
       },
     ]);
     expect((await journal.getState(scope)).outbound.sequence).toBe(1);

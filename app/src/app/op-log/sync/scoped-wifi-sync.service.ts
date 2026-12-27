@@ -398,7 +398,8 @@ export class ScopedWifiSyncService {
           batch,
           connection.targetKey,
         );
-        const transition = batch.archiveTransition;
+        const transition =
+          conflictResolution === 'USE_LOCAL' ? undefined : batch.archiveTransition;
         if (
           transition &&
           connection.role === 'phone' &&

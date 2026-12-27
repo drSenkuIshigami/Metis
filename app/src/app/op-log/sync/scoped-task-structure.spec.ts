@@ -17,6 +17,7 @@ import {
   rebaseScopedProjection,
   ProjectSyncScope,
   ScopedProjectChangeBatch,
+  ScopedConflictError,
   ScopedProjectCursor,
 } from './scoped-project-reconciliation';
 
@@ -165,7 +166,18 @@ describe('Scoped structural task reconciliation', () => {
     const batch = createScopedProjectChangeBatch(scope, cursor, before, after);
     const concurrent = snapshot();
     put(concurrent, { ...concurrent.task.entities['child']!, title: 'Concurrent edit' });
-    expect(() => plan(batch, concurrent)).toThrowError(/deletion conflict/);
+    expect(() => plan(batch, concurrent)).toThrowError(ScopedConflictError);
+    const remote = planScopedProjectReconciliation(
+      scope,
+      cursor,
+      batch,
+      concurrent,
+      'receiver',
+      {},
+      1,
+      'USE_REMOTE',
+    );
+    expect(remote.operations.some((op) => op.entityIds?.includes('child'))).toBeTrue();
     const applied = apply(batch, snapshot());
     expect(applied.task.entities['root']).toBeUndefined();
     expect(applied.task.entities['child']).toBeUndefined();
@@ -284,7 +296,7 @@ describe('Scoped structural task reconciliation', () => {
     expect(rebased.task.entities['privateTask']).toBeUndefined();
   });
 
-  it('rejects boundary crossings, identity collisions, cyclic graphs and concurrent structure changes', () => {
+  it('exports a complete tree and rejects identity collisions, cyclic graphs and concurrent structure changes', () => {
     const before = snapshot();
     const crossed = snapshot();
     put(crossed, { ...crossed.task.entities['root']!, projectId: 'personal' });
@@ -297,9 +309,13 @@ describe('Scoped structural task reconciliation', () => {
       ...crossed.project.entities['personal']!,
       taskIds: ['privateTask', 'root'],
     };
-    expect(() =>
-      createScopedProjectChangeBatch(scope, cursor, before, crossed),
-    ).toThrowError(/boundary/);
+    const moved = createScopedProjectChangeBatch(scope, cursor, before, crossed);
+    expect(moved.crossScopeMoves?.exportedOut.map(({ id }) => id).sort()).toEqual([
+      'child',
+      'root',
+    ]);
+    expect(JSON.stringify(moved)).not.toContain('personal');
+    expect(apply(moved, snapshot()).task.entities['root']).toBeUndefined();
     const cyclic = snapshot();
     put(cyclic, { ...cyclic.task.entities['root']!, parentId: 'child' });
     put(cyclic, { ...cyclic.task.entities['child']!, subTaskIds: ['root'] });
@@ -330,7 +346,7 @@ describe('Scoped structural task reconciliation', () => {
       ...concurrent.project.entities['work']!,
       taskIds: ['root', 'concurrent'],
     };
-    expect(() => plan(batch, concurrent)).toThrowError(/structure conflict/);
+    expect(() => plan(batch, concurrent)).toThrowError(ScopedConflictError);
   });
 
   it('reparents a tracked subtask with rolled-up parent time updates and no echo', () => {
@@ -419,8 +435,24 @@ describe('Scoped structural task reconciliation', () => {
       timeEstimate: 0,
       timeSpentOnDay: {},
     });
+    const batch = createScopedProjectChangeBatch(scope, cursor, before, deletedChild);
+    expect(batch.taskStructure?.parentTimeUpdates).toEqual([
+      { id: 'root', timeSpent: 0, timeEstimate: 0, timeSpentOnDay: {} },
+    ]);
+    const deletionPlan = planScopedProjectReconciliation(
+      scope,
+      cursor,
+      batch,
+      before,
+      'receiver',
+      {},
+      1,
+    );
+    expect(deletionPlan.operations.some((op) => op.entityId === 'root')).toBeTrue();
+    const tampered = structuredClone(batch);
+    tampered.taskStructure!.parentTimeUpdates![0]!.timeSpent = 9999;
     expect(() =>
-      createScopedProjectChangeBatch(scope, cursor, before, deletedChild),
+      planScopedProjectReconciliation(scope, cursor, tampered, before, 'receiver', {}, 1),
     ).toThrowError(/parent time reconciliation/);
   });
 });

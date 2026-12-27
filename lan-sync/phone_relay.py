@@ -6,6 +6,7 @@ independent copy of the sync files.
 """
 
 import base64
+import hashlib
 import json
 import os
 import queue
@@ -15,13 +16,14 @@ import threading
 import time
 from pathlib import Path
 from target_scope import normalize_scope
-from scoped_mailbox import ScopedMailbox, MailboxConflict
+from scoped_mailbox import ScopedMailbox, MailboxConflict, cleanup_target_mailboxes
 
 
 MAX_BODY = 110 * 1024 * 1024
 MAX_MESSAGE = 150 * 1024 * 1024
 METHODS = {"GET", "HEAD", "PUT", "DELETE", "MKCOL", "PROPFIND"}
 POLL_STALE_SECONDS = 20
+OFFER_TTL_SECONDS = 900
 
 
 class PhoneRelay:
@@ -122,17 +124,68 @@ class PhoneRelay:
                 return record
         return None
 
+    def _load_offer(self):
+        if not self.offer_path.exists():
+            return None
+        try:
+            offer = json.loads(self.offer_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(offer, dict) or "scope" not in offer or "projects" not in offer:
+            return None
+        expires_at = offer.get("offerExpiresAt")
+        if expires_at is not None and (not isinstance(expires_at, (int, float)) or time.time() > expires_at):
+            return None
+        return offer
+
+    @staticmethod
+    def _public_offer(offer):
+        return {"scope": offer["scope"], "projects": offer["projects"]}
+
+    def has_expired_offer(self):
+        with self.lock:
+            return self.offer_path.exists() and self._load_offer() is None
+
+    def get_pair_offer(self):
+        with self.lock:
+            offer = self._load_offer()
+            if not offer:
+                return None, None
+            token = offer.get("offerToken")
+            expires_at = offer.get("offerExpiresAt")
+            if (
+                not isinstance(token, str)
+                or not token
+                or not isinstance(expires_at, (int, float))
+                or time.time() > expires_at
+            ):
+                return self._public_offer(offer), None
+            return self._public_offer(offer), token
+
+    def _basic_password(self, environ):
+        auth = environ.get("HTTP_AUTHORIZATION", "")
+        if not auth.startswith("Basic "):
+            return None
+        try:
+            decoded = base64.b64decode(auth[6:], validate=True).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            return None
+        if not decoded.startswith("metis:"):
+            return None
+        return decoded[6:]
+
     def info(self):
         with self.lock:
             active_targets = [r for r in self.targets.values() if not r.get("revoked", False)]
+            offer = self._load_offer()
             if not self.registration:
                 info = {
                     "hubSupported": True,
                     "scopeTransportSupported": True,
                     "targetsCount": len(active_targets),
                 }
-                if self.offer_path.exists():
-                    info["scopeOffer"] = json.loads(self.offer_path.read_text(encoding="utf-8"))
+                if offer:
+                    info["scopeOffer"] = self._public_offer(offer)
                 return info
             if "scope" in self.registration:
                 info = self._target_info(self.registration, include_secrets=True)
@@ -146,8 +199,8 @@ class PhoneRelay:
             if "phoneDeviceId" in self.registration:
                 info["phoneDeviceId"] = self.registration["phoneDeviceId"]
             info["targetsCount"] = len(active_targets)
-            if self.offer_path.exists():
-                info["scopeOffer"] = json.loads(self.offer_path.read_text(encoding="utf-8"))
+            if offer:
+                info["scopeOffer"] = self._public_offer(offer)
             return info
 
     def basic_auth(self, environ):
@@ -190,9 +243,13 @@ class PhoneRelay:
         return [body]
 
     def register(self, environ, start_response):
-        if not self.basic_auth(environ):
+        is_master = self.basic_auth(environ)
+        supplied_token = None if is_master else self._basic_password(environ)
+        if not is_master and not supplied_token:
             return self.response(start_response, "403 Forbidden")
         body = json.loads(self.read_body(environ, 8192))
+        if not is_master and (not isinstance(body, dict) or "scope" not in body):
+            return self.response(start_response, "403 Forbidden")
         if (not isinstance(body, dict) or body.get("profile", "").casefold() != self.profile.casefold() or
                 not re.fullmatch(r"[a-f0-9]{32}", body.get("workspaceId", "")) or
                 not all(re.fullmatch(r"[A-Za-z0-9_-]{40,128}", body.get(key, ""))
@@ -221,7 +278,15 @@ class PhoneRelay:
                 if existing_target is None:
                     # A new scoped target may register alongside existing scoped targets
                     # in the same profile (or alongside an offer matching this targetId).
-                    offer = json.loads(self.offer_path.read_text(encoding="utf-8")) if self.offer_path.exists() else None
+                    offer = self._load_offer()
+                    if not is_master:
+                        if (
+                            not offer
+                            or not isinstance(offer.get("offerToken"), str)
+                            or not secrets.compare_digest(supplied_token, offer["offerToken"])
+                            or offer["scope"]["targetId"] != target_id
+                        ):
+                            return self.response(start_response, "403 Forbidden")
                     if offer:
                         proposed = offer["scope"]
                         scope = registration["scope"]
@@ -230,6 +295,9 @@ class PhoneRelay:
                                 not set(scope["projectIds"]).issubset(proposed["projectIds"]) or
                                 not set(scope["pluginIds"]).issubset(proposed["pluginIds"])):
                             return self.response(start_response, "409 Conflict")
+                        if isinstance(offer.get("offerToken"), str) and offer["offerToken"]:
+                            registration["offerTokenHash"] = hashlib.sha256(offer["offerToken"].encode("utf-8")).hexdigest()
+                            registration["offerTokenExpiresAt"] = offer.get("offerExpiresAt", int(time.time()) + OFFER_TTL_SECONDS)
                     elif registration["bootstrapSource"] != "phone":
                         return self.response(start_response, "409 Conflict")
                     registration["targetPassword"] = secrets.token_urlsafe(32)
@@ -238,18 +306,27 @@ class PhoneRelay:
                     registration["revoked"] = False
                     self.targets[target_id] = registration
                     self.save_targets()
-                    if self.offer_path.exists():
-                        offer = json.loads(self.offer_path.read_text(encoding="utf-8"))
-                        if offer["scope"]["targetId"] == target_id:
-                            self.offer_path.unlink(missing_ok=True)
+                    if offer and offer["scope"]["targetId"] == target_id:
+                        self.offer_path.unlink(missing_ok=True)
                     if self.registration is None:
                         self.save_registration(registration)
                         self.registration = registration
                 else:
+                    if not is_master:
+                        stored_hash = existing_target.get("offerTokenHash")
+                        expires_at = existing_target.get("offerTokenExpiresAt")
+                        supplied_hash = hashlib.sha256(supplied_token.encode("utf-8")).hexdigest()
+                        if (
+                            not isinstance(stored_hash, str)
+                            or not isinstance(expires_at, (int, float))
+                            or time.time() > expires_at
+                            or not secrets.compare_digest(supplied_hash, stored_hash)
+                        ):
+                            return self.response(start_response, "403 Forbidden")
                     # Idempotent retry for the same targetId must match credentials/scope.
                     comparable = {
                         k: v for k, v in existing_target.items()
-                        if k not in ("targetPassword", "previousScope", "revoked")
+                        if k not in ("targetPassword", "previousScope", "revoked", "offerTokenHash", "offerTokenExpiresAt")
                     }
                     registration["encryptKey"] = existing_target["encryptKey"]
                     registration["relaySecret"] = existing_target["relaySecret"]
@@ -314,6 +391,7 @@ class PhoneRelay:
             if self.registration and "scope" in self.registration and self.registration["scope"]["targetId"] == target_id:
                 self.save_registration(updated)
                 self.registration = updated
+            cleanup_target_mailboxes(self.state, target_id, keep_revision=next_scope["revision"])
             return self.response(start_response, "200 OK", self._target_info(updated, include_secrets=is_master))
 
     def list_targets(self, environ, start_response):
@@ -343,6 +421,7 @@ class PhoneRelay:
             if self.registration and "scope" in self.registration and self.registration["scope"]["targetId"] == target_id:
                 self.save_registration(updated)
                 self.registration = updated
+            cleanup_target_mailboxes(self.state, target_id)
             return self.response(start_response, "200 OK", self._target_info(updated))
 
     def detach_workspace(self, environ, start_response):
@@ -524,7 +603,12 @@ class PhoneRelay:
             return self.response(start_response, "400 Bad Request")
         if sorted(item["id"] for item in projects) != scope["projectIds"]:
             return self.response(start_response, "400 Bad Request")
-        offer = {"scope": scope, "projects": [{"id": item["id"], "title": item["title"]} for item in projects]}
+        public_offer = {"scope": scope, "projects": [{"id": item["id"], "title": item["title"]} for item in projects]}
+        stored_offer = {
+            **public_offer,
+            "offerToken": secrets.token_urlsafe(32),
+            "offerExpiresAt": int(time.time()) + OFFER_TTL_SECONDS,
+        }
         with self.lock:
             if self.registration is not None and "scope" not in self.registration:
                 return self.response(start_response, "409 Conflict")
@@ -532,11 +616,11 @@ class PhoneRelay:
                 return self.response(start_response, "409 Conflict")
             temporary = self.offer_path.with_suffix(".tmp")
             with temporary.open("w", encoding="utf-8") as output:
-                json.dump(offer, output)
+                json.dump(stored_offer, output)
                 output.flush()
                 os.fsync(output.fileno())
             temporary.replace(self.offer_path)
-        return self.response(start_response, "200 OK", {"scopeOffer": offer})
+        return self.response(start_response, "200 OK", {"scopeOffer": public_offer})
 
     def scoped_delivery(self, environ, start_response):
         match = re.fullmatch(r"/metis-scoped/([a-f0-9]{32})/([1-9][0-9]{0,15})/(phone-to-pc|pc-to-phone|bootstrap)/(message|ack)", environ.get("PATH_INFO", ""))

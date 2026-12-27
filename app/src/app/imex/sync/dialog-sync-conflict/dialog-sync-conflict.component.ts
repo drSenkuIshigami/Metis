@@ -72,7 +72,9 @@ export class DialogSyncConflictComponent {
     inject(SyncProviderManager).getActiveProvider()?.id === SyncProviderId.SuperSync;
 
   isHighlightRemote =
-    this.remote.lastUpdate !== null && this.remote.lastUpdate > this.local.lastUpdate;
+    this.remote.lastUpdate !== null &&
+    this.local.lastUpdate > 0 &&
+    this.remote.lastUpdate > this.local.lastUpdate;
   isHighlightLocal =
     this.remote.lastUpdate !== null && this.local.lastUpdate > this.remote.lastUpdate;
 

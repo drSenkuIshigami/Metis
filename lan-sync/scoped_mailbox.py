@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 import re
+import shutil
+from pathlib import Path
 
 
 class MailboxConflict(ValueError):
@@ -75,3 +77,43 @@ class ScopedMailbox:
         state["acknowledgement"] = identity
         state["pending"] = None
         self._save(state)
+
+
+def cleanup_target_mailboxes(state, target_id, keep_revision=None):
+    """Remove stale revision mailbox dirs for a target without deleting unacked pending messages."""
+    if not isinstance(target_id, str) or not re.fullmatch(r"[a-f0-9]{32}", target_id):
+        raise ValueError("Invalid target identifier")
+    if keep_revision is not None and (type(keep_revision) is not int or keep_revision < 1):
+        raise ValueError("Invalid revision")
+    base = (Path(state) / "scoped-mailboxes").resolve()
+    target_dir = (base / target_id).resolve()
+    if target_dir.parent != base or not target_dir.exists() or not target_dir.is_dir():
+        return []
+    removed = []
+    for entry in sorted(target_dir.iterdir()):
+        if not entry.is_dir() or not re.fullmatch(r"[1-9][0-9]{0,15}", entry.name):
+            continue
+        revision = int(entry.name)
+        if keep_revision is not None and revision == keep_revision:
+            continue
+        has_pending = False
+        for mailbox_file in entry.glob("*.json"):
+            try:
+                data = json.loads(mailbox_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                has_pending = True
+                break
+            if not isinstance(data, dict) or data.get("pending") is not None:
+                has_pending = True
+                break
+        if has_pending:
+            continue
+        shutil.rmtree(entry)
+        removed.append(revision)
+    if keep_revision is None:
+        try:
+            if target_dir.exists() and not any(target_dir.iterdir()):
+                target_dir.rmdir()
+        except OSError:
+            pass
+    return removed

@@ -107,7 +107,17 @@ class PhoneRelayHttpsTest(unittest.TestCase):
                 self.assertNotIn(key, offered)
             self.assertNotIn(target_id.encode(), body)
             self.assertNotEqual(offered["password"], relay.info()["password"])
+            self.assertNotEqual(offered["password"], "legacy-password")
             self.assertNotEqual(offered["encryptKey"], relay.info()["encryptKey"])
+            self.assertNotEqual(offered["encryptKey"], endpoint.pairing["encryptKey"])
+            self.assertEqual(offered["password"], relay.get_pair_offer()[1])
+            stored = json.loads(relay.offer_path.read_text(encoding="utf-8"))
+            stored["offerExpiresAt"] = 0
+            relay.offer_path.write_text(json.dumps(stored), encoding="utf-8")
+            status, body = request("/metis-pair", "GET", "Bearer " + endpoint.token)
+            self.assertEqual(status, "200 OK")
+            self.assertEqual(json.loads(body), {"id": endpoint.pairing["id"], "url": endpoint.pairing["url"],
+                                               "requiresScopeOffer": True, "offerExpired": True})
 
     def test_shared_workspace_and_legacy_store(self):
         with tempfile.TemporaryDirectory() as directory:

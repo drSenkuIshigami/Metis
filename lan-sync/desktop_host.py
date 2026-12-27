@@ -49,16 +49,25 @@ class PairingEndpoint:
                                                ("Bearer " + self.token).encode())):
                 start_response("403 Forbidden", [("Content-Length", "0")])
                 return [b""]
-            info = self.relay.info()
-            if "scopeOffer" in info:
-                # Pairing a new offered target must never expose an existing target's
-                # scope, workspaceId, encryptKey, or targetPassword to the new device.
+            # Read the public offer and its credential together. A replacement offer
+            # must never be returned with the previous target's registration token.
+            with self.relay.lock:
+                info = self.relay.info()
+                _, offer_token = self.relay.get_pair_offer()
+                expired = self.relay.has_expired_offer() or ("scopeOffer" in info and not offer_token)
+            if expired:
+                payload = {"id": self.pairing["id"], "url": self.pairing["url"],
+                           "requiresScopeOffer": True, "offerExpired": True}
+            elif "scopeOffer" in info:
                 pair_info = {
                     key: info[key]
                     for key in ("hubSupported", "scopeTransportSupported", "targetsCount", "scopeOffer")
                     if key in info
                 }
-                payload = {**self.pairing, **pair_info}
+                # The Android wire format expects both fields. The target encryption key
+                # is negotiated at registration, so never disclose the host workspace key.
+                payload = {**self.pairing, **pair_info, "password": offer_token,
+                           "encryptKey": secrets.token_urlsafe(32)}
             elif "scope" in info:
                 # The QR identifies this host, not the phone that already paired.
                 payload = {"id": self.pairing["id"], "url": self.pairing["url"],

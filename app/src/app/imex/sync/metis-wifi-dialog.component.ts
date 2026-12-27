@@ -39,7 +39,10 @@ const wifi = registerPlugin<{
   scan(): Promise<{ text?: string }>;
   redeem(options: {
     code: string;
-  }): Promise<MetisWifiPairing | { id: string; url: string; requiresScopeOffer: true }>;
+  }): Promise<
+    | MetisWifiPairing
+    | { id: string; url: string; requiresScopeOffer: true; offerExpired?: boolean }
+  >;
   pair(options: { url: string; ca: string; id: string }): Promise<void>;
   discover(): Promise<{ url?: string }>;
   listWorkspaceHosts(): Promise<{
@@ -1805,7 +1808,11 @@ export class MetisWifiDialogComponent implements OnInit {
         ? await wifi.redeem({ code: text })
         : (JSON.parse(text) as MetisWifiPairing);
       if ('requiresScopeOffer' in pairing) {
-        if (this.scopedHosts().some((host) => host.id === pairing.id)) {
+        if (pairing.offerExpired) {
+          this.status.set(
+            'The project offer expired. Create a new offer on Windows and scan its QR code again.',
+          );
+        } else if (this.scopedHosts().some((host) => host.id === pairing.id)) {
           await this.connectScopedSaved(pairing.id, pairing.url);
         } else {
           this.status.set(
@@ -2130,7 +2137,27 @@ export class MetisWifiDialogComponent implements OnInit {
     targetName: string,
     conflicts: ScopedConflictItem[],
   ): Promise<DialogConflictResolutionResult | false> {
-    const now = Date.now();
+    const remoteTimes = conflicts
+      .map((item) => item.remoteModified ?? 0)
+      .filter((time) => time > 0);
+    const localTimes = conflicts
+      .map((item) => item.localModified ?? 0)
+      .filter((time) => time > 0);
+    const remoteLastUpdate = remoteTimes.length ? Math.max(...remoteTimes) : null;
+    const localLastUpdate = localTimes.length ? Math.max(...localTimes) : 0;
+    const summaryMap = new Map<string, string[]>();
+    for (const item of conflicts) {
+      const label = item.title?.trim() || item.id;
+      const fields = summaryMap.get(label) ?? [];
+      if (!fields.includes(item.field)) fields.push(item.field);
+      summaryMap.set(label, fields);
+    }
+    const entries = [...summaryMap.entries()].map(
+      ([label, fields]) => `${label} (${fields.join(', ')})`,
+    );
+    const shown = entries.slice(0, 3).join('; ');
+    const more = entries.length > 3 ? ` +${entries.length - 3} more` : '';
+    const detail = `${shown}${more}`;
     const res = await firstValueFrom(
       this.dialog
         .open<DialogSyncConflictComponent, unknown, DialogConflictResolutionResult>(
@@ -2139,16 +2166,16 @@ export class MetisWifiDialogComponent implements OnInit {
             data: {
               reason: ConflictReason.BothNewerLastSync,
               remote: {
-                lastUpdate: now,
-                lastUpdateAction: `${targetName} (${conflicts.length} conflict(s))`,
+                lastUpdate: remoteLastUpdate,
+                lastUpdateAction: `${targetName} — ${detail}`,
                 revMap: {},
                 crossModelVersion: 4,
                 mainModelData: {},
               },
               local: {
-                lastUpdate: now,
+                lastUpdate: localLastUpdate,
                 lastSyncedUpdate: null,
-                lastUpdateAction: `Local edits (${conflicts.length} conflict(s))`,
+                lastUpdateAction: `Local — ${detail}`,
                 metaRev: null,
                 revMap: {},
                 crossModelVersion: 4,

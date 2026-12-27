@@ -11,6 +11,8 @@ import {
   createScopedProjectChangeBatch,
   planScopedProjectReconciliation,
   ProjectSyncScope,
+  rebaseScopedProjection,
+  ScopedConflictError,
   ScopedProjectCursor,
 } from './scoped-project-reconciliation';
 
@@ -108,7 +110,12 @@ describe('Scoped project reconciliation', () => {
     expect(receiver.task.entities['workTask']?.title).toBe('Work task');
     const replayed = { ...receiver, task: applied[TASK_FEATURE_NAME] };
     const reverse = createScopedProjectChangeBatch(scope, cursor, receiver, replayed);
-    expect(reverse.changes).toEqual(batch.changes);
+    expect(reverse.changes).toEqual([
+      {
+        ...batch.changes[0],
+        modified: applied[TASK_FEATURE_NAME].entities['workTask']!.modified,
+      },
+    ]);
   });
 
   it('replays completion and reopening without echoing completion or removing unrelated tags', () => {
@@ -278,5 +285,120 @@ describe('Scoped project reconciliation', () => {
         1,
       ),
     ).toThrowError(/sequence or revision/);
+  });
+
+  it('syncs routine date, priority, time tracking, and new tag changes without echo', () => {
+    const before = snapshot();
+    const after = structuredClone(before);
+    const workTask = after.task.entities['workTask']!;
+    after.task.entities['workTask'] = {
+      ...workTask,
+      dueDay: '2026-12-27',
+      deadlineDay: '2026-12-30',
+      priority: 'high',
+      timeSpent: 3600000,
+      timeSpentOnDay: { ['2026-12-26']: 3600000 },
+      tagIds: ['tag-new'],
+    };
+    after.planner.days['2026-12-27'] = ['workTask'];
+    after.tag.ids = [...after.tag.ids.map(String), 'tag-new'];
+    after.tag.entities['tag-new'] = {
+      ...after.tag.entities[IN_PROGRESS_TAG.id]!,
+      id: 'tag-new',
+      title: 'New',
+      taskIds: ['workTask'],
+    };
+    const batch = createScopedProjectChangeBatch(scope, cursor, before, after);
+    expect(batch.tagDefs?.map((t) => t.id)).toEqual(['tag-new']);
+    const plan = planScopedProjectReconciliation(
+      scope,
+      cursor,
+      batch,
+      before,
+      'receiver',
+      {},
+      1,
+    );
+    expect(plan.operations.some((op) => op.entityId === 'tag-new')).toBeTrue();
+    const rebased = rebaseScopedProjection(scope, before, batch);
+    expect(rebased.task.entities['workTask']!.dueDay).toBe('2026-12-27');
+    expect(rebased.task.entities['workTask']!.tagIds).toEqual(['tag-new']);
+    expect(createScopedProjectChangeBatch(scope, cursor, rebased, after).changes).toEqual(
+      [],
+    );
+  });
+
+  it('replays plugin changes once and rejects unreferenced tag definitions', () => {
+    const selected = { ...scope, pluginIds: ['habits'] };
+    const before = snapshot();
+    const after = snapshot();
+    after.pluginUserData = [{ id: 'habits', data: 'updated' }];
+    const batch = createScopedProjectChangeBatch(selected, cursor, before, after);
+    expect(
+      planScopedProjectReconciliation(selected, cursor, batch, before, 'receiver', {}, 1)
+        .operations.length,
+    ).toBe(1);
+    expect(
+      planScopedProjectReconciliation(selected, cursor, batch, after, 'receiver', {}, 1)
+        .operations,
+    ).toEqual([]);
+    expect(() =>
+      planScopedProjectReconciliation(
+        selected,
+        cursor,
+        { ...batch, tagDefs: [{ ...IN_PROGRESS_TAG, taskIds: [] }] },
+        before,
+        'receiver',
+        {},
+        1,
+      ),
+    ).toThrowError(/tag definition/);
+  });
+
+  it('skips non-scalar and dangling tag edits on USE_LOCAL and includes conflict metadata', () => {
+    const before = snapshot();
+    const remote = structuredClone(before);
+    remote.task.entities['workTask'] = {
+      ...remote.task.entities['workTask']!,
+      title: 'Remote title',
+      modified: 3000,
+      tagIds: ['tag-rem'],
+    };
+    remote.tag.ids = [...remote.tag.ids.map(String), 'tag-rem'];
+    remote.tag.entities['tag-rem'] = {
+      ...remote.tag.entities[IN_PROGRESS_TAG.id]!,
+      id: 'tag-rem',
+      title: 'Remote tag',
+      taskIds: ['workTask'],
+    };
+    const local = structuredClone(before);
+    local.task.entities['workTask'] = {
+      ...local.task.entities['workTask']!,
+      title: 'Local title',
+      modified: 4000,
+    };
+    const batch = createScopedProjectChangeBatch(scope, cursor, before, remote);
+    let caught: ScopedConflictError | undefined;
+    try {
+      planScopedProjectReconciliation(scope, cursor, batch, local, 'receiver', {}, 1);
+    } catch (err) {
+      caught = err as ScopedConflictError;
+    }
+    expect(caught instanceof ScopedConflictError).toBeTrue();
+    expect(caught?.conflicts[0]?.localModified).toBe(4000);
+    expect(caught?.conflicts[0]?.remoteModified).toBe(3000);
+    expect(caught?.conflicts[0]?.title).toBeDefined();
+
+    const keepLocal = planScopedProjectReconciliation(
+      scope,
+      cursor,
+      batch,
+      local,
+      'receiver',
+      {},
+      1,
+      'USE_LOCAL',
+    );
+    expect(keepLocal.operations).toEqual([]);
   });
 });

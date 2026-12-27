@@ -45,7 +45,7 @@ If the project starts on Windows, select it there and choose **Offer selected pr
 
 - **Profiles** — Use **Profiles to sync** for each device. Pair each profile separately. Metis skips unchecked profiles during reconnect and sync.
 - **Projects and plugins** — Edit the selection for a paired device or revoke its access. Removing a project from the selection keeps the source project. Previously exported copies and backups remain wherever they were saved.
-- **Current limits** — Completion, reopening and reminder clears have focused test coverage. Some scheduling, time tracking, tag and structural edits can still stop a transfer. See the [selective sync roadmap and test checklist](lan-sync/SELECTIVE-SYNC.md).
+- **Current limits** — The source build supports completion, scheduling, time entries, tags and whole task trees. Some concurrent structural edits and tasks with external issue links can still stop a transfer. See the [selective sync roadmap and test checklist](lan-sync/SELECTIVE-SYNC.md).
 
 ## What's new in v0.2.0
 
@@ -117,7 +117,7 @@ The next sync milestone is a reliable round trip from Work PC through Android to
 
 | Area | Direction |
 | --- | --- |
-| **Selective sync** | Support more everyday task edits, improve conflict handling and verify privacy across devices. [Track the work](lan-sync/SELECTIVE-SYNC.md). |
+| **Selective sync** | Verify everyday edits across devices, improve conflict handling and check that excluded projects stay private. [Track the work](lan-sync/SELECTIVE-SYNC.md). |
 | ✅ **Tasks** | Continue improving reminders, nested tasks, daily priorities and quick capture. |
 | 📝 **Knowledge** | Develop integrated notebooks, searchable notes, attachments, and links between notes and tasks. |
 | 📅 **Calendar** | Expand scheduling, context-based reminders and a guided morning or evening review. |

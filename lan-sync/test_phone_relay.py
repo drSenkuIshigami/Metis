@@ -514,5 +514,166 @@ class PhoneRelayTest(unittest.TestCase):
         self.assertEqual(exchange(home, "GET")[2], b"office")
 
 
+    def test_offer_token_is_scoped_expiring_and_supports_idempotent_retry(self):
+        import hashlib, time
+        folder = self.root / "offer-token"
+        folder.mkdir()
+        relay = PhoneRelay(folder, self.password, "Work")
+        scope = {
+            "targetId": "f" * 32,
+            "name": "Office",
+            "revision": 1,
+            "projectIds": ["work"],
+            "pluginIds": [],
+        }
+        status, _, body = self.call(
+            relay,
+            "/metis-scoped-setup",
+            body=json.dumps({"scope": scope, "projects": [{"id": "work", "title": "Work"}]}).encode(),
+        )
+        self.assertEqual(status, "200 OK")
+        # Public info/setup response must never leak the internal offerToken.
+        self.assertNotIn("offerToken", json.loads(body)["scopeOffer"])
+        self.assertNotIn("offerToken", relay.info()["scopeOffer"])
+        public_offer, offer_token = relay.get_pair_offer()
+        self.assertEqual(public_offer["scope"], scope)
+        self.assertIsInstance(offer_token, str)
+        self.assertGreaterEqual(len(offer_token), 32)
+        offer_auth = "Basic " + base64.b64encode(("metis:" + offer_token).encode()).decode()
+
+        # Cannot use offerToken for admin endpoints or full-profile registration.
+        self.assertEqual(self.call(relay, "/metis-relay/targets", auth=offer_auth)[0], "403 Forbidden")
+        self.assertEqual(self.call(relay, "/metis-relay/status", "GET", auth=offer_auth)[0], "403 Forbidden")
+        self.assertEqual(
+            self.call(relay, "/metis-relay/register", body=json.dumps(self.registration).encode(), auth=offer_auth)[0],
+            "403 Forbidden",
+        )
+
+        # Cannot use offerToken for a different targetId.
+        wrong_scope = {**scope, "targetId": "e" * 32}
+        wrong_reg = {**self.registration, "workspaceId": "e" * 32, "scope": wrong_scope, "bootstrapSource": "pc"}
+        self.assertEqual(
+            self.call(relay, "/metis-relay/register", body=json.dumps(wrong_reg).encode(), auth=offer_auth)[0],
+            "403 Forbidden",
+        )
+
+        # Valid registration consumes offer file and returns target secrets, without exposing offerTokenHash.
+        valid_reg = {**self.registration, "workspaceId": scope["targetId"], "scope": scope, "bootstrapSource": "pc"}
+        status, _, reg_body = self.call(
+            relay, "/metis-relay/register", body=json.dumps(valid_reg).encode(), auth=offer_auth
+        )
+        self.assertEqual(status, "200 OK")
+        registered = json.loads(reg_body)
+        self.assertNotIn("offerTokenHash", registered)
+        self.assertNotIn("offerTokenExpiresAt", registered)
+        self.assertEqual(
+            relay.targets[scope["targetId"]]["offerTokenHash"],
+            hashlib.sha256(offer_token.encode("utf-8")).hexdigest(),
+        )
+        self.assertIsNone(relay.get_pair_offer()[0])
+
+        # Idempotent retry with the same offerToken succeeds within TTL, fails after TTL.
+        retry_status, _, retry_body = self.call(
+            relay, "/metis-relay/register", body=json.dumps(valid_reg).encode(), auth=offer_auth
+        )
+        self.assertEqual(retry_status, "200 OK")
+        self.assertEqual(json.loads(retry_body)["password"], registered["password"])
+
+        relay.targets[scope["targetId"]]["offerTokenExpiresAt"] = time.time() - 5
+        relay.save_targets()
+        self.assertEqual(
+            self.call(relay, "/metis-relay/register", body=json.dumps(valid_reg).encode(), auth=offer_auth)[0],
+            "403 Forbidden",
+        )
+
+        # Expired unconsumed offer cannot be served or registered.
+        scope2 = {**scope, "targetId": "d" * 32}
+        self.assertEqual(
+            self.call(
+                relay,
+                "/metis-scoped-setup",
+                body=json.dumps({"scope": scope2, "projects": [{"id": "work", "title": "Work"}]}).encode(),
+            )[0],
+            "200 OK",
+        )
+        stored = json.loads(relay.offer_path.read_text(encoding="utf-8"))
+        expired_token = stored["offerToken"]
+        stored["offerExpiresAt"] = time.time() - 10
+        relay.offer_path.write_text(json.dumps(stored), encoding="utf-8")
+        self.assertNotIn("scopeOffer", relay.info())
+        self.assertEqual(relay.get_pair_offer(), (None, None))
+        expired_auth = "Basic " + base64.b64encode(("metis:" + expired_token).encode()).decode()
+        reg2 = {**self.registration, "workspaceId": scope2["targetId"], "scope": scope2, "bootstrapSource": "pc"}
+        self.assertEqual(
+            self.call(relay, "/metis-relay/register", body=json.dumps(reg2).encode(), auth=expired_auth)[0],
+            "403 Forbidden",
+        )
+
+    def test_mailbox_cleanup_removes_stale_and_revoked_but_preserves_pending(self):
+        import hashlib
+        from scoped_mailbox import ScopedMailbox, cleanup_target_mailboxes
+        folder = self.root / "mailbox-cleanup"
+        folder.mkdir()
+        relay = PhoneRelay(folder, self.password, "Work")
+        tid = "c" * 32
+        s1 = {"targetId": tid, "name": "Laptop", "revision": 1, "projectIds": ["work"], "pluginIds": []}
+        s2 = {**s1, "revision": 2, "projectIds": ["other", "work"]}
+        status, _, body = self.call(
+            relay,
+            "/metis-relay/register",
+            body=json.dumps({**self.registration, "workspaceId": tid, "scope": s1}).encode(),
+        )
+        self.assertEqual(status, "200 OK")
+        info = json.loads(body)
+        pc = "Basic " + base64.b64encode(("metis:" + info["password"]).encode()).decode()
+        phone = "Bearer " + info["relaySecret"]
+        ct = base64.b64encode(b"x" * 64).decode()
+        msg = {
+            "targetId": tid,
+            "revision": 1,
+            "sequence": 1,
+            "messageId": hashlib.sha256(ct.encode("utf-8")).hexdigest(),
+            "ciphertext": ct,
+        }
+        # Publish and acknowledge rev 1 bootstrap so rev 1 dir exists with no pending delivery.
+        self.assertEqual(
+            self.call(relay, f"/metis-scoped/{tid}/1/bootstrap/message", "PUT", json.dumps(msg).encode(), phone)[0],
+            "200 OK",
+        )
+        ack = {k: v for k, v in msg.items() if k != "ciphertext"}
+        self.assertEqual(
+            self.call(relay, f"/metis-scoped/{tid}/1/bootstrap/ack", "POST", json.dumps(ack).encode(), pc)[0],
+            "200 OK",
+        )
+        rev1_dir = folder / "scoped-mailboxes" / tid / "1"
+        self.assertTrue(rev1_dir.exists())
+
+        # Revise to rev 2: rev 1 directory (no pending) should be cleaned up.
+        self.assertEqual(
+            self.call(relay, "/metis-relay/revise", body=json.dumps({"scope": s2}).encode())[0],
+            "200 OK",
+        )
+        self.assertFalse(rev1_dir.exists())
+
+        # Create a pending delivery in rev 2, then revoke: pending rev 2 dir must be preserved.
+        msg2 = {**msg, "revision": 2}
+        self.assertEqual(
+            self.call(relay, f"/metis-scoped/{tid}/2/bootstrap/message", "PUT", json.dumps(msg2).encode(), phone)[0],
+            "200 OK",
+        )
+        rev2_dir = folder / "scoped-mailboxes" / tid / "2"
+        self.assertTrue(rev2_dir.exists())
+        self.assertEqual(
+            self.call(relay, "/metis-relay/targets/revoke", body=json.dumps({"targetId": tid}).encode())[0],
+            "200 OK",
+        )
+        self.assertTrue(rev2_dir.exists())
+
+        # Once acknowledged, cleanup removes rev 2 and empty target dir.
+        ScopedMailbox(folder, tid, 2, "bootstrap").acknowledge({k: v for k, v in msg2.items() if k != "ciphertext"})
+        self.assertEqual(cleanup_target_mailboxes(folder, tid), [2])
+        self.assertFalse(rev2_dir.exists())
+        self.assertFalse((folder / "scoped-mailboxes" / tid).exists())
+
 if __name__ == "__main__":
     unittest.main()
