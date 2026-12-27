@@ -2,11 +2,14 @@ package com.superproductivity.superproductivity.widget
 
 import com.superproductivity.superproductivity.MetisProfileStorage
 import android.content.Context
+import android.os.Build
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 /**
@@ -191,9 +194,18 @@ class CaptureInbox(private val dir: File) {
             out.write(json.toString().toByteArray(Charsets.UTF_8))
             out.fd.sync()
         }
-        if (!tmp.renameTo(File(dir, "$id.json"))) {
+        val target = File(dir, "$id.json")
+        try {
+            // Android 24–25 have POSIX rename but no java.nio.file. On the host
+            // JVM (SDK_INT == 0), File.renameTo cannot replace a file on Windows.
+            if (Build.VERSION.SDK_INT in 1 until Build.VERSION_CODES.O) {
+                if (!tmp.renameTo(target)) throw IOException("Could not commit capture")
+            } else {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } catch (e: IOException) {
             tmp.delete()
-            throw IOException("Could not commit capture")
+            throw IOException("Could not commit capture", e)
         }
     }
 

@@ -90,6 +90,12 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 snapshot.at
             )
             TrackingForegroundService.requestStop(context)
+            try {
+                com.superproductivity.superproductivity.widget.TaskListWidgetProvider.refreshAll(context)
+                com.superproductivity.superproductivity.widget.FocusTimerWidgetProvider.refreshAll(context)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to refresh widgets after tracking action", e)
+            }
         }
 
         private fun handleFocus(context: Context, type: String, pauseNative: Boolean) {

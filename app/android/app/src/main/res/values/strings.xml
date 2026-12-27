@@ -139,4 +139,23 @@
   <string name="widget_tracking_pause">Pause tracking</string>
   <string name="widget_tracking_done">Mark tracked task done</string>
   <string name="widget_task_track">Start or pause task timer</string>
+
+  <!-- Widget previews, Focus Timer widget, privacy banner & pin helper -->
+  <string name="widget_preview_task_1">Plan weekly sprint</string>
+  <string name="widget_preview_task_2">Review PRs</string>
+  <string name="widget_preview_task_3">Send project update</string>
+  <string name="widget_cfg_privacy_notice">Local lock or screen capture protection is currently hiding widget data. Unlock or disable protection in Metis to show projects, tags, and tasks.</string>
+  <string name="widget_focus_title">Focus Timer</string>
+  <string name="widget_focus_description">Shows the active tracked task with quick Pause, Done, and Add buttons</string>
+  <string name="widget_focus_idle">Ready to focus</string>
+  <string name="widget_focus_tap_to_open">Tap to open Metis and start a task</string>
+  <string name="widget_focus_active_sub">Tracking on this device</string>
+  <string name="widget_focus_preview_title">Deep work session</string>
+  <string name="widget_focus_preview_sub">Tracking on this device</string>
+  <string name="reliability_section_widgets">Home-screen widgets</string>
+  <string name="reliability_widgets_visibility_title">Widget content visibility</string>
+  <string name="reliability_widgets_visible_desc">Widgets can display Today, projects, tags, and focus status.</string>
+  <string name="reliability_widgets_hidden_desc">Hidden while local lock or screen capture protection is active.</string>
+  <string name="reliability_pin_widget">Add</string>
+  <string name="reliability_pin_unavailable">Add this widget from your launcher’s widget picker.</string>
 </resources>

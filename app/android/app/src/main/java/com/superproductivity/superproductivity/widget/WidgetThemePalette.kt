@@ -8,6 +8,8 @@ import com.superproductivity.superproductivity.R
 
 internal data class WidgetPalette(
     val background: Int,
+    val backgroundRgb: Int,
+    val backgroundAlpha: Int,
     val ink: Int,
     val inkMuted: Int,
     val separator: Int,
@@ -42,6 +44,8 @@ internal object WidgetThemePalette {
             )
             return WidgetPalette(
                 background = withAlpha(baseBg, alpha),
+                backgroundRgb = opaqueRgb(baseBg),
+                backgroundAlpha = alpha,
                 ink = ink,
                 inkMuted = inkMuted,
                 separator = withAlpha(ink, 28),
@@ -50,16 +54,22 @@ internal object WidgetThemePalette {
         }
 
         return if (useDark) {
+            val base = Color.parseColor("#131314")
             WidgetPalette(
-                background = withAlpha(Color.parseColor("#131314"), alpha),
+                background = withAlpha(base, alpha),
+                backgroundRgb = base,
+                backgroundAlpha = alpha,
                 ink = Color.parseColor("#E6E6E6"),
                 inkMuted = Color.parseColor("#B3EBEBEB"),
                 separator = Color.parseColor("#24FFFFFF"),
                 accent = Color.parseColor("#A05DB1"),
             )
         } else {
+            val base = Color.parseColor("#FFFFFF")
             WidgetPalette(
-                background = withAlpha(Color.parseColor("#FFFFFF"), alpha),
+                background = withAlpha(base, alpha),
+                backgroundRgb = base,
+                backgroundAlpha = alpha,
                 ink = Color.parseColor("#1F2328"),
                 inkMuted = Color.parseColor("#656D76"),
                 separator = Color.parseColor("#1F000000"),
@@ -67,6 +77,9 @@ internal object WidgetThemePalette {
             )
         }
     }
+
+    internal fun opaqueRgb(color: Int): Int =
+        Color.rgb(Color.red(color), Color.green(color), Color.blue(color))
 
     private fun withAlpha(color: Int, alpha: Int): Int =
         Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))

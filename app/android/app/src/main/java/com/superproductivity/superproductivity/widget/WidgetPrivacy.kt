@@ -35,5 +35,6 @@ internal object WidgetPrivacy {
     fun refresh(context: Context) {
         TaskListWidgetProvider.refreshAll(context)
         QuickCaptureWidgetProvider.refreshAll(context)
+        FocusTimerWidgetProvider.refreshAll(context)
     }
 }

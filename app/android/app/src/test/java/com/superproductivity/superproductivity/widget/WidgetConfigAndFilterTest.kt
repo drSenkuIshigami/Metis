@@ -85,4 +85,11 @@ class WidgetConfigAndFilterTest {
             ),
         )
     }
+
+    @Test
+    fun alphaForOpacity_mapsPercentToByteRange() {
+        assertEquals(51, WidgetConfig.alphaForOpacity(20))
+        assertEquals(255, WidgetConfig.alphaForOpacity(100))
+        assertEquals(255, WidgetConfig.alphaForOpacity(140))
+    }
 }

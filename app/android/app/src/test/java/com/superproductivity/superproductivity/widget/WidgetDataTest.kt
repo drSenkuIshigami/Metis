@@ -291,6 +291,12 @@ class WidgetDataTest {
     }
 
     @Test
+    fun onlyLocalTrackingExposesWidgetControls() {
+        val json = """{"v":1,"currentTask":{"id":"t1","title":"Writing","deviceLabel":"Phone","isLocal":true}}"""
+        assertEquals(WidgetCurrentTask("Writing", "Phone", isLocal = true), WidgetData.parseCurrentTask(json, NOW))
+    }
+
+    @Test
     fun nullCurrentTaskParsesToNull() {
         assertNull(WidgetData.parseCurrentTask("""{"v":1,"tasks":[],"currentTask":null}""", NOW))
     }

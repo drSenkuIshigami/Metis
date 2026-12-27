@@ -27,11 +27,10 @@
   </style>
 
 
-  <!-- The widget picker shows its own AlertDialog over the home screen. -->
+  <!-- Full-screen opaque DayNight theme for the configurable widget settings screen. -->
   <style name="AppTheme.WidgetConfigure" parent="AppTheme.NoActionBar">
-    <item name="android:windowIsTranslucent">true</item>
-    <item name="android:windowBackground">@android:color/transparent</item>
-    <item name="android:backgroundDimEnabled">false</item>
+    <item name="android:windowBackground">@color/windowBackground</item>
+    <item name="colorAccent">@color/widget_brand</item>
   </style>
 
 

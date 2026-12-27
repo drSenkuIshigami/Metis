@@ -365,7 +365,16 @@ class TaskListWidgetProvider : AppWidgetProvider() {
             for (appWidgetId in appWidgetIds) {
                 val inactive = !WidgetProfileSelection.matchesActive(context, appWidgetId)
                 if (snapshot == null || inactive) {
+                    val fallbackConfig = WidgetConfigStore.load(context, appWidgetId)
+                    val palette = WidgetThemePalette.resolve(context, fallbackConfig)
                     val views = RemoteViews(context.packageName, R.layout.widget_task_list)
+                    views.setInt(R.id.widget_bg_layer, "setColorFilter", palette.backgroundRgb)
+                    views.setInt(R.id.widget_bg_layer, "setImageAlpha", palette.backgroundAlpha)
+                    views.setInt(R.id.widget_brand_icon, "setColorFilter", palette.accent)
+                    views.setTextColor(R.id.widget_header_title, palette.ink)
+                    views.setInt(R.id.widget_add, "setColorFilter", palette.ink)
+                    views.setInt(R.id.widget_separator, "setBackgroundColor", palette.separator)
+                    views.setTextColor(R.id.widget_empty, palette.inkMuted)
                     val open = PendingIntent.getActivity(context, 0, openTodayIntent(context),
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                     views.setTextViewText(R.id.widget_header_title, context.getString(R.string.widget_header_title))
@@ -436,7 +445,8 @@ class TaskListWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_task_list)
             val palette = WidgetThemePalette.resolve(context, config)
 
-            views.setInt(R.id.widget_bg_layer, "setColorFilter", palette.background)
+            views.setInt(R.id.widget_bg_layer, "setColorFilter", palette.backgroundRgb)
+            views.setInt(R.id.widget_bg_layer, "setImageAlpha", palette.backgroundAlpha)
             views.setInt(R.id.widget_brand_icon, "setColorFilter", palette.accent)
             views.setTextColor(R.id.widget_header_title, palette.ink)
             views.setInt(R.id.widget_add, "setColorFilter", palette.ink)
@@ -462,6 +472,9 @@ class TaskListWidgetProvider : AppWidgetProvider() {
                     R.id.widget_tracking_device,
                     context.getString(R.string.widget_tracking_device, currentTask.deviceLabel)
                 )
+                val controls = if (currentTask.isLocal) View.VISIBLE else View.GONE
+                views.setViewVisibility(R.id.widget_tracking_pause, controls)
+                views.setViewVisibility(R.id.widget_tracking_done, controls)
                 views.setOnClickPendingIntent(
                     R.id.widget_tracking_pause,
                     com.superproductivity.superproductivity.receiver.NotificationActionReceiver.pendingIntent(

@@ -7,6 +7,7 @@ import android.util.Log
 import com.superproductivity.superproductivity.service.BackgroundSyncCredentialStore
 import com.superproductivity.superproductivity.service.ReminderNotificationHelper
 import com.superproductivity.superproductivity.service.SyncReminderScheduler
+import com.superproductivity.superproductivity.widget.FocusTimerWidgetProvider
 import com.superproductivity.superproductivity.widget.QuickCaptureWidgetProvider
 import com.superproductivity.superproductivity.widget.TaskListWidgetProvider
 
@@ -36,6 +37,7 @@ class BootReceiver : BroadcastReceiver() {
         try {
             TaskListWidgetProvider.refreshAll(context)
             QuickCaptureWidgetProvider.refreshAll(context)
+            FocusTimerWidgetProvider.refreshAll(context)
         } catch (e: Exception) {
             Log.w(TAG, "Widget refresh after boot failed", e)
         }

@@ -171,6 +171,68 @@ class ReliabilityCheckActivity : AppCompatActivity() {
                 com.superproductivity.superproductivity.service.MetisWifiRelayService.stop(this)
             }
         }
+
+        addSectionHeader(getString(R.string.reliability_section_widgets))
+
+        val widgetsVisible = !com.superproductivity.superproductivity.widget.WidgetPrivacy.isHidden(this)
+        addCheckRow(
+            title = getString(R.string.reliability_widgets_visibility_title),
+            subtitle = getString(
+                if (widgetsVisible) R.string.reliability_widgets_visible_desc
+                else R.string.reliability_widgets_hidden_desc
+            ),
+            ok = widgetsVisible,
+            actionLabel = null,
+            onAction = null,
+        )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val mgr = android.appwidget.AppWidgetManager.getInstance(this)
+            val pinSupported = mgr.isRequestPinAppWidgetSupported
+            if (pinSupported) {
+                addCheckRow(
+                    title = getString(R.string.widget_title),
+                    subtitle = getString(R.string.widget_description),
+                    ok = true,
+                    actionLabel = getString(R.string.reliability_pin_widget),
+                ) {
+                    pinWidget(mgr, com.superproductivity.superproductivity.widget.TaskListWidgetProvider::class.java)
+                }
+                addCheckRow(
+                    title = getString(R.string.quick_capture_title),
+                    subtitle = getString(R.string.quick_capture_description),
+                    ok = true,
+                    actionLabel = getString(R.string.reliability_pin_widget),
+                ) {
+                    pinWidget(mgr, com.superproductivity.superproductivity.widget.QuickCaptureWidgetProvider::class.java)
+                }
+                addCheckRow(
+                    title = getString(R.string.widget_focus_title),
+                    subtitle = getString(R.string.widget_focus_description),
+                    ok = true,
+                    actionLabel = getString(R.string.reliability_pin_widget),
+                ) {
+                    pinWidget(mgr, com.superproductivity.superproductivity.widget.FocusTimerWidgetProvider::class.java)
+                }
+            }
+        }
+    }
+
+    private fun pinWidget(mgr: android.appwidget.AppWidgetManager, cls: Class<*>) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val provider = ComponentName(this, cls)
+        val ok = try {
+            mgr.requestPinAppWidget(provider, null, null)
+        } catch (_: Exception) {
+            false
+        }
+        if (!ok) {
+            android.widget.Toast.makeText(
+                this,
+                getString(R.string.reliability_pin_unavailable),
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        }
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

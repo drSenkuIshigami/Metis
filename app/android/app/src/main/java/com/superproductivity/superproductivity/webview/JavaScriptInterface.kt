@@ -37,6 +37,7 @@ import com.superproductivity.superproductivity.widget.ReminderDoneQueue
 import com.superproductivity.superproductivity.widget.ReminderSnoozeQueue
 import com.superproductivity.superproductivity.widget.ReminderTapQueue
 import com.superproductivity.superproductivity.widget.ShareIntentQueue
+import com.superproductivity.superproductivity.widget.FocusTimerWidgetProvider
 import com.superproductivity.superproductivity.widget.TaskListWidgetProvider
 import com.superproductivity.superproductivity.widget.WidgetDoneQueue
 import com.superproductivity.superproductivity.widget.WidgetTaskQueue
@@ -621,13 +622,14 @@ class JavaScriptInterface(
     }
 
     /**
-     * Re-render the home screen widget from the current `widget_data` KeyValStore
+     * Re-render the task list and focus timer from the current `widget_data` KeyValStore
      * snapshot. Called by Angular after each snapshot push.
      */
     @Suppress("unused")
     @JavascriptInterface
     fun updateWidget() {
         TaskListWidgetProvider.refreshAll(activity)
+        FocusTimerWidgetProvider.refreshAll(activity)
     }
 
     @JavascriptInterface

@@ -1,6 +1,5 @@
 package com.superproductivity.superproductivity.widget
 
-import android.app.AlertDialog
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
@@ -10,6 +9,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.SeekBar
+import android.view.View
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -18,12 +18,11 @@ import com.superproductivity.superproductivity.MetisProfileStorage
 import com.superproductivity.superproductivity.R
 
 /**
- * TickTick-style per-widget configuration screen for the task-list widget
- * (source, hide completed, sort order, font size, theme, opacity, quick track).
- * Quick Capture widgets keep the compact profile picker dialog.
+ * Per-widget configuration screen for Metis home-screen widgets
+ * (profile, theme, and opacity for all widgets; source, completed visibility,
+ * sort order, font size, and quick-track toggle for the Task List widget).
  */
 class TaskListWidgetConfigureActivity : AppCompatActivity() {
-    private var dialog: AlertDialog? = null
 
     private data class SourceOption(val type: WidgetSourceType, val id: String?, val label: String)
 
@@ -39,38 +38,20 @@ class TaskListWidgetConfigureActivity : AppCompatActivity() {
         val provider = appWidgetManager.getAppWidgetInfo(appWidgetId)?.provider
         val taskWidget = provider == ComponentName(this, TaskListWidgetProvider::class.java)
         val captureWidget = provider == ComponentName(this, QuickCaptureWidgetProvider::class.java)
-        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID || (!taskWidget && !captureWidget)) {
+        val focusWidget = provider == ComponentName(this, FocusTimerWidgetProvider::class.java)
+        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID || (!taskWidget && !captureWidget && !focusWidget)) {
             finish()
             return
         }
 
-        if (captureWidget) {
-            showQuickCaptureProfilePicker(appWidgetId)
-            return
-        }
-
         setContentView(R.layout.activity_widget_configure)
-        setupTaskListConfig(appWidgetId)
+        setupWidgetConfig(appWidgetId, isTaskList = taskWidget)
     }
 
-    private fun showQuickCaptureProfilePicker(appWidgetId: Int) {
-        val profiles = listOf<String?>(null) + MetisProfileStorage.profiles(this)
-        val selected = WidgetProfileSelection.selected(this, appWidgetId)
-        dialog = AlertDialog.Builder(this)
-            .setTitle(R.string.widget_choose_profile)
-            .setSingleChoiceItems(
-                profiles.map { it ?: getString(R.string.widget_follow_profile) }.toTypedArray(),
-                profiles.indexOf(selected).coerceAtLeast(0)
-            ) { chooser, which ->
-                chooser.dismiss()
-                completeConfiguration(appWidgetId, profiles[which])
-            }
-            .setOnCancelListener { finish() }
-            .show()
-    }
-
-    private fun setupTaskListConfig(appWidgetId: Int) {
+    private fun setupWidgetConfig(appWidgetId: Int, isTaskList: Boolean) {
         val current = WidgetConfigStore.load(this, appWidgetId)
+        val privacyNotice = findViewById<TextView>(R.id.cfg_privacy_notice)
+        privacyNotice.visibility = if (WidgetPrivacy.isHidden(this)) View.VISIBLE else View.GONE
         val profiles = listOf<String?>(null) + MetisProfileStorage.profiles(this)
         val selectedProfile = WidgetProfileSelection.selected(this, appWidgetId)
 
@@ -122,6 +103,11 @@ class TaskListWidgetConfigureActivity : AppCompatActivity() {
             WidgetSortOrder.PRIORITY to getString(R.string.widget_sort_priority),
             WidgetSortOrder.TITLE to getString(R.string.widget_sort_title),
         )
+        if (!isTaskList) {
+            sourceSpinner.isEnabled = false
+            hideDoneBox.visibility = View.GONE
+            showTrackBox.visibility = View.GONE
+        }
         val sortSpinner = findViewById<Spinner>(R.id.cfg_sort_spinner)
         sortSpinner.adapter = ArrayAdapter(
             this,
@@ -129,6 +115,9 @@ class TaskListWidgetConfigureActivity : AppCompatActivity() {
             sortOptions.map { it.second },
         )
         sortSpinner.setSelection(sortOptions.indexOfFirst { it.first == current.sortOrder }.coerceAtLeast(0))
+        if (!isTaskList) {
+            sortSpinner.isEnabled = false
+        }
 
         val fontOptions = listOf(
             WidgetFontSize.SMALL to getString(R.string.widget_font_small),
@@ -142,6 +131,9 @@ class TaskListWidgetConfigureActivity : AppCompatActivity() {
             fontOptions.map { it.second },
         )
         fontSpinner.setSelection(fontOptions.indexOfFirst { it.first == current.fontSize }.coerceAtLeast(0))
+        if (!isTaskList) {
+            fontSpinner.isEnabled = false
+        }
 
         val themeOptions = buildList {
             add(WidgetThemeMode.SYSTEM to getString(R.string.widget_theme_system))
@@ -199,11 +191,5 @@ class TaskListWidgetConfigureActivity : AppCompatActivity() {
         WidgetPrivacy.refresh(this)
         setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId))
         finish()
-    }
-
-    override fun onDestroy() {
-        dialog?.dismiss()
-        dialog = null
-        super.onDestroy()
     }
 }

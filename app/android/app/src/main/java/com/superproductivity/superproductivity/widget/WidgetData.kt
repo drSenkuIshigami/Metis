@@ -51,7 +51,8 @@ data class WidgetProject(
 /** The task currently being tracked — on this device or, via SuperSync presence, a remote one. */
 data class WidgetCurrentTask(
     val title: String,
-    val deviceLabel: String
+    val deviceLabel: String,
+    val isLocal: Boolean = false
 )
 
 /**
@@ -472,7 +473,8 @@ object WidgetData {
             }
             WidgetCurrentTask(
                 title = task.getString("title"),
-                deviceLabel = task.optString("deviceLabel", "")
+                deviceLabel = task.optString("deviceLabel", ""),
+                isLocal = task.optBoolean("isLocal", false)
             )
         } catch (e: Exception) {
             null

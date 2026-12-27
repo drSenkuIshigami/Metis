@@ -1,45 +1,82 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:gravity="center"
-    android:padding="10dp"
-    android:background="@drawable/widget_bg">
+    android:layout_height="match_parent">
 
-    <TextView
+    <ImageView
+        android:id="@+id/quick_capture_bg"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="@string/quick_capture_title"
-        android:textColor="@color/widget_ink"
-        android:textStyle="bold"
-        android:textSize="16sp" />
-
-    <TextView
-        android:id="@+id/quick_capture_status"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="@string/quick_capture_hint"
-        android:textColor="@color/widget_ink_muted"
-        android:textSize="12sp" />
+        android:layout_height="match_parent"
+        android:contentDescription=""
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_bg_tintable" />
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal">
+        android:layout_height="match_parent"
+        android:gravity="center_vertical"
+        android:orientation="vertical"
+        android:padding="12dp">
 
-        <Button
-            android:id="@+id/quick_capture_task"
-            android:layout_width="0dp"
-            android:layout_weight="1"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/quick_capture_task" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <Button
-            android:id="@+id/quick_capture_note"
-            android:layout_width="0dp"
-            android:layout_weight="1"
+            <ImageView
+                android:id="@+id/quick_capture_icon"
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:contentDescription=""
+                android:src="@drawable/ic_widget_brand" />
+
+            <TextView
+                android:id="@+id/quick_capture_heading"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:text="@string/quick_capture_title"
+                android:textColor="@color/widget_ink"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/quick_capture_status"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/quick_capture_note" />
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:paddingTop="2dp"
+            android:paddingBottom="8dp"
+            android:text="@string/quick_capture_hint"
+            android:textColor="@color/widget_ink_muted"
+            android:textSize="12sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/quick_capture_task"
+                android:layout_width="0dp"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:text="@string/quick_capture_task"
+                android:textAllCaps="false"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/quick_capture_note"
+                android:layout_width="0dp"
+                android:layout_height="38dp"
+                android:layout_weight="1"
+                android:text="@string/quick_capture_note"
+                android:textAllCaps="false"
+                android:textSize="13sp" />
+        </LinearLayout>
     </LinearLayout>
-</LinearLayout>
+</FrameLayout>

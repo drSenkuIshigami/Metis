@@ -9,7 +9,6 @@
         android:layout_height="match_parent"
         android:src="@drawable/widget_bg_tintable"
         android:scaleType="fitXY"
-        android:tint="@color/widget_bg"
         android:contentDescription="" />
 
     <LinearLayout
@@ -35,7 +34,7 @@
                 android:id="@+id/widget_brand_icon"
                 android:layout_width="18dp"
                 android:layout_height="18dp"
-                android:src="@drawable/ic_stat_sp"
+                android:src="@drawable/ic_widget_brand"
                 android:tint="@color/widget_brand"
                 android:contentDescription="" />
 
