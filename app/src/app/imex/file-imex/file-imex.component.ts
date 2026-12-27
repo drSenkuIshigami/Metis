@@ -27,6 +27,8 @@ import { TranslatePipe } from '@ngx-translate/core';
 import { AppDataComplete } from '../../op-log/model/model-config';
 import { BackupService } from '../../op-log/backup/backup.service';
 import { LocalDraftService } from '../../core/draft/local-draft.service';
+import { IS_ELECTRON } from '../../app.constants';
+import { DialogCompletedTasksPreviewComponent } from '../../features/archive/dialog-completed-tasks-preview.component';
 import { IS_NATIVE_PLATFORM } from '../../util/is-native-platform';
 import { ImportEncryptionHandlerService } from '../sync/import-encryption-handler.service';
 import { first } from 'rxjs/operators';
@@ -76,6 +78,7 @@ export class FileImexComponent implements OnInit {
   readonly fileInputRef = viewChild<ElementRef>('fileInput');
   T: typeof T = T;
   readonly IS_NATIVE_PLATFORM = IS_NATIVE_PLATFORM;
+  readonly isDesktop = IS_ELECTRON;
 
   ngOnInit(): void {
     this._activatedRoute.queryParams.pipe(first()).subscribe((params) => {
@@ -313,6 +316,10 @@ export class FileImexComponent implements OnInit {
           : T.FILE_IMEX.S_BACKUP_DOWNLOADED,
       });
     }
+  }
+
+  openCompletedTasksPreview(): void {
+    this._matDialog.open(DialogCompletedTasksPreviewComponent);
   }
 
   openArchiveCompression(): void {

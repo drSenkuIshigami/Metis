@@ -92,6 +92,12 @@
 
 <!-- Rarely needed tools: text buttons so they recede behind the groups above -->
 <div class="group-actions rare-tools">
+  @if (isDesktop) {
+    <button mat-button type="button" (click)="openCompletedTasksPreview()">
+      <mat-icon>history</mat-icon>
+      Review completed tasks
+    </button>
+  }
   <button
     (click)="openArchiveCompression()"
     color="primary"
