@@ -273,6 +273,7 @@ export class ScopedProjectDeliveryStoreService implements OnDestroy {
     scope: ProjectSyncScope,
     batch: ScopedProjectChangeBatch,
     targetKey: string,
+    verifyRebased?: (baseline: AppStateSnapshot) => void,
   ): Promise<ScopedInboundBaselineUpdate> {
     const state = await this.getState(scope);
     if (!state.outboundBaseline) throw new Error('Scoped baseline is unavailable');
@@ -281,10 +282,9 @@ export class ScopedProjectDeliveryStoreService implements OnDestroy {
         encrypted,
         targetKey,
       );
-      return this._encryption.encryptPayload(
-        rebaseScopedProjection(scope, previous, batch),
-        targetKey,
-      );
+      const rebased = rebaseScopedProjection(scope, previous, batch);
+      verifyRebased?.(rebased);
+      return this._encryption.encryptPayload(rebased, targetKey);
     };
     return {
       previous: state.outboundBaseline,

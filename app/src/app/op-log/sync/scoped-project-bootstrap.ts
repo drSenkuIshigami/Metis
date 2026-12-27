@@ -503,8 +503,11 @@ export const planScopedProjectBootstrap = (
       throw new Error('Initial archive task identity collision');
   for (const entry of source.pluginUserData ?? []) {
     const existing = (local.pluginUserData ?? []).find((item) => item.id === entry.id);
-    if (existing) assertSame(existing, entry);
-    else
+    if (existing && !same(existing, entry)) {
+      throw new Error(
+        `Initial sync conflicts with existing selected data for plugin "${entry.id}". Review its data on both devices before retrying.`,
+      );
+    } else
       add(
         'PLUGIN_USER_DATA',
         ActionType.PLUGIN_UPSERT_USER_DATA,
@@ -515,8 +518,11 @@ export const planScopedProjectBootstrap = (
   }
   for (const entry of source.pluginMetadata ?? []) {
     const existing = (local.pluginMetadata ?? []).find((item) => item.id === entry.id);
-    if (existing) assertSame(existing, entry);
-    else
+    if (existing && !same(existing, entry)) {
+      throw new Error(
+        `Initial sync conflicts with existing selected data for plugin "${entry.id}". Review its data on both devices before retrying.`,
+      );
+    } else
       add(
         'PLUGIN_METADATA',
         ActionType.PLUGIN_UPSERT_METADATA,

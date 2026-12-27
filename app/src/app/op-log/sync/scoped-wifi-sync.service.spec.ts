@@ -311,6 +311,39 @@ describe('ScopedWifiSyncService', () => {
     expect(transport.publish).not.toHaveBeenCalled();
   });
 
+  it('keeps an incoming deletion pending when an edited local archive cannot be sent back', async () => {
+    const archived = {
+      ...DEFAULT_TASK,
+      id: 'archived',
+      projectId: 'work',
+      created: 1,
+      isDone: true,
+      doneOn: 2,
+    };
+    current.archiveYoung.task.ids.push(archived.id);
+    current.archiveYoung.task.entities[archived.id] = archived;
+    await service.establishBaseline(connection, current);
+    const remote = structuredClone(current);
+    remote.archiveYoung.task.ids = [];
+    delete remote.archiveYoung.task.entities[archived.id];
+    const batch = createScopedProjectChangeBatch(
+      scope,
+      { ...scope, sequence: 0 },
+      current,
+      remote,
+    );
+    current.archiveYoung.task.entities[archived.id] = {
+      ...archived,
+      title: 'Edited locally',
+    };
+    transport.receive.and.resolveTo(await incomingEnvelope(batch));
+    await expectAsync(
+      service.sync(connection, async () => 'USE_LOCAL'),
+    ).toBeRejectedWithError(/still pending/);
+    expect(transport.acknowledge).not.toHaveBeenCalled();
+    expect(current.archiveYoung.task.entities[archived.id]?.title).toBe('Edited locally');
+  });
+
   it('keeps local edits and skips a mixed archive transition without losing delivery state', async () => {
     const archived = { ...DEFAULT_TASK, id: 'archived', projectId: 'work', created: 1 };
     current.archiveYoung.task.ids.push(archived.id);

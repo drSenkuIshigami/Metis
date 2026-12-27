@@ -286,6 +286,23 @@ describe('Windows Wi-Fi pairing', () => {
     expect(list.calls.count()).toBe(calls);
   }));
 
+  it('checks a revised phone selection even after an earlier revision failed', fakeAsync(() => {
+    const { fixture, list, bootstrap } = setup();
+    list.and.resolveTo([target]);
+    bootstrap.and.rejectWith(new Error('Conflicting data'));
+    tick(4000);
+    expect(bootstrap).toHaveBeenCalledTimes(1);
+    const revised = { ...target, scope: { ...target.scope, revision: 2 } };
+    list.and.resolveTo([revised]);
+    bootstrap.and.resolveTo(true);
+    tick(2000);
+    expect(bootstrap).toHaveBeenCalledTimes(2);
+    expect(bootstrap).toHaveBeenCalledWith(
+      jasmine.objectContaining({ scope: revised.scope }),
+    );
+    fixture.destroy();
+  }));
+
   it('keeps sync status during polling failures and prompts for a choice between pending pairings', fakeAsync(() => {
     const { fixture, dialog, list, bootstrap } = setup();
     dialog.status.set('Previous sync completed');
@@ -396,6 +413,43 @@ describe('Windows Wi-Fi pairing', () => {
     void dialog.connectScopedSaved(host.id, newUrl);
     flushMicrotasks();
     expect(reconnect).toHaveBeenCalledOnceWith(host.id, newUrl);
+    fixture.destroy();
+  }));
+
+  it('reports each PC and continues to full sync after a selected PC fails', fakeAsync(() => {
+    const { fixture, dialog, bootstrap } = setup();
+    Object.defineProperty(dialog, 'desktop', { value: false });
+    dialog.workspaceHosts.set([{ id: host.id, label: 'Home' }]);
+    const workId = 'd'.repeat(64);
+    dialog.scopedHosts.set([
+      { id: 'e'.repeat(64), label: 'Away', scope: target.scope },
+      { id: workId, label: 'Work', scope: target.scope },
+    ]);
+    spyOn(TestBed.inject(ScopedWifiTransportService), 'reconnectPhone').and.callFake(
+      async (id) => {
+        if (id !== workId) throw new Error('Offline');
+        return {
+          role: 'phone',
+          hostId: id,
+          scope: target.scope,
+          targetKey: target.encryptKey,
+        };
+      },
+    );
+    const full = spyOn(
+      dialog as unknown as { syncSavedWorkspace: (id: string) => Promise<void> },
+      'syncSavedWorkspace',
+    ).and.callFake(async () => {
+      dialog.status.set('Full profile synchronized.');
+    });
+    void dialog.reconnect();
+    flushMicrotasks();
+    expect(bootstrap).toHaveBeenCalledTimes(1);
+    expect(full).toHaveBeenCalledOnceWith(host.id);
+    expect(dialog.status()).toContain('Away: Offline');
+    expect(dialog.status()).toContain('Work: Initial synchronization is waiting');
+    expect(dialog.status()).toContain('Home: Full profile synchronized.');
+    expect(dialog.busy()).toBeFalse();
     fixture.destroy();
   }));
 

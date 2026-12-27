@@ -97,6 +97,102 @@ describe('Scoped project reconciliation', () => {
     expect(next.archiveTransition).toBeUndefined();
   });
 
+  it('reconciles archive and restore alongside creation and deletion without replay', () => {
+    const before = snapshot();
+    const after = structuredClone(before);
+    const old = after.task.entities['workTask']!;
+    delete after.task.entities[old.id];
+    after.task.ids = ['personalTask', 'newTask'];
+    after.task.entities['newTask'] = {
+      ...DEFAULT_TASK,
+      id: 'newTask',
+      projectId: 'work',
+      title: 'New',
+      created: 42,
+    };
+    after.project.entities['work'] = {
+      ...after.project.entities['work']!,
+      taskIds: ['newTask'],
+    };
+    after.archiveYoung.task.ids.push(old.id);
+    after.archiveYoung.task.entities[old.id] = { ...old, isDone: true, doneOn: 123 };
+
+    for (const [start, end] of [
+      [before, after],
+      [after, before],
+    ]) {
+      const batch = createScopedProjectChangeBatch(scope, cursor, start, end);
+      expect(batch.archiveTransition).toBeDefined();
+      expect(batch.taskStructure).toBeDefined();
+      expect(JSON.stringify(batch)).not.toContain('personalTask');
+      const plan = planScopedProjectReconciliation(
+        scope,
+        cursor,
+        batch,
+        start,
+        'receiver',
+        {},
+        1,
+      );
+      expect(plan.operations.length).toBeGreaterThanOrEqual(2);
+      const rebased = rebaseScopedProjection(scope, start, batch);
+      expect(rebased.project.entities['work']?.taskIds).toEqual(
+        end.project.entities['work']?.taskIds,
+      );
+      expect(
+        planScopedProjectReconciliation(scope, cursor, batch, rebased, 'receiver', {}, 1)
+          .operations,
+      ).toEqual([]);
+      const retry = createScopedProjectChangeBatch(scope, cursor, rebased, end);
+      expect(retry.taskStructure).toBeUndefined();
+      expect(retry.archiveTransition).toBeUndefined();
+      expect(retry.changes).toEqual([]);
+    }
+  });
+
+  it('handles a project boundary move alongside an archive without sending excluded data', () => {
+    const before = snapshot();
+    const after = structuredClone(before);
+    const old = after.task.entities['workTask']!;
+    delete after.task.entities[old.id];
+    after.task.ids = ['personalTask'];
+    after.archiveYoung.task.ids.push(old.id);
+    after.archiveYoung.task.entities[old.id] = { ...old, isDone: true, doneOn: 123 };
+    after.task.entities['personalTask'] = {
+      ...after.task.entities['personalTask']!,
+      projectId: 'work',
+      title: 'Now shared',
+    };
+    after.project.entities['work'] = {
+      ...after.project.entities['work']!,
+      taskIds: ['personalTask'],
+    };
+    after.project.entities['personal'] = {
+      ...after.project.entities['personal']!,
+      taskIds: [],
+    };
+    const batch = createScopedProjectChangeBatch(scope, cursor, before, after);
+    expect(batch.archiveTransition?.archived.length).toBe(1);
+    expect(batch.crossScopeMoves?.importedIn.map(({ id }) => id)).toEqual([
+      'personalTask',
+    ]);
+    expect(JSON.stringify(batch)).not.toContain('Personal task');
+    const receiver = snapshot();
+    delete receiver.task.entities['personalTask'];
+    receiver.task.ids = ['workTask'];
+    receiver.project.entities['personal'] = {
+      ...receiver.project.entities['personal']!,
+      taskIds: [],
+    };
+    const rebased = rebaseScopedProjection(scope, receiver, batch);
+    expect(rebased.project.entities['work']?.taskIds).toEqual(['personalTask']);
+    expect(rebased.archiveYoung.task.entities[old.id]?.isDone).toBeTrue();
+    expect(
+      planScopedProjectReconciliation(scope, cursor, batch, rebased, 'receiver', {}, 1)
+        .operations,
+    ).toEqual([]);
+  });
+
   it('only exports selected project changes and prepares a native patch', () => {
     const before = snapshot();
     const after = snapshot('Updated work', 'Private changed title');

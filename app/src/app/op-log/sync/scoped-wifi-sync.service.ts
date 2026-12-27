@@ -397,6 +397,21 @@ export class ScopedWifiSyncService {
           scope,
           batch,
           connection.targetKey,
+          conflictResolution === 'USE_LOCAL' && batch.archiveTransition
+            ? (rebased) => {
+                // Keep Local needs a representable return delivery. A deleted archive
+                // entry, for example, cannot be recreated by the scoped protocol.
+                try {
+                  createScopedProjectChangeBatch(scope, cursor, rebased, current);
+                } catch (error) {
+                  const reason =
+                    error instanceof Error ? error.message : 'Unsupported change';
+                  throw new Error(
+                    `Cannot send the local archive changes back. The incoming delivery is still pending. ${reason}`,
+                  );
+                }
+              }
+            : undefined,
         );
         const transition =
           conflictResolution === 'USE_LOCAL' ? undefined : batch.archiveTransition;

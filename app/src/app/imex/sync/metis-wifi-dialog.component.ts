@@ -316,6 +316,7 @@ const basePluginId = (rawId: string): string => {
               </div>
             }
             @if (pluginChoices().length) {
+              <p>{{ pluginScopeNotice }}</p>
               <p style="margin: 8px 0 4px 0;">Plugins to sync</p>
               @for (pluginId of pluginChoices(); track pluginId) {
                 <div>
@@ -424,6 +425,7 @@ const basePluginId = (rawId: string): string => {
               </div>
             }
             @if (pluginChoices().length) {
+              <p>{{ pluginScopeNotice }}</p>
               <p>Plugins to share</p>
               @for (pluginId of pluginChoices(); track pluginId) {
                 <div>
@@ -576,6 +578,7 @@ const basePluginId = (rawId: string): string => {
               </div>
             }
             @if (pluginChoices().length) {
+              <p>{{ pluginScopeNotice }}</p>
               <p style="margin: 8px 0 4px 0;">Supported plugins to sync</p>
               @for (pluginId of pluginChoices(); track pluginId) {
                 <div>
@@ -718,6 +721,7 @@ const basePluginId = (rawId: string): string => {
                 </div>
               }
               @if (pluginChoices().length) {
+                <p>{{ pluginScopeNotice }}</p>
                 <p style="margin: 8px 0 4px 0;">Plugins to sync</p>
                 @for (pluginId of pluginChoices(); track pluginId) {
                   <div>
@@ -1027,7 +1031,7 @@ export class MetisWifiDialogComponent implements OnInit {
       this.status.set('Could not open Reliability Check.');
     }
   }
-  private failedPairingId?: string;
+  private failedPairingRevision?: string;
   private readonly manager = inject(SyncProviderManager);
   private readonly config = inject(GlobalConfigService);
   private readonly syncWrapper = inject(SyncWrapperService);
@@ -1136,6 +1140,8 @@ export class MetisWifiDialogComponent implements OnInit {
     };
     return computeScopeRevisionDiff(host.scope, next);
   });
+  readonly pluginScopeNotice =
+    'Selected plugins share their stored data across this profile, including references to unselected projects.';
   readonly pluginChoices = computed(() => {
     const installedMap = this.pluginService
       ? this.pluginService.getAllPluginStates()
@@ -1730,7 +1736,6 @@ export class MetisWifiDialogComponent implements OnInit {
         !target.revoked &&
         this.profileAllowed(target.phoneDeviceId ?? target.scope.targetId) &&
         !target.scopeReady &&
-        target.scope.revision === 1 &&
         target.bootstrapSource === 'phone',
     );
     this.pairingNotice.set(
@@ -1740,7 +1745,8 @@ export class MetisWifiDialogComponent implements OnInit {
     );
     if (pending.length !== 1) return;
     const target = pending[0];
-    if (target.scope.targetId === this.failedPairingId) return;
+    const revision = `${target.scope.targetId}:${target.scope.revision}`;
+    if (revision === this.failedPairingRevision) return;
     this.busy.set(true);
     try {
       const connection = this.scopedTransport.desktopTargetConnection(host, target);
@@ -1750,7 +1756,7 @@ export class MetisWifiDialogComponent implements OnInit {
         await this.refreshDesktopTargets();
       }
     } catch (error) {
-      this.failedPairingId = target.scope.targetId;
+      this.failedPairingRevision = revision;
       this.status.set(
         error instanceof Error ? error.message : 'Unable to check pairing.',
       );
@@ -2098,6 +2104,15 @@ export class MetisWifiDialogComponent implements OnInit {
     this.busy.set(true);
     try {
       const scope = this.buildScope();
+      if (
+        scope.pluginIds.length &&
+        !window.confirm(
+          `${this.pluginScopeNotice}\n\nShare ${this.formatPluginList(scope.pluginIds)}?`,
+        )
+      ) {
+        this.status.set('Pairing cancelled.');
+        return;
+      }
       localStorage.setItem(`metis-scoped-pending-${pairing.id}`, scope.targetId);
       const connection = await this.scopedTransport.provisionPhone(
         pairing,
@@ -2214,6 +2229,7 @@ export class MetisWifiDialogComponent implements OnInit {
         );
       }
       if (diff.addedPluginIds.length) {
+        lines.push(this.pluginScopeNotice);
         lines.push(`Added plugins: ${this.formatPluginList(diff.addedPluginIds)}`);
       }
       if (diff.removedPluginIds.length) {
@@ -2335,55 +2351,30 @@ export class MetisWifiDialogComponent implements OnInit {
         return;
       }
       if (saved.length || scopedList.length) {
-        const prevFull = this.defaultFullHostId() || localStorage.getItem(PAIR_ID) || '';
-        const prevScoped = this.defaultTargetId();
-        let connectionError: string | undefined;
-        const tryFull = async (): Promise<boolean> => {
-          const ordered = [...saved].sort(
-            (a, b) => Number(b.id === prevFull) - Number(a.id === prevFull),
-          );
-          for (const connection of ordered) {
-            let pairing: MetisWifiPairing;
-            try {
-              pairing = await wifi.reconnectWorkspaceHost({ id: connection.id });
-            } catch (error) {
-              if (error instanceof Error) connectionError ??= error.message;
-              continue;
-            }
-            this.rememberDefaultFullHost(connection.id);
-            await this.configureAndSync(pairing, true);
-            return true;
+        const reports: string[] = [];
+        const syncOne = async (
+          label: string,
+          sync: () => Promise<void>,
+        ): Promise<void> => {
+          this.status.set(`Connecting to ${label}…`);
+          try {
+            await sync();
+            reports.push(`${label}: ${this.status()}`);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : 'Unable to connect.';
+            reports.push(`${label}: ${message}`);
           }
-          return false;
         };
-        const tryScoped = async (): Promise<boolean> => {
-          const orderedScoped = [...scopedList].sort(
-            (a, b) =>
-              Number(b.scope?.targetId === prevScoped) -
-              Number(a.scope?.targetId === prevScoped),
-          );
-          for (const connection of orderedScoped) {
-            let scoped: ScopedWifiConnection;
-            try {
-              scoped = await this.scopedTransport.reconnectPhone(connection.id);
-            } catch (error) {
-              if (error instanceof Error) connectionError ??= error.message;
-              continue;
-            }
-            await this.runScoped(scoped);
-            return true;
-          }
-          return false;
-        };
-        const found =
-          this.lastSyncKind() === 'scoped'
-            ? (await tryScoped()) || (await tryFull())
-            : (await tryFull()) || (await tryScoped());
-        if (found) return;
-        this.status.set(
-          connectionError ??
-            'No paired PC was found. Open Wi-Fi Sync on a PC connected to this network.',
-        );
+        // Apply selected changes first so the full workspace can upload them on this pass.
+        for (const pc of scopedList) {
+          await syncOne(pc.label, async () => {
+            await this.runScoped(await this.scopedTransport.reconnectPhone(pc.id));
+          });
+        }
+        for (const pc of saved) {
+          await syncOne(pc.label, () => this.syncSavedWorkspace(pc.id));
+        }
+        this.status.set(reports.join(' · '));
         return;
       }
       const pairingId = localStorage.getItem(PAIR_ID);
@@ -2437,9 +2428,7 @@ export class MetisWifiDialogComponent implements OnInit {
     this.busy.set(true);
     this.status.set('Connecting to the selected PC…');
     try {
-      const pairing = await wifi.reconnectWorkspaceHost({ id, scannedUrl });
-      this.rememberDefaultFullHost(id);
-      await this.configureAndSync(pairing, true);
+      await this.syncSavedWorkspace(id, scannedUrl);
     } catch (error) {
       this.status.set(
         error instanceof Error
@@ -2449,6 +2438,12 @@ export class MetisWifiDialogComponent implements OnInit {
     } finally {
       this.busy.set(false);
     }
+  }
+
+  private async syncSavedWorkspace(id: string, scannedUrl?: string): Promise<void> {
+    const pairing = await wifi.reconnectWorkspaceHost({ id, scannedUrl });
+    this.rememberDefaultFullHost(id);
+    await this.configureAndSync(pairing, true);
   }
 
   private async configureAndSync(

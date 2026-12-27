@@ -14,6 +14,8 @@ export type ArchiveTier = 'archiveYoung' | 'archiveOld';
 export interface ScopedArchiveEntry {
   tier: ArchiveTier;
   task: Task;
+  /** Live counterpart when archiving or restoring changes completion fields. */
+  liveTask?: Task;
 }
 
 export interface ScopedArchiveTierMove {
@@ -64,6 +66,27 @@ const comparableTask = (task: Task): Record<string, unknown> => {
   );
   delete result['modified'];
   return result;
+};
+
+const completionOnly = (archive: Task, live: Task): boolean => {
+  const previous = comparableTask(archive);
+  const current = comparableTask(live);
+  for (const field of ['isDone', 'doneOn', 'wontDoOn']) {
+    delete previous[field];
+    delete current[field];
+  }
+  return deepEqual(previous, current);
+};
+
+const archiveEntry = (tier: ArchiveTier, task: Task, live: Task): ScopedArchiveEntry => {
+  const entry = { tier, task: structuredClone(task) };
+  if (deepEqual(comparableTask(task), comparableTask(live))) return entry;
+  if (!completionOnly(task, live)) {
+    throw new Error(
+      `Archive transition cannot simultaneously mutate task content (${task.title} / ${task.id})`,
+    );
+  }
+  return { ...entry, liveTask: structuredClone(live) };
 };
 
 const selectedTasksInTier = (
@@ -127,10 +150,7 @@ export const buildScopedArchiveTransition = (
     if (!selected.has(nextTask.projectId)) {
       throw new Error('Archive transition crosses outside the authorized scope');
     }
-    if (!deepEqual(comparableTask(task), comparableTask(nextTask))) {
-      throw new Error('Archive transition cannot simultaneously mutate task content');
-    }
-    archived.push({ tier: targetTier, task: structuredClone(nextTask) });
+    archived.push(archiveEntry(targetTier, nextTask, task));
   }
 
   for (const tier of TIERS) {
@@ -141,10 +161,7 @@ export const buildScopedArchiveTransition = (
         if (!selected.has(nextTask.projectId)) {
           throw new Error('Restore transition crosses outside the authorized scope');
         }
-        if (!deepEqual(comparableTask(task), comparableTask(nextTask))) {
-          throw new Error('Restore transition cannot simultaneously mutate task content');
-        }
-        restored.push({ tier, task: structuredClone(task) });
+        restored.push(archiveEntry(tier, task, nextTask));
         continue;
       }
       const otherTier: ArchiveTier =
@@ -246,9 +263,18 @@ export const validateScopedArchiveTransition = (
     }
     seen.add(task.id);
   };
-  for (const entry of transition.archived) {
+  for (const entry of [...transition.archived, ...transition.restored]) {
     if (!TIERS.includes(entry.tier)) throw new Error('Invalid archive tier');
     check(entry.task);
+    if (
+      entry.liveTask &&
+      (!completionOnly(entry.task, entry.liveTask) ||
+        typeof entry.liveTask.isDone !== 'boolean' ||
+        (entry.liveTask.doneOn != null && !Number.isFinite(entry.liveTask.doneOn)) ||
+        (entry.liveTask.wontDoOn != null && !Number.isFinite(entry.liveTask.wontDoOn)))
+    ) {
+      throw new Error('Invalid archive live task');
+    }
   }
   for (const entry of transition.deleted ?? []) {
     if (
@@ -259,10 +285,6 @@ export const validateScopedArchiveTransition = (
     ) {
       throw new Error('Invalid archived task deletion');
     }
-    check(entry.task);
-  }
-  for (const entry of transition.restored) {
-    if (!TIERS.includes(entry.tier)) throw new Error('Invalid archive tier');
     check(entry.task);
   }
   for (const move of transition.movedBetweenTiers) {
@@ -317,22 +339,22 @@ export const applyScopedArchiveTransition = (
     model.task.ids = model.task.ids.filter((id) => id !== task.id);
   };
 
-  for (const { tier, task } of transition.archived) {
+  for (const { tier, task, liveTask } of transition.archived) {
     const live = current.task.entities[task.id];
-    if (live && !deepEqual(comparableTask(live), comparableTask(task))) {
+    if (live && !deepEqual(comparableTask(live), comparableTask(liveTask ?? task))) {
       throw new Error('Concurrent scoped archive conflict');
     }
     upsert(models[tier], task);
     if (live) taskIdsRemoved.push(task.id);
   }
 
-  for (const { tier, task } of transition.restored) {
+  for (const { tier, task, liveTask } of transition.restored) {
     const live = current.task.entities[task.id];
-    if (live && !deepEqual(comparableTask(live), comparableTask(task))) {
+    if (live && !deepEqual(comparableTask(live), comparableTask(liveTask ?? task))) {
       throw new Error('Concurrent scoped restore conflict');
     }
     remove(models[tier], task);
-    if (!live) tasksRestored.push(structuredClone(task));
+    if (!live) tasksRestored.push(structuredClone(liveTask ?? task));
   }
 
   const deletedIds = new Set((transition.deleted ?? []).map(({ task }) => task.id));
@@ -398,7 +420,8 @@ export const planScopedArchiveOperations = (
       schemaVersion: CURRENT_SCHEMA_VERSION,
     });
   }
-  for (const { task } of transition.restored) {
+  for (const { task: archived, liveTask } of transition.restored) {
+    const task = liveTask ?? archived;
     if (current.task.entities[task.id]) continue;
     clock = incrementVectorClock(clock, clientId);
     operations.push({
