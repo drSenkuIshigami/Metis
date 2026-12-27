@@ -79,6 +79,7 @@ const PAIR_ID = 'metis-wifi-paired-id';
 const PAIR_URL = 'metis-wifi-paired-url';
 const PAIR_WORKSPACE = 'metis-wifi-workspace-id';
 const DEFAULT_SCOPED_TARGET = 'metis-wifi-default-target';
+const REMOVED_REVOKED_TARGETS = 'metis-wifi-removed-revoked-targets';
 const DEFAULT_FULL_HOST = 'metis-wifi-default-host';
 const LAST_SYNC_KIND = 'metis-wifi-last-kind';
 const DEVICE_NAMES_KEY = 'metis-wifi-device-names';
@@ -202,10 +203,19 @@ const basePluginId = (rawId: string): string => {
             </button>
           </section>
         }
-        @if (targets().length) {
+        @if (visibleTargets().length) {
           <section>
             <h3>Sync targets in this profile</h3>
-            @for (target of targets(); track target.scope.targetId) {
+            @if (revokedTargets().length > 1) {
+              <button
+                mat-button
+                [disabled]="busy()"
+                (click)="removeRevokedTargets(revokedTargets())"
+              >
+                Remove all revoked from list
+              </button>
+            }
+            @for (target of visibleTargets(); track target.scope.targetId) {
               <div
                 style="border: 1px solid currentColor; border-radius: 6px; padding: 8px; margin-bottom: 8px;"
               >
@@ -251,6 +261,14 @@ const basePluginId = (rawId: string): string => {
                     (click)="revokeDesktopTarget(target)"
                   >
                     Revoke
+                  </button>
+                } @else {
+                  <button
+                    mat-button
+                    [disabled]="busy()"
+                    (click)="removeRevokedTargets([target])"
+                  >
+                    Remove from list
                   </button>
                 }
               </div>
@@ -1026,6 +1044,18 @@ export class MetisWifiDialogComponent implements OnInit {
     selectPluginUserDataFeatureState,
   );
   readonly targets = signal<MetisSyncTargetSummary[]>([]);
+  private readonly removedRevokedIds = signal(
+    new Set(readStringArray(REMOVED_REVOKED_TARGETS)),
+  );
+  readonly visibleTargets = computed(() => {
+    const removed = this.removedRevokedIds();
+    return this.targets().filter(
+      (target) => !target.revoked || !removed.has(target.scope.targetId),
+    );
+  });
+  readonly revokedTargets = computed(() =>
+    this.visibleTargets().filter((target) => target.revoked),
+  );
   readonly editingTargetId = signal<string | null>(null);
   readonly editingTarget = computed(
     () => this.targets().find((t) => t.scope.targetId === this.editingTargetId()) ?? null,
@@ -1520,6 +1550,25 @@ export class MetisWifiDialogComponent implements OnInit {
       );
     } finally {
       this.busy.set(false);
+    }
+  }
+
+  removeRevokedTargets(targets: readonly MetisSyncTargetSummary[]): void {
+    const ids = new Set(
+      targets.filter((target) => target.revoked).map((target) => target.scope.targetId),
+    );
+    if (!ids.size) return;
+    const removed = new Set([...this.removedRevokedIds(), ...ids]);
+    try {
+      localStorage.setItem(REMOVED_REVOKED_TARGETS, JSON.stringify([...removed]));
+      if (ids.has(this.defaultTargetId())) {
+        localStorage.removeItem(DEFAULT_SCOPED_TARGET);
+        this.defaultTargetId.set('');
+      }
+      this.removedRevokedIds.set(removed);
+      this.status.set('Revoked targets removed from this list.');
+    } catch {
+      this.status.set('Could not save the updated target list.');
     }
   }
 

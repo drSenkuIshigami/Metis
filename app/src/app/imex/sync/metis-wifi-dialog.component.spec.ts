@@ -53,6 +53,7 @@ describe('Windows Wi-Fi pairing', () => {
   const original = window.ea;
   const keys = [
     'metis-wifi-default-target',
+    'metis-wifi-removed-revoked-targets',
     'metis-wifi-last-kind',
     'metis-wifi-paired-id',
     'metis-wifi-paired-url',
@@ -128,6 +129,46 @@ describe('Windows Wi-Fi pairing', () => {
     flushMicrotasks();
     return { fixture, dialog, list, bootstrap, save };
   };
+
+  it('removes revoked rows across refreshes and reopening while keeping active targets visible', fakeAsync(() => {
+    const storageKey = 'metis-wifi-removed-revoked-targets';
+    localStorage.removeItem(storageKey);
+    localStorage.setItem('metis-wifi-default-target', target.scope.targetId);
+    const { fixture, dialog, list } = setup();
+    const revoked = { ...target, revoked: true };
+    const other = { ...revoked, scope: { ...target.scope, targetId: 'c'.repeat(32) } };
+    const active = {
+      ...target,
+      scopeReady: true,
+      scope: { ...target.scope, targetId: 'd'.repeat(32) },
+    };
+    list.and.resolveTo([revoked, other, active]);
+    void dialog.refreshDesktopTargets();
+    flushMicrotasks();
+    fixture.detectChanges();
+    const remove = Array.from(
+      fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
+    ).find((button) => button.textContent?.trim() === 'Remove from list');
+    remove!.click();
+    expect(dialog.defaultTargetId()).toBe('');
+    expect(dialog.visibleTargets()).toEqual([other, active]);
+    tick(2000);
+    expect(dialog.visibleTargets()).toEqual([other, active]);
+    fixture.destroy();
+    const reopened = TestBed.createComponent(MetisWifiDialogComponent);
+    const component = reopened.componentInstance;
+    Object.defineProperty(component, 'desktop', { value: true });
+    reopened.detectChanges();
+    flushMicrotasks();
+    expect(component.visibleTargets()).toEqual([other, active]);
+    component.removeRevokedTargets([other, active]);
+    expect(component.visibleTargets()).toEqual([active]);
+    list.and.resolveTo([target, active]);
+    void component.refreshDesktopTargets();
+    flushMicrotasks();
+    expect(component.visibleTargets()).toEqual([target, active]);
+    reopened.destroy();
+  }));
 
   it('recognizes full pairing after QR display and synchronizes the confirmed phone workspace once', fakeAsync(() => {
     const { fixture, dialog } = setup();
