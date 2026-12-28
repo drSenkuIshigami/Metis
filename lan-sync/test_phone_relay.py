@@ -37,6 +37,24 @@ class PhoneRelayTest(unittest.TestCase):
         self.assertEqual(self.call(relay, "/metis-relay/register", body=json.dumps(self.registration).encode())[0], "200 OK")
         return relay
 
+    def test_scoped_presence_requires_a_recent_authenticated_phone_request(self):
+        relay = PhoneRelay(self.root, self.password, "Work")
+        scope = {"targetId": self.workspace, "name": "Work", "revision": 1,
+                 "projectIds": ["work"], "pluginIds": []}
+        payload = json.dumps({**self.registration, "scope": scope}).encode()
+        info = json.loads(self.call(relay, "/metis-relay/register", body=payload)[2])
+        self.assertTrue(info["phoneOnline"])
+        relay = PhoneRelay(self.root, self.password, "Work")
+        def online():
+            return json.loads(self.call(relay, "/metis-relay/targets", body=b"{}")[2])["targets"][0]["phoneOnline"]
+        self.assertFalse(online())
+        self.call(relay, "/metis-relay/status", "GET", auth="Bearer wrong")
+        self.assertFalse(online())
+        self.call(relay, "/metis-relay/status", "GET", auth="Bearer " + info["relaySecret"])
+        self.assertTrue(online())
+        relay.scoped_activity[self.workspace, 1] -= 31
+        self.assertFalse(online())
+
     def test_phone_device_id_is_separate_from_workspace_and_survives_restart(self):
         device_id = "c" * 32
         relay = PhoneRelay(self.root, self.password, "Work")

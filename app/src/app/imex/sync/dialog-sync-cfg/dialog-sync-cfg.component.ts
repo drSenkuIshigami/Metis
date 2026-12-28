@@ -19,6 +19,9 @@ import { MatButton } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
 import { TranslatePipe } from '@ngx-translate/core';
 import { T } from '../../../t.const';
+import { IS_ELECTRON } from '../../../app.constants';
+import { IS_ANDROID_NATIVE } from '../../../util/is-native-platform';
+import { openMetisWifiDialog } from '../metis-wifi-dialog.component';
 import {
   SYNC_FORM,
   SyncCollapsibleProps,
@@ -584,6 +587,13 @@ export class DialogSyncCfgComponent implements AfterViewInit {
       pendingLoad = this._providerConfigLoad;
       await pendingLoad;
     } while (pendingLoad !== this._providerConfigLoad);
+  }
+
+  readonly showWifiSync = IS_ELECTRON || IS_ANDROID_NATIVE;
+
+  openWifiSync(): void {
+    this.close();
+    openMetisWifiDialog(this._matDialog);
   }
 
   close(): void {

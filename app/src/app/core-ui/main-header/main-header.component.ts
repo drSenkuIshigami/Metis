@@ -21,7 +21,7 @@ import { LayoutService } from '../layout/layout.service';
 import { TaskService } from '../../features/tasks/task.service';
 import { T } from '../../t.const';
 import { filter, map, switchMap } from 'rxjs/operators';
-import { of, Subscription } from 'rxjs';
+import { exhaustMap, of, Subscription, timer } from 'rxjs';
 import { WorkContextService } from '../../features/work-context/work-context.service';
 import { SimpleCounterService } from '../../features/simple-counter/simple-counter.service';
 import { SimpleCounter } from '../../features/simple-counter/simple-counter.model';
@@ -55,7 +55,10 @@ import { FocusButtonComponent } from './focus-button/focus-button.component';
 import { EmlDropDirective } from '../../core/drop-paste-input/eml-drop.directive';
 import { wheelDeltaPx } from '../../util/wheel-delta-px';
 import { openSyncSettingsDialog } from '../../imex/sync/open-sync-settings-dialog';
-import { openMetisWifiDialog } from '../../imex/sync/metis-wifi-dialog.component';
+import {
+  MetisWifiSession,
+  openMetisWifiDialog,
+} from '../../imex/sync/metis-wifi-dialog.component';
 import { SwipetimesFocusDialogComponent } from '../../features/time-tracking/swipetimes-focus-bar/swipetimes-focus-bar.component';
 import { SwipetimesSessionTrackerService } from '../../features/time-tracking/swipetimes-session-tracker.service';
 import { IS_ELECTRON } from '../../app.constants';
@@ -100,6 +103,8 @@ export class MainHeaderComponent implements OnDestroy {
     void lockLocalApp();
   }
   readonly showWifiSync = IS_ELECTRON || IS_ANDROID_NATIVE;
+  readonly wifiBusy = signal(false);
+  private readonly wifiSession = this.showWifiSync ? inject(MetisWifiSession) : null;
   private readonly _overlay = inject(Overlay);
   readonly showFocusTimeline = IS_ANDROID_NATIVE;
   openFocusTimeline(): void {
@@ -109,8 +114,26 @@ export class MainHeaderComponent implements OnDestroy {
       scrollStrategy: this._overlay.scrollStrategies.noop(),
     });
   }
-  openWifiSync(): void {
-    openMetisWifiDialog(this.matDialog);
+  private async syncWifiOrStandard(session: MetisWifiSession): Promise<void> {
+    if (this.wifiBusy()) return;
+    this.wifiBusy.set(true);
+    try {
+      const result = await session.quickSync();
+      if (this._destroyRef.destroyed) return;
+      if (result === 'standard') this.syncOrSetup();
+      else {
+        if (session.status()) this._snackService.open({ msg: session.status() });
+        if (result === 'manage') openMetisWifiDialog(this.matDialog, true);
+      }
+    } catch (error) {
+      if (this._destroyRef.destroyed) return;
+      this._snackService.open({
+        msg: error instanceof Error ? error.message : 'Wi-Fi sync could not start.',
+      });
+      openMetisWifiDialog(this.matDialog, true);
+    } finally {
+      this.wifiBusy.set(false);
+    }
   }
   private readonly _elRef = inject(ElementRef<HTMLElement>);
   private readonly _destroyRef = inject(DestroyRef);
@@ -220,6 +243,7 @@ export class MainHeaderComponent implements OnDestroy {
   // Precedence mirrors `syncIcon` (disabled → offline → error → syncing →
   // in-sync); keep the two in sync.
   syncTooltip = computed(() => {
+    if (this.wifiBusy()) return T.MH.SYNC_STATE.SYNCING;
     if (!this.syncIsEnabledAndReady()) {
       return T.MH.TRIGGER_SYNC;
     }
@@ -244,6 +268,7 @@ export class MainHeaderComponent implements OnDestroy {
   // size, with dots, a check, "!" or slash to distinguish states without motion.
   // Same precedence as `syncTooltip`.
   syncIcon = computed(() => {
+    if (this.wifiBusy()) return 'sync_in_progress';
     if (!this.syncIsEnabledAndReady()) {
       return 'sync_off';
     }
@@ -497,6 +522,14 @@ export class MainHeaderComponent implements OnDestroy {
 
   constructor() {
     if (this.showFocusTimeline) inject(SwipetimesSessionTrackerService).init();
+    if (IS_ANDROID_NATIVE && this.wifiSession) {
+      const session = this.wifiSession;
+      this._subs.add(
+        timer(0, 15000)
+          .pipe(exhaustMap(() => session.advertisePresence().catch(() => undefined)))
+          .subscribe(),
+      );
+    }
     /**
      * Widening past 600px removes the trigger, so the open flag must not
      * outlive it — or the tray springs open by itself the next time the window
@@ -689,6 +722,11 @@ export class MainHeaderComponent implements OnDestroy {
   }
 
   onSyncButtonClick(): void {
+    if (this.wifiSession) void this.syncWifiOrStandard(this.wifiSession);
+    else this.syncOrSetup();
+  }
+
+  private syncOrSetup(): void {
     const ready = !!this.syncIsEnabledAndReady();
     if (ready) {
       this.sync();

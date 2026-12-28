@@ -5,7 +5,7 @@ import {
   TestBed,
   tick,
 } from '@angular/core/testing';
-import { MatDialog } from '@angular/material/dialog';
+import { MAT_DIALOG_DATA, MatDialog } from '@angular/material/dialog';
 import { provideMockStore } from '@ngrx/store/testing';
 import { of } from 'rxjs';
 import { SyncProviderId, SyncStatus } from '../../op-log/sync-exports';
@@ -73,6 +73,7 @@ describe('Windows Wi-Fi pairing', () => {
 
   const setup = (
     wifiProfiles: Record<string, string[]> = {},
+    manualOnly = false,
   ): {
     fixture: ComponentFixture<MetisWifiDialogComponent>;
     dialog: MetisWifiDialogComponent;
@@ -98,6 +99,7 @@ describe('Windows Wi-Fi pairing', () => {
       providers: [
         provideMockStore({ selectors: [{ selector: selectAllProjects, value: [] }] }),
         { provide: MatDialog, useValue: {} },
+        { provide: MAT_DIALOG_DATA, useValue: { manualOnly } },
         { provide: PluginService, useValue: null },
         {
           provide: GlobalConfigService,
@@ -393,6 +395,18 @@ describe('Windows Wi-Fi pairing', () => {
     fixture.destroy();
   }));
 
+  it('leaves a pending target untouched while the device chooser is open', fakeAsync(() => {
+    const { fixture, dialog, list, bootstrap } = setup({}, true);
+    list.and.resolveTo([target]);
+    tick(4000);
+    expect(dialog.visibleTargets()).toEqual([target]);
+    expect(bootstrap).not.toHaveBeenCalled();
+    void dialog.syncDesktopTarget(target);
+    flushMicrotasks();
+    expect(bootstrap).toHaveBeenCalledTimes(1);
+    fixture.destroy();
+  }));
+
   it('checks a revised phone selection even after an earlier revision failed', fakeAsync(() => {
     const { fixture, list, bootstrap } = setup();
     list.and.resolveTo([target]);
@@ -548,6 +562,95 @@ describe('Windows Wi-Fi pairing', () => {
     void dialog.connectScopedSaved(host.id, newUrl);
     flushMicrotasks();
     expect(reconnect).toHaveBeenCalledOnceWith(host.id, newUrl);
+    fixture.destroy();
+  }));
+
+  it('uses standard sync without starting a Windows host when no Wi-Fi pairing exists', fakeAsync(() => {
+    const { fixture, dialog } = setup();
+    const start = spyOn(window.ea, 'startMetisWifiHost');
+    window.ea.hasMetisWifiPairing = async () => false;
+    const result = jasmine.createSpy('result');
+    void dialog.quickSync().then(result);
+    flushMicrotasks();
+    expect(result).toHaveBeenCalledOnceWith('standard');
+    expect(start).not.toHaveBeenCalled();
+    fixture.destroy();
+  }));
+
+  it('only syncs a single online Windows target and asks for a choice if two phones are present', fakeAsync(() => {
+    const { fixture, dialog, list, bootstrap } = setup();
+    window.ea.hasMetisWifiPairing = async () => true;
+    const otherId = 'c'.repeat(32);
+    const other = {
+      ...target,
+      workspaceId: otherId,
+      scope: { ...target.scope, targetId: otherId },
+    };
+    const result = jasmine.createSpy('result');
+    list.and.resolveTo([target, { ...other, phoneOnline: true }]);
+    void dialog.quickSync().then(result);
+    flushMicrotasks();
+    expect(result).toHaveBeenCalledOnceWith('synced');
+    expect(bootstrap).toHaveBeenCalledOnceWith(
+      jasmine.objectContaining({ scope: other.scope }),
+      jasmine.any(Function),
+    );
+    list.and.resolveTo([
+      { ...target, phoneOnline: true },
+      { ...other, phoneOnline: true },
+    ]);
+    void dialog.quickSync().then(result);
+    flushMicrotasks();
+    expect(result.calls.mostRecent().args[0]).toBe('manage');
+    expect(bootstrap).toHaveBeenCalledTimes(1);
+    fixture.destroy();
+  }));
+
+  it('probes all enabled Android pairings before choosing one without starting an unrelated sync', fakeAsync(() => {
+    const { fixture, dialog, bootstrap } = setup();
+    Object.defineProperty(dialog, 'desktop', { value: false });
+    const home = { id: host.id, label: 'Home' };
+    const work = { id: 'd'.repeat(64), label: 'Work', scope: target.scope };
+    dialog.scopedHosts.set([work]);
+    dialog.workspaceHosts.set([home]);
+    const session = dialog as unknown as {
+      refreshConnections: () => Promise<boolean>;
+      probeHost: (id: string, discover: boolean) => Promise<{ url?: string }>;
+      syncSavedWorkspace: (id: string, url?: string) => Promise<void>;
+    };
+    spyOn(session, 'refreshConnections').and.resolveTo(true);
+    const probe = spyOn(session, 'probeHost').and.resolveTo({});
+    const full = spyOn(session, 'syncSavedWorkspace').and.resolveTo();
+    const connect = spyOn(
+      TestBed.inject(ScopedWifiTransportService),
+      'reconnectPhone',
+    ).and.resolveTo({
+      role: 'phone',
+      hostId: work.id,
+      scope: target.scope,
+      targetKey: target.encryptKey,
+    });
+    const result = jasmine.createSpy('result');
+    void dialog.quickSync().then(result);
+    flushMicrotasks();
+    expect(result).toHaveBeenCalledOnceWith('manage');
+    probe.and.resolveTo({ url: host.url });
+    void dialog.quickSync().then(result);
+    flushMicrotasks();
+    expect(result.calls.mostRecent().args[0]).toBe('manage');
+    expect(connect).not.toHaveBeenCalled();
+    expect(full).not.toHaveBeenCalled();
+    probe.and.callFake(async (id) => (id === work.id ? { url: host.url } : {}));
+    void dialog.quickSync().then(result);
+    flushMicrotasks();
+    expect(result.calls.mostRecent().args[0]).toBe('synced');
+    expect(connect).toHaveBeenCalledOnceWith(work.id, host.url);
+    expect(bootstrap).toHaveBeenCalledOnceWith(
+      jasmine.objectContaining({ scope: target.scope }),
+      jasmine.any(Function),
+    );
+    expect(dialog.status()).toContain('Work:');
+    expect(full).not.toHaveBeenCalled();
     fixture.destroy();
   }));
 

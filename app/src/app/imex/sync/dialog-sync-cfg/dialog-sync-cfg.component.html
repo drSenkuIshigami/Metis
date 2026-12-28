@@ -12,6 +12,12 @@
       </formly-form>
     </form>
   }
+  @if (showWifiSync) {
+    <button mat-stroked-button type="button" (click)="openWifiSync()">
+      <mat-icon>wifi</mat-icon>
+      Wi-Fi Sync
+    </button>
+  }
 </mat-dialog-content>
 
 <mat-dialog-actions align="end">

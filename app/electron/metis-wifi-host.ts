@@ -376,6 +376,29 @@ const revokeTarget = async (
 };
 
 export const initMetisWifiHost = (): void => {
+  ipcMain.handle('METIS_WIFI_CONFIGURED', async (event) => {
+    if (event.senderFrame !== event.sender.mainFrame) throw new Error('Invalid sender.');
+    // A standard sync click must not start the LAN server on an unpaired PC.
+    const state = join(app.getPath('userData'), 'wifi-sync');
+    const read = async (name: string): Promise<unknown> => {
+      try {
+        return JSON.parse(await readFile(join(state, name), 'utf8'));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        return null;
+      }
+    };
+    const workspace = (await read('phone-workspace.json')) as {
+      workspaceId?: string;
+      revoked?: boolean;
+    } | null;
+    if (workspace?.workspaceId && !workspace.revoked) return true;
+    const targets = (await read('targets.json')) as Record<
+      string,
+      { revoked?: boolean }
+    > | null;
+    return Object.values(targets ?? {}).some((target) => !target.revoked);
+  });
   ipcMain.handle('METIS_WIFI_HOST', async (event, requested?: string) => {
     if (event.senderFrame !== event.sender.mainFrame) throw new Error('Invalid sender.');
     return refreshWorkspace(await startHost(requested));

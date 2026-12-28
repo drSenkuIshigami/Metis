@@ -25,6 +25,9 @@ import { TranslatePipe } from '@ngx-translate/core';
 import { from } from 'rxjs';
 import { SyncLog } from '../../../core/log';
 import { T } from '../../../t.const';
+import { IS_ELECTRON } from '../../../app.constants';
+import { IS_ANDROID_NATIVE } from '../../../util/is-native-platform';
+import { openMetisWifiDialog } from '../metis-wifi-dialog.component';
 import {
   connectLink,
   ConnectRequest,
@@ -208,6 +211,13 @@ export class DialogSyncSetupComponent {
     const { DialogSyncCfgComponent } =
       await import('../dialog-sync-cfg/dialog-sync-cfg.component');
     this._matDialog.open(DialogSyncCfgComponent);
+  }
+
+  readonly showWifiSync = IS_ELECTRON || IS_ANDROID_NATIVE;
+
+  openWifiSync(): void {
+    this.close();
+    openMetisWifiDialog(this._matDialog);
   }
 
   close(): void {

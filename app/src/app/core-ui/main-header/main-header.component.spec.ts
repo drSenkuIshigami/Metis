@@ -1039,6 +1039,28 @@ describe('MainHeaderComponent action placement', () => {
     });
   });
 
+  it('routes the single sync button to the device chooser or standard setup', async () => {
+    component = createComponent();
+    const quickSync = jasmine.createSpy('quickSync').and.resolveTo('manage');
+    Object.defineProperty(component, 'wifiSession', {
+      value: { quickSync, status: () => '' },
+    });
+    const setup = spyOn(component, 'setupSync');
+    component.onSyncButtonClick();
+    component.onSyncButtonClick();
+    await Promise.resolve();
+    expect(quickSync).toHaveBeenCalledTimes(1);
+    expect(component.matDialog.open).toHaveBeenCalledOnceWith(
+      jasmine.any(Function),
+      jasmine.objectContaining({ data: { manualOnly: true } }),
+    );
+    expect(setup).not.toHaveBeenCalled();
+    quickSync.and.resolveTo('standard');
+    component.onSyncButtonClick();
+    await Promise.resolve();
+    expect(setup).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps a persistent recovery action instead of showing routine sync success', async () => {
     component = createComponent();
     const syncWrapperService = TestBed.inject(

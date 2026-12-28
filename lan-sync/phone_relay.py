@@ -43,6 +43,7 @@ class PhoneRelay:
         self.pending = {}
         self.lock = threading.RLock()
         self.last_poll = 0.0
+        self.scoped_activity = {}
         self.poll_started = threading.Event()
         self.poll_deadline = 0.0
         self.last_forward_error = None
@@ -96,6 +97,8 @@ class PhoneRelay:
         if "previousScope" in record and record["previousScope"] is not None:
             info["previousScope"] = record["previousScope"]
         if include_secrets and not record.get("revoked", False):
+            seen = self.scoped_activity.get((scope["targetId"], scope["revision"]))
+            info["phoneOnline"] = seen is not None and time.monotonic() - seen < 30
             info["password"] = record["targetPassword"]
             info["encryptKey"] = record["encryptKey"]
         if include_relay_secret and not record.get("revoked", False):
@@ -323,6 +326,7 @@ class PhoneRelay:
                     registration["encryptKey"] = secrets.token_urlsafe(32)
                     registration["relaySecret"] = secrets.token_urlsafe(32)
                     registration["revoked"] = False
+                    self.scoped_activity[target_id, scope["revision"]] = time.monotonic()
                     self.targets[target_id] = registration
                     self.save_targets()
                     if offer and offer["scope"]["targetId"] == target_id:
@@ -567,6 +571,9 @@ class PhoneRelay:
                     if target_by_bearer:
                         if target_by_bearer.get("revoked", False):
                             return self.response(start_response, "403 Forbidden", {"revoked": True})
+                        scope = target_by_bearer["scope"]
+                        with self.lock:
+                            self.scoped_activity[scope["targetId"], scope["revision"]] = time.monotonic()
                         return self.response(start_response, "200 OK", self._target_info(target_by_bearer))
                     return self.response(start_response, "403 Forbidden")
                 if environ.get("REQUEST_METHOD") != "POST":
@@ -678,6 +685,8 @@ class PhoneRelay:
         mailbox = ScopedMailbox(self.state, target, int(revision), direction)
         try:
             with self.lock:
+                if authenticate is _target_relay_ok:
+                    self.scoped_activity[target, int(revision)] = time.monotonic()
                 handler = getattr(mailbox, action)
                 if method == "GET":
                     return self.response(start_response, "200 OK", {"value": handler()})

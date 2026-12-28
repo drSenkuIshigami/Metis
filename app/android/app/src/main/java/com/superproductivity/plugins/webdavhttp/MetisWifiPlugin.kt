@@ -199,6 +199,17 @@ class MetisWifiPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun probeWifiHost(call: PluginCall) {
+        GlobalScope.launch(Dispatchers.IO) {
+            val url = runCatching {
+                MetisPhoneWorkspace.probe(context, call.getString("id") ?: error("Missing host"),
+                    call.getBoolean("discover", false) == true)
+            }.getOrNull()
+            call.resolve(JSObject().put("url", url ?: JSONObject.NULL))
+        }
+    }
+
+    @PluginMethod
     fun connectWorkspaceHost(call: PluginCall) {
         GlobalScope.launch(Dispatchers.IO) {
             try { call.resolve(MetisPhoneWorkspace.connect(context, call.getObject("host") ?: error("Missing host"))) }

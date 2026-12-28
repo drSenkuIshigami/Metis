@@ -70,6 +70,12 @@
           {{ T.F.SYNC.D_SIGN_IN.OTHER_OPTIONS | translate }}
         </button>
       </p>
+      @if (showWifiSync) {
+        <button mat-stroked-button type="button" (click)="openWifiSync()">
+          <mat-icon>wifi</mat-icon>
+          Wi-Fi Sync
+        </button>
+      }
     </mat-dialog-content>
 
     <mat-dialog-actions align="end">

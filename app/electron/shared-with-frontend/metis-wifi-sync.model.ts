@@ -47,6 +47,7 @@ export interface MetisSyncTargetSummary {
   scope: MetisSyncTargetScope;
   previousScope?: MetisSyncTargetScope;
   scopeReady: boolean;
+  phoneOnline?: boolean;
   revoked: boolean;
   bootstrapSource: 'pc' | 'phone';
   password?: string;

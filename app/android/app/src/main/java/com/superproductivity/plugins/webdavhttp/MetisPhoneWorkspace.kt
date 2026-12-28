@@ -157,6 +157,36 @@ internal object MetisPhoneWorkspace {
             .put("deviceId", it.optString("deviceId", it.getString("id"))).put("url", it.getString("url")) })
     }
 
+    /** Read-only reachability check. Never register, start the relay or replace the
+     * active WebDAV configuration just to see which PC is available. */
+    fun probe(context: Context, id: String, discover: Boolean): String? {
+        val saved = JSONObject(prefs(context).getString(hostKey(id), null) ?: return null)
+        if (saved.optBoolean("disabled") || !saved.getString("profile").equals(MetisProfileStorage.active, true)) return null
+        val ca = saved.getString("ca")
+        MetisWifiTrust.verifyIdentity(ca, id)
+        val scoped = saved.has("scope")
+        val auth = if (scoped) "Bearer " + saved.getString("relaySecret") else
+            "Basic " + Base64.encodeToString(("metis:" + saved.getString("password")).toByteArray(), Base64.NO_WRAP)
+        val expected = if (scoped) saved.getJSONObject("scope").getString("targetId")
+            else JSONObject(prefs(context).getString("workspace", null) ?: return null).getString("workspaceId")
+        val probe = client(ca).newBuilder().callTimeout(2, TimeUnit.SECONDS).build()
+        fun verify(address: String): String? = runCatching {
+            val url = MetisWifiTrust.checkedUrl(address)
+            val request = Request.Builder().url(url + "metis-relay/status").header("Authorization", auth).get().build()
+            probe.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val status = JSONObject(response.body?.string() ?: return@use null)
+                if (status.optBoolean("revoked") || status.optString("workspaceId") != expected ||
+                    status.has("scope") != scoped) null else url
+            }
+        }.getOrNull()
+        val savedUrl = saved.getString("url")
+        verify(savedUrl)?.let { return it }
+        if (!discover) return null
+        val found = MetisWifiTrust.discoverAddress(id, null) ?: return null
+        return if (found != savedUrl) verify(found) else null
+    }
+
     private fun post(client: OkHttpClient, url: String, endpoint: String, authorization: String, payload: JSONObject): JSONObject {
         val request = Request.Builder().url(MetisWifiTrust.checkedUrl(url) + "metis-relay/$endpoint")
             .header("Authorization", authorization).post(payload.toString().toRequestBody(jsonType)).build()
