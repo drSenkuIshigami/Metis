@@ -186,6 +186,7 @@ export interface AndroidInterface {
   getMetisProfiles?(): string;
   setMetisWifiProfiles?(deviceId: string, names: string): boolean;
   switchMetisProfile?(name: string): string | null;
+  removeMetisProfile?(name: string): string | null;
 
   // added here only
   // ReplaySubject so cold-start onResume emissions arriving before the JS

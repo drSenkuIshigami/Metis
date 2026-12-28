@@ -1,4 +1,5 @@
-import { app, ipcMain } from 'electron';
+import { app, dialog, ipcMain } from 'electron';
+import { rm } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
@@ -52,6 +53,7 @@ const validName = (name: unknown): name is string =>
   /^[a-z0-9][a-z0-9 _-]{0,39}$/i.test(name) &&
   !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(name);
 let active = defaultProfile;
+let removing = false;
 
 export const getActiveMetisProfile = (): string => active;
 
@@ -74,6 +76,17 @@ export const applyMetisProfile = (): void => {
   }
 };
 
+const namedProfiles = (): string[] =>
+  readdirSync(directory, { withFileTypes: true })
+    .filter(
+      (entry) =>
+        entry.isDirectory() &&
+        validName(entry.name) &&
+        entry.name.toLowerCase() !== defaultProfile.toLowerCase(),
+    )
+    .map((entry) => entry.name)
+    .sort((a, b) => a.localeCompare(b));
+
 export const initMetisProfiles = (): void => {
   ipcMain.handle('METIS_PROFILES_GET', (event) => {
     if (
@@ -83,19 +96,10 @@ export const initMetisProfiles = (): void => {
       throw new Error('Invalid profile request.');
     if (!supported) return { supported: false, active, profiles: [defaultProfile] };
     mkdirSync(directory, { recursive: true });
-    const profiles = readdirSync(directory, { withFileTypes: true })
-      .filter(
-        (entry) =>
-          entry.isDirectory() &&
-          validName(entry.name) &&
-          entry.name.toLowerCase() !== defaultProfile.toLowerCase(),
-      )
-      .map((entry) => entry.name)
-      .sort((a, b) => a.localeCompare(b));
     return {
       supported: true,
       active,
-      profiles: [defaultProfile, ...profiles],
+      profiles: [defaultProfile, ...namedProfiles()],
       wifiProfiles: readWifiSettings().wifiProfiles,
     };
   });
@@ -116,12 +120,50 @@ export const initMetisProfiles = (): void => {
       saveWifiSettings(data);
     },
   );
+  ipcMain.handle('METIS_PROFILE_REMOVE', async (event, requested: unknown) => {
+    const win = getWin();
+    if (
+      removing ||
+      !supported ||
+      event.sender !== win.webContents ||
+      event.senderFrame !== event.sender.mainFrame ||
+      !validName(requested) ||
+      requested.toLowerCase() === active.toLowerCase() ||
+      !namedProfiles().includes(requested)
+    )
+      throw new Error('Only inactive named profiles can be removed.');
+    removing = true;
+    try {
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'warning',
+        buttons: ['Cancel', 'Remove profile'],
+        defaultId: 0,
+        cancelId: 0,
+        message: `Remove “${requested}” from this device?`,
+        detail:
+          'This permanently deletes its local tasks, settings, backups and Wi-Fi pairings. Other devices keep their copies.',
+      });
+      if (response !== 1 || !namedProfiles().includes(requested)) return false;
+      await rm(join(directory, requested), { recursive: true, maxRetries: 2 });
+      const settings = readWifiSettings();
+      for (const [id, names] of Object.entries(settings.wifiProfiles)) {
+        settings.wifiProfiles[id] = names.filter(
+          (name) => name.toLowerCase() !== requested.toLowerCase(),
+        );
+      }
+      saveWifiSettings(settings);
+      return true;
+    } finally {
+      removing = false;
+    }
+  });
   ipcMain.handle('METIS_PROFILE_SWITCH', (event, requested: unknown) => {
     if (
       !supported ||
       event.sender !== getWin().webContents ||
       event.senderFrame !== event.sender.mainFrame ||
-      !validName(requested)
+      !validName(requested) ||
+      removing
     )
       throw new Error('Invalid profile request.');
     const name = requested.trim();

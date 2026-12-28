@@ -641,6 +641,15 @@ class JavaScriptInterface(
     }.isSuccess
 
     @JavascriptInterface
+    fun removeMetisProfile(name: String): String? = try {
+        com.superproductivity.superproductivity.MetisProfileStorage.remove(activity.applicationContext, name)
+        null
+    } catch (e: Exception) {
+        Log.e("MetisProfiles", "Could not remove profile", e)
+        "Unable to remove this profile. Only inactive named profiles can be removed."
+    }
+
+    @JavascriptInterface
     fun switchMetisProfile(name: String): String? {
         return try {
             check(!TrackingForegroundService.isTracking && !FocusModeForegroundService.isRunning) {

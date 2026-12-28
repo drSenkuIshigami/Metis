@@ -119,6 +119,52 @@ export class LocalSecuritySettingsComponent implements OnInit {
     }, 'Switching profile…');
   }
 
+  async removeProfile(name: string): Promise<void> {
+    const profiles = this.profiles();
+    if (
+      !profiles?.profiles.includes(name) ||
+      name === profiles.active ||
+      name.toLowerCase() === 'default' ||
+      this.busy()
+    )
+      return;
+    if (this.hydration.isInSyncWindow()) {
+      this.status.set('Finish sync before removing a profile.');
+      return;
+    }
+    if (
+      IS_ANDROID_WEB_VIEW &&
+      !window.confirm(
+        `Remove “${name}” from this device? This permanently deletes its local tasks, settings and Wi-Fi pairings. Other devices keep their copies.`,
+      )
+    )
+      return;
+    this.busy.set(true);
+    try {
+      if (window.ea) {
+        if (!(await window.ea.removeMetisProfile(name))) return;
+        this.profiles.set(await window.ea.getMetisProfiles());
+      } else if (
+        IS_ANDROID_WEB_VIEW &&
+        androidInterface.removeMetisProfile &&
+        androidInterface.getMetisProfiles
+      ) {
+        const error = androidInterface.removeMetisProfile(name);
+        if (error) throw new Error(error);
+        this.profiles.set(JSON.parse(androidInterface.getMetisProfiles()));
+      } else {
+        throw new Error('Profile removal is unavailable on this device.');
+      }
+      this.status.set(`Removed “${name}” from this device.`);
+    } catch (error) {
+      this.status.set(
+        error instanceof Error ? error.message : 'Unable to remove the profile.',
+      );
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
   ngOnInit(): void {
     if (IS_ANDROID_WEB_VIEW && androidInterface.getMetisProfiles) {
       try {

@@ -19,6 +19,15 @@
     <input matInput [(ngModel)]="profileName" maxlength="40" />
   </mat-form-field>
   <button mat-stroked-button [disabled]="busy() || !profileName.trim()" (click)="switchProfile(profileName)">Create and switch</button>
+  @for (name of profiles()?.profiles; track name) {
+    @if (name.toLowerCase() !== 'default' && name !== profiles()?.active) {
+      <p>
+        <button mat-stroked-button [disabled]="busy()" (click)="removeProfile(name)">
+          Remove profile “{{ name }}”
+        </button>
+      </p>
+    }
+  }
 }
 @if (isAndroid) {
   <p class="security-note">

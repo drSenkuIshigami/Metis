@@ -59,6 +59,7 @@ export interface ElectronAPI {
   }>;
   setMetisWifiProfiles(deviceId: string, profiles: string[]): Promise<void>;
   switchMetisProfile(name: string): Promise<void>;
+  removeMetisProfile(name: string): Promise<boolean>;
   on(channel: string, listener: (...args: unknown[]) => void): void;
 
   // SYNC

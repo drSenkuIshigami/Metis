@@ -3,6 +3,8 @@ package com.superproductivity.superproductivity
 import android.content.Context
 import android.os.Build
 import android.webkit.WebView
+import java.io.File
+import java.security.KeyStore
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -30,8 +32,10 @@ internal object MetisProfileStorage {
         if (active != DEFAULT) WebView.setDataDirectorySuffix(name("webview"))
     }
 
-    fun name(base: String): String = if (active == DEFAULT) base else
-        "metis-profile-" + active.replace(' ', '_').lowercase(java.util.Locale.ROOT) + "-" + base
+    private fun prefix(profile: String): String =
+        "metis-profile-" + profile.replace(' ', '_').lowercase(java.util.Locale.ROOT) + "-"
+
+    fun name(base: String): String = if (active == DEFAULT) base else prefix(active) + base
 
     fun profiles(context: Context): List<String> {
         val values = JSONArray(registry(context).getString("names", "[]"))
@@ -62,6 +66,64 @@ internal object MetisProfileStorage {
         if (supported && (0 until selected.length()).none { selected.getString(it) == active }) {
             com.superproductivity.plugins.webdavhttp.MetisPhoneWorkspace.pauseDevice(context, deviceId)
         }
+    }
+
+    @Synchronized
+    fun remove(context: Context, requested: String) {
+        val names = profiles(context)
+        require(supported && !switching && requested in names &&
+            !requested.equals(DEFAULT, true) && !requested.equals(active, true))
+        val prefix = prefix(requested)
+        require(names.none { it != requested && prefix(it) == prefix })
+
+        // Use exact storage names. A profile called Work-2 shares a prefix with Work.
+        val preferences = listOf(
+            "metis_wifi", "metis_phone_workspace", "metis_local_biometric",
+            "metis_capture_protection", "metis_network_policy", "metis_notification_privacy",
+            "metis_widget_privacy", "SuperProductivityWidget", "SuperProductivityWidgetDone",
+            "SuperProductivityAlarms", "SuperProductivityRepeatReminders", "SuperProductivityTracking",
+            "SuperProductivitySync", "SuperProductivityReminderSettings", "SuperProductivityCapture",
+            "SuperProductivityNotificationActions", "SuperProductivityReminderDone", "SuperProductivityReminderSnooze",
+            "SuperProductivityReminderTap", "SuperProductivityShare", "task_list_widget",
+        )
+        for (base in preferences) {
+            val key = prefix + base
+            val file = File(context.dataDir, "shared_prefs/$key.xml")
+            if (file.exists() || File(file.path + ".bak").exists()) {
+                check(context.deleteSharedPreferences(key))
+            }
+        }
+        val database = prefix + "SupKeyValStore"
+        if (context.getDatabasePath(database).exists()) check(context.deleteDatabase(database))
+        val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val alias = prefix + "metis.local.security.biometric.v1"
+        if (keys.containsAlias(alias)) keys.deleteEntry(alias)
+
+        val suffix = prefix + "webview"
+        for (dir in listOf(
+            File(context.dataDir, "app_webview_$suffix"),
+            File(context.cacheDir, "WebView_$suffix"),
+            File(context.noBackupFilesDir, prefix + "wifi-hub-files"),
+            File(context.noBackupFilesDir, prefix + "capture-inbox"),
+        )) {
+            if (dir.exists()) check(dir.deleteRecursively())
+        }
+        val widgets = context.getSharedPreferences("metis_widget_profiles", Context.MODE_PRIVATE)
+        val widgetEdit = widgets.edit()
+        for ((id, profile) in widgets.all) {
+            if (profile == requested) widgetEdit.remove(id)
+        }
+        check(widgetEdit.commit())
+        val settings = registry(context)
+        val choices = JSONObject(settings.getString("wifiProfiles", "{}")!!)
+        for (device in choices.keys()) {
+            val selected = choices.getJSONArray(device)
+            choices.put(device, JSONArray((0 until selected.length()).map { selected.getString(it) }
+                .filterNot { it.equals(requested, true) }))
+        }
+        check(settings.edit().putString("wifiProfiles", choices.toString())
+            .putString("names", JSONArray(names.filterNot { it == DEFAULT || it == requested }).toString())
+            .commit())
     }
 
     fun status(context: Context): String = JSONObject().put("supported", supported)
