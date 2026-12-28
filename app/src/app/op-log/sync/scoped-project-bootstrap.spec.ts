@@ -154,6 +154,35 @@ describe('Scoped project bootstrap', () => {
     };
   };
 
+  it('accepts a completed task indexed only on one device and keeps the due date', () => {
+    const incoming = source();
+    const dueDay = '2026-01-01';
+    incoming.task.entities['root'] = {
+      ...incoming.task.entities['root']!,
+      isDone: true,
+      doneOn: 2,
+      dueDay,
+    };
+    const current = replay(receiver(), plan(incoming, receiver()));
+    current.planner.days[dueDay] = ['root'];
+    expect(initialProjectionMatches(scope, current, incoming)).toBeTrue();
+    expect(plan(incoming, current).operations).toEqual([]);
+    expect(current.task.entities['root']?.dueDay).toBe(dueDay);
+    expect(current.planner.days[dueDay]).toEqual(['root']);
+    const next = createScopedProjectChangeBatch(
+      scope,
+      { ...scope, sequence: 0 },
+      incoming,
+      current,
+    );
+    expect(next.changes).toEqual([]);
+    expect(next.taskStructure).toBeUndefined();
+    // A stale planner row on a different day must not mask a scheduling error.
+    current.planner.days['2026-01-02'] = ['root'];
+    expect(initialProjectionMatches(scope, current, incoming)).toBeFalse();
+    expect(() => plan(incoming, current)).toThrowError(/replace existing selected data/);
+  });
+
   it('resolves Today theme differences without replacing local ordering or echoing them', () => {
     const current = receiver();
     const incoming = source();

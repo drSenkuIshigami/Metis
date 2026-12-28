@@ -208,6 +208,19 @@ const syncTaskTagMembership = (
   }
 };
 
+/** Completed tasks can still have a local planner entry for their due day.
+ * Keep the due date on the task and ignore only this derived index in comparisons. */
+export const omitCompletedPlannerEntries = (data: AppDataComplete): void => {
+  for (const [day, ids] of Object.entries(data.planner.days)) {
+    const retained = ids.filter((id) => {
+      const task = data.task.entities[id];
+      return !task?.isDone || task.dueDay !== day || !!task.dueWithTime;
+    });
+    if (retained.length) data.planner.days[day] = retained;
+    else delete data.planner.days[day];
+  }
+};
+
 const stripPlannerAndTodayForTasks = (
   data: AppDataComplete,
   taskIds: ReadonlySet<string>,
@@ -538,6 +551,12 @@ export const createScopedProjectChangeBatch = (
   // fields and task adapter insertion order carry no projected user intent.
   for (const data of [base, next]) {
     data.task.isDataLoaded = true;
+    omitCompletedPlannerEntries(data);
+    // Native task creation appends to tag lists on the receiving device.
+    // Compare ordinary membership without imposing the sender's local order.
+    for (const tag of Object.values(data.tag.entities)) {
+      if (tag && tag.id !== TODAY_TAG.id) tag.taskIds.sort();
+    }
     // The virtual Today tag is profile-wide. Only its selected task order
     // participates in ongoing sync. A bootstrap theme choice is local.
     const today = data.tag.entities[TODAY_TAG.id];

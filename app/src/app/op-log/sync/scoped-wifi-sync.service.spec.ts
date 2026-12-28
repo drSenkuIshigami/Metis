@@ -212,7 +212,14 @@ describe('ScopedWifiSyncService', () => {
 
   it('acknowledges a retried phone import with a new tagged PC task and publishes it once without a conflict', async () => {
     const tagIds = ['team', 'urgent'];
-    current.task.entities['workTask'] = { ...current.task.entities['workTask']!, tagIds };
+    const dueDay = '2026-01-01';
+    current.task.entities['workTask'] = {
+      ...current.task.entities['workTask']!,
+      tagIds,
+      isDone: true,
+      doneOn: 2,
+      dueDay,
+    };
     current.tag = {
       ids: [TODAY_TAG.id, ...tagIds],
       entities: {
@@ -222,6 +229,8 @@ describe('ScopedWifiSyncService', () => {
       },
     };
     const incoming = projectSnapshotForScope(current, scope.projectIds);
+    // Windows retains a completed task in its planner. The phone does not.
+    current.planner.days[dueDay] = ['workTask'];
     const envelope = await incomingEnvelope({
       targetId: scope.targetId,
       revision: scope.revision,
@@ -251,6 +260,7 @@ describe('ScopedWifiSyncService', () => {
     const choose = jasmine.createSpy('choose').and.resolveTo('USE_LOCAL');
     expect(await service.bootstrap(connection, choose)).toBeTrue();
     expect(choose).not.toHaveBeenCalled();
+    expect(current.planner.days[dueDay]).toEqual(['workTask']);
     expect(current.project.entities['work']?.taskIds).toEqual(['extra', 'workTask']);
     expect(remoteOps.applyNonConflictingOps).not.toHaveBeenCalled();
     expect(transport.acknowledge).toHaveBeenCalledOnceWith(connection, envelope, true);
@@ -277,6 +287,14 @@ describe('ScopedWifiSyncService', () => {
     const rebased = rebaseScopedProjection(scope, incoming, reply);
     for (const id of tagIds)
       expect(rebased.tag.entities[id]?.taskIds).toEqual(['workTask', 'extra']);
+    const followUp = createScopedProjectChangeBatch(
+      scope,
+      { ...cursor, sequence: 1 },
+      rebased,
+      current,
+    );
+    expect(followUp.taskStructure).toBeUndefined();
+    expect(followUp.changes).toEqual([]);
     transport.readAcknowledgement.and.resolveTo(outbound);
     await service.sync(connection);
     expect((await service.sync(connection)).sent).toBeFalse();

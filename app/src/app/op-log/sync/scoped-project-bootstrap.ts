@@ -5,6 +5,7 @@ import { AppDataComplete, withDefaultModelSlices } from '../model/model-config';
 import { projectSnapshotForScope } from '../backup/project-snapshot-projection';
 import {
   createScopedProjectChangeBatch,
+  omitCompletedPlannerEntries,
   ProjectSyncScope,
   ScopedConflictError,
   ScopedConflictItem,
@@ -173,6 +174,7 @@ export const validateInitialProjection = (
 
 const comparable = (data: AppDataComplete): AppDataComplete => {
   const copy = structuredClone(data);
+  omitCompletedPlannerEntries(copy);
   for (const state of [
     copy.task,
     copy.project,
@@ -396,6 +398,8 @@ export const planScopedProjectBootstrap = (
     scope.projectIds,
     scope.pluginIds ?? [],
   );
+  omitCompletedPlannerEntries(localProjection);
+  omitCompletedPlannerEntries(source);
   const hasLocalAdditions = localProjection.task.ids.some(
     (id) => !source.task.entities[id],
   );
@@ -628,7 +632,10 @@ export const planScopedProjectBootstrap = (
     } else add('SECTION', ActionType.SECTION_ADD, id, { section });
   }
   for (const [day, ids] of Object.entries(source.planner.days)) {
-    const merged = selectedList(local.planner.days[day] ?? [], ids, selectedTasks);
+    const currentIds = local.planner.days[day] ?? [];
+    const activeIds = localProjection.planner.days[day] ?? [];
+    const replaceable = new Set([...activeIds, ...ids]);
+    const merged = selectedList(currentIds, ids, replaceable);
     if (!same(merged, local.planner.days[day]))
       add(
         'PLANNER',
