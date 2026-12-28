@@ -53,6 +53,7 @@ describe('Windows Wi-Fi pairing', () => {
   const original = window.ea;
   const keys = [
     'metis-wifi-default-target',
+    'metis-wifi-default-host',
     'metis-wifi-removed-revoked-targets',
     'metis-wifi-last-kind',
     'metis-wifi-paired-id',
@@ -550,6 +551,96 @@ describe('Windows Wi-Fi pairing', () => {
     fixture.destroy();
   }));
 
+  it('only loads paired PCs when Android opens Wi-Fi Sync', fakeAsync(() => {
+    const { fixture, dialog } = setup();
+    Object.defineProperty(dialog, 'desktop', { value: false });
+    dialog.workspaceHosts.set([{ id: host.id, label: 'Home' }]);
+    const phone = dialog as unknown as {
+      initializePhone: () => Promise<void>;
+      refreshConnections: () => Promise<void>;
+    };
+    spyOn(phone, 'refreshConnections').and.resolveTo();
+    const reconnect = spyOn(dialog, 'reconnect').and.resolveTo();
+    void phone.initializePhone();
+    flushMicrotasks();
+    expect(reconnect).not.toHaveBeenCalled();
+    expect(dialog.status()).toContain('Choose a PC');
+    fixture.destroy();
+  }));
+
+  it('syncs only the chosen PC and isolates its result even during a second tap', fakeAsync(() => {
+    const { fixture, dialog, bootstrap } = setup();
+    Object.defineProperty(dialog, 'desktop', { value: false });
+    const work = {
+      id: 'd'.repeat(64),
+      deviceId: 'c'.repeat(32),
+      label: 'Work',
+      scope: target.scope,
+    };
+    const away = {
+      id: 'e'.repeat(64),
+      label: 'Away',
+      scope: { ...target.scope, targetId: 'f'.repeat(32) },
+    };
+    dialog.workspaceHosts.set([{ id: host.id, label: 'Home' }]);
+    dialog.scopedHosts.set([away, work]);
+    const reconnect = spyOn(
+      TestBed.inject(ScopedWifiTransportService),
+      'reconnectPhone',
+    ).and.resolveTo({
+      role: 'phone',
+      hostId: work.id,
+      scope: work.scope,
+      targetKey: target.encryptKey,
+    });
+    const full = spyOn(
+      dialog as unknown as {
+        syncSavedWorkspace: (id: string, scannedUrl?: string) => Promise<void>;
+      },
+      'syncSavedWorkspace',
+    ).and.callFake(async () => {
+      dialog.status.set('Full profile synchronized.');
+    });
+    const select = document.createElement('select');
+    select.add(new Option(work.label, work.deviceId));
+    dialog.selectProfileDevice({ target: select } as unknown as Event);
+    dialog.status.set('Home: previous result');
+    void dialog.reconnect();
+    void dialog.connectScopedSaved(away.id);
+    void dialog.reconnect(true);
+    flushMicrotasks();
+    expect(reconnect).toHaveBeenCalledOnceWith(work.id, undefined);
+    expect(full).not.toHaveBeenCalled();
+    expect(bootstrap).toHaveBeenCalledTimes(1);
+    expect(dialog.status()).toContain('Work: Initial sync is waiting for Windows');
+    expect(dialog.status()).not.toContain('Home');
+    expect(dialog.status()).not.toContain('Away');
+    expect(dialog.selectedPcLabel()).toBe('Work');
+    void dialog.connectSaved(host.id);
+    flushMicrotasks();
+    expect(full).toHaveBeenCalledOnceWith(host.id, undefined);
+    expect(dialog.status()).toContain('Home:');
+    expect(dialog.status()).not.toContain('Work');
+    expect(dialog.selectedPcLabel()).toBe('Home');
+    fixture.destroy();
+  }));
+
+  it('does not silently select another PC if the chosen one disappears', fakeAsync(() => {
+    const { fixture, dialog } = setup();
+    Object.defineProperty(dialog, 'desktop', { value: false });
+    dialog.scopedHosts.set([{ id: host.id, label: 'Desk', scope: target.scope }]);
+    const select = document.createElement('select');
+    select.add(new Option('Desk', host.id));
+    dialog.selectProfileDevice({ target: select } as unknown as Event);
+    dialog.scopedHosts.set([{ id: 'f'.repeat(64), label: 'Other', scope: target.scope }]);
+    const reconnect = spyOn(TestBed.inject(ScopedWifiTransportService), 'reconnectPhone');
+    void dialog.reconnect();
+    flushMicrotasks();
+    expect(reconnect).not.toHaveBeenCalled();
+    expect(dialog.status()).toContain('Use Sync beside');
+    fixture.destroy();
+  }));
+
   it('reports each PC and continues to full sync after a selected PC fails', fakeAsync(() => {
     const { fixture, dialog, bootstrap } = setup();
     Object.defineProperty(dialog, 'desktop', { value: false });
@@ -571,17 +662,19 @@ describe('Windows Wi-Fi pairing', () => {
       },
     );
     const full = spyOn(
-      dialog as unknown as { syncSavedWorkspace: (id: string) => Promise<void> },
+      dialog as unknown as {
+        syncSavedWorkspace: (id: string, scannedUrl?: string) => Promise<void>;
+      },
       'syncSavedWorkspace',
     ).and.callFake(async () => {
       dialog.status.set('Full profile synchronized.');
     });
-    void dialog.reconnect();
+    void dialog.reconnect(true);
     flushMicrotasks();
     expect(bootstrap).toHaveBeenCalledTimes(1);
     expect(full).toHaveBeenCalledOnceWith(host.id);
     expect(dialog.status()).toContain('Away: Offline');
-    expect(dialog.status()).toContain('Work: Initial synchronization is waiting');
+    expect(dialog.status()).toContain('Work: Initial sync is waiting for Windows');
     expect(dialog.status()).toContain('Home: Full profile synchronized.');
     expect(dialog.busy()).toBeFalse();
     fixture.destroy();
@@ -595,7 +688,7 @@ describe('Windows Wi-Fi pairing', () => {
     dialog.scopedHosts.set([
       { id: 'd'.repeat(64), label: 'Work', deviceId: phone, scope: target.scope },
     ]);
-    void dialog.reconnect();
+    void dialog.reconnect(true);
     flushMicrotasks();
     expect(dialog.status()).toContain('Profiles to sync');
     void dialog.connectSaved(host.id);

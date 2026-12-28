@@ -884,6 +884,7 @@ const basePluginId = (rawId: string): string => {
             Device
             <select
               [value]="profileDeviceId()"
+              [disabled]="busy() || savingProfiles()"
               (change)="selectProfileDevice($event)"
             >
               @for (device of profileDevices(); track device.id) {
@@ -926,6 +927,7 @@ const basePluginId = (rawId: string): string => {
         <p
           role="status"
           class="metis-wifi-status-banner"
+          style="white-space: pre-line"
           [attr.data-sync-state]="syncFeedbackState()"
         >
           {{ status() }}
@@ -973,8 +975,17 @@ const basePluginId = (rawId: string): string => {
           [disabled]="busy()"
           (click)="reconnect()"
         >
-          Find and sync
+          {{ selectedPcLabel() ? 'Sync ' + selectedPcLabel() : 'Find and sync' }}
         </button>
+        @if (workspaceHosts().length + scopedHosts().length > 1) {
+          <button
+            mat-button
+            [disabled]="busy()"
+            (click)="reconnect(true)"
+          >
+            Sync all enabled PCs
+          </button>
+        }
       }
       <button
         mat-button
@@ -1121,12 +1132,21 @@ export class MetisWifiDialogComponent implements OnInit {
   });
   readonly profileDeviceId = computed(() => {
     const devices = this.profileDevices();
-    return (
-      devices.find(({ id }) => id === this.selectedProfileDevice())?.id ??
-      devices[0]?.id ??
-      ''
-    );
+    const selected = this.selectedProfileDevice();
+    if (selected) return selected;
+    if (!this.desktop) {
+      const remembered =
+        this.lastSyncKind() === 'scoped'
+          ? this.scopedHosts().find((pc) => pc.scope?.targetId === this.defaultTargetId())
+          : this.workspaceHosts().find((pc) => pc.id === this.defaultFullHostId());
+      if (remembered) return remembered.deviceId ?? remembered.id;
+    }
+    return devices[0]?.id ?? '';
   });
+  readonly selectedPcLabel = computed(
+    () =>
+      this.profileDevices().find((device) => device.id === this.profileDeviceId())?.label,
+  );
   readonly syncEnabledProfiles = computed(() => this.profilesFor(this.profileDeviceId()));
   readonly editingPhoneHostId = signal<string | null>(null);
   readonly editingPhoneHost = computed(
@@ -1272,7 +1292,9 @@ export class MetisWifiDialogComponent implements OnInit {
   }
 
   selectProfileDevice(event: Event): void {
+    if (this.busy()) return;
     this.selectedProfileDevice.set((event.target as HTMLSelectElement).value);
+    this.status.set('');
   }
 
   private profilesFor(deviceId: string): string[] {
@@ -1674,9 +1696,15 @@ export class MetisWifiDialogComponent implements OnInit {
 
   async syncDesktopTarget(target: MetisSyncTargetSummary): Promise<void> {
     const host = this.host();
-    if (!host || !this.checkProfile(target.phoneDeviceId ?? target.scope.targetId))
+    if (
+      !host ||
+      this.busy() ||
+      !this.checkProfile(target.phoneDeviceId ?? target.scope.targetId)
+    )
       return;
     this.busy.set(true);
+    this.selectedProfileDevice.set(target.phoneDeviceId ?? target.scope.targetId);
+    this.status.set(`Connecting to ${target.scope.name}…`);
     try {
       this.rememberDefaultTarget(target.scope.targetId);
       await this.runScoped(this.scopedTransport.desktopTargetConnection(host, target));
@@ -1847,10 +1875,11 @@ export class MetisWifiDialogComponent implements OnInit {
 
   private async initializePhone(): Promise<void> {
     await this.refreshConnections();
-    if (localStorage.getItem(PAIR_ID) || this.workspaceHosts().length)
-      await this.reconnect();
-    else if (this.scopedHosts().length)
-      this.status.set('Choose a selected-project connection to synchronize.');
+    if (this.destroyRef.destroyed || this.busy()) return;
+    if (this.scopedHosts().length || this.workspaceHosts().length)
+      this.status.set('Choose a PC to sync, or use Sync beside its name.');
+    else if (localStorage.getItem(PAIR_ID))
+      this.status.set('Tap Find and sync to reconnect your saved PC.');
     else this.status.set('Scan the QR code displayed on Windows.');
   }
 
@@ -1974,7 +2003,7 @@ export class MetisWifiDialogComponent implements OnInit {
 
   async syncDesktop(): Promise<void> {
     const previous = this.host();
-    if (!previous) return;
+    if (!previous || this.busy()) return;
     this.busy.set(true);
     try {
       const { host, targets, notice } = await this.readDesktopPairing(previous, true);
@@ -1984,10 +2013,26 @@ export class MetisWifiDialogComponent implements OnInit {
       this.targets.set(targets);
       this.pairingNotice.set(notice);
       const activeTargets = targets.filter((target) => !target.revoked);
-      const remembered = activeTargets.find(
+      const selected = this.selectedProfileDevice();
+      const matching = selected
+        ? activeTargets.filter(
+            (target) => (target.phoneDeviceId ?? target.scope.targetId) === selected,
+          )
+        : activeTargets;
+      if (
+        selected &&
+        !matching.length &&
+        (activeTargets.length ||
+          !host.workspaceId ||
+          (host.phoneDeviceId ?? host.workspaceId) !== selected)
+      ) {
+        this.status.set('The selected device is unavailable. Choose a paired target.');
+        return;
+      }
+      const remembered = matching.find(
         (target) => target.scope.targetId === this.defaultTargetId(),
       );
-      const chosen = remembered ?? (activeTargets.length === 1 ? activeTargets[0] : null);
+      const chosen = remembered ?? (matching.length === 1 ? matching[0] : null);
       if (chosen) {
         if (!this.checkProfile(chosen.phoneDeviceId ?? chosen.scope.targetId)) return;
         this.rememberDefaultTarget(chosen.scope.targetId);
@@ -2032,7 +2077,7 @@ export class MetisWifiDialogComponent implements OnInit {
             'The project offer expired. Create a new offer on Windows and scan its QR code again.',
           );
         } else if (this.scopedHosts().some((host) => host.id === pairing.id)) {
-          await this.connectScopedSaved(pairing.id, pairing.url);
+          await this.syncPhoneTarget(pairing.id, true, pairing.url);
         } else {
           this.status.set(
             'Create a new project offer on Windows, then scan its QR code again.',
@@ -2284,19 +2329,52 @@ export class MetisWifiDialogComponent implements OnInit {
   }
 
   async connectScopedSaved(id: string, scannedUrl?: string): Promise<void> {
-    if (!this.checkProfile(this.pcDeviceId(id))) return;
+    if (!this.busy()) await this.syncPhoneTarget(id, true, scannedUrl);
+  }
+
+  private async syncPhoneTarget(
+    id: string,
+    scoped: boolean,
+    scannedUrl?: string,
+  ): Promise<void> {
+    const deviceId = this.pcDeviceId(id);
+    if (!this.checkProfile(deviceId)) return;
+    const pc = scoped
+      ? this.scopedHosts().find((item) => item.id === id)
+      : this.workspaceHosts().find((item) => item.id === id);
+    const label = pc?.label || 'Selected PC';
     this.busy.set(true);
+    this.selectedProfileDevice.set(deviceId);
+    this.status.set(`Connecting to ${label}…`);
     try {
-      await this.runScoped(await this.scopedTransport.reconnectPhone(id, scannedUrl));
+      if (scoped) {
+        await this.syncSavedSelection(id, scannedUrl);
+      } else {
+        await this.syncSavedWorkspace(id, scannedUrl);
+      }
     } catch (error) {
       this.status.set(
         error instanceof Error
           ? error.message
-          : 'Could not reconnect the selected projects.',
+          : 'Unable to connect. Open Wi-Fi Sync on this PC and retry.',
       );
     } finally {
+      this.status.set(`${label}: ${this.status()}`);
       this.busy.set(false);
     }
+  }
+
+  private async syncSavedSelection(id: string, scannedUrl?: string): Promise<void> {
+    const saved = this.scopedHosts().find((item) => item.id === id);
+    const connection = await this.scopedTransport.reconnectPhone(id, scannedUrl);
+    if (
+      connection.role !== 'phone' ||
+      connection.hostId !== id ||
+      (saved?.scope && connection.scope.targetId !== saved.scope.targetId)
+    ) {
+      throw new Error('The paired target changed. Refresh the connection list.');
+    }
+    await this.runScoped(connection);
   }
 
   private async runScoped(connection: ScopedWifiConnection): Promise<void> {
@@ -2360,7 +2438,9 @@ export class MetisWifiDialogComponent implements OnInit {
       this.resolveScopedConflict(connection.scope.name, conflicts);
     if (!(await this.scopedSync.bootstrap(connection, resolve))) {
       this.status.set(
-        'Initial synchronization is waiting for the other device. Open Wi-Fi Sync on both devices and select Sync now.',
+        connection.role === 'phone'
+          ? 'Initial sync is waiting for Windows. Open Wi-Fi Sync on that PC, resolve any conflict, then sync this PC again.'
+          : 'Initial sync is waiting for Android. Open Wi-Fi Sync on the phone and sync this PC.',
       );
       return;
     }
@@ -2434,7 +2514,24 @@ export class MetisWifiDialogComponent implements OnInit {
     return res ?? false;
   }
 
-  async reconnect(): Promise<void> {
+  async reconnect(all = false): Promise<void> {
+    if (this.busy()) return;
+    const hosts = [...this.scopedHosts(), ...this.workspaceHosts()];
+    if (!all && hosts.length) {
+      const selected = hosts.filter(
+        (pc) => (pc.deviceId ?? pc.id) === this.profileDeviceId(),
+      );
+      if (selected.length !== 1) {
+        this.status.set('Use Sync beside the PC you want to connect to.');
+        return;
+      }
+      const pc = selected[0];
+      await this.syncPhoneTarget(
+        pc.id,
+        this.scopedHosts().some((item) => item.id === pc.id),
+      );
+      return;
+    }
     this.busy.set(true);
     this.status.set('Finding your Windows device…');
     try {
@@ -2469,14 +2566,12 @@ export class MetisWifiDialogComponent implements OnInit {
         };
         // Apply selected changes first so the full workspace can upload them on this pass.
         for (const pc of scopedList) {
-          await syncOne(pc.label, async () => {
-            await this.runScoped(await this.scopedTransport.reconnectPhone(pc.id));
-          });
+          await syncOne(pc.label, () => this.syncSavedSelection(pc.id));
         }
         for (const pc of saved) {
           await syncOne(pc.label, () => this.syncSavedWorkspace(pc.id));
         }
-        this.status.set(reports.join(' · '));
+        this.status.set(reports.join('\n'));
         return;
       }
       const pairingId = localStorage.getItem(PAIR_ID);
@@ -2526,24 +2621,12 @@ export class MetisWifiDialogComponent implements OnInit {
   }
 
   async connectSaved(id: string, scannedUrl?: string): Promise<void> {
-    if (!this.checkProfile(this.pcDeviceId(id))) return;
-    this.busy.set(true);
-    this.status.set('Connecting to the selected PC…');
-    try {
-      await this.syncSavedWorkspace(id, scannedUrl);
-    } catch (error) {
-      this.status.set(
-        error instanceof Error
-          ? error.message
-          : 'Unable to connect. Open Wi-Fi Sync on the selected PC and retry.',
-      );
-    } finally {
-      this.busy.set(false);
-    }
+    if (!this.busy()) await this.syncPhoneTarget(id, false, scannedUrl);
   }
 
   private async syncSavedWorkspace(id: string, scannedUrl?: string): Promise<void> {
     const pairing = await wifi.reconnectWorkspaceHost({ id, scannedUrl });
+    if (pairing.id !== id) throw new Error('Windows returned a different paired PC.');
     this.rememberDefaultFullHost(id);
     await this.configureAndSync(pairing, true);
   }
