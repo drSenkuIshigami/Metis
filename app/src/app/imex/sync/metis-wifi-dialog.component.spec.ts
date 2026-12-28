@@ -118,7 +118,17 @@ describe('Windows Wi-Fi pairing', () => {
           provide: SyncWrapperService,
           useValue: { sync: jasmine.createSpy('sync').and.resolveTo(SyncStatus.InSync) },
         },
-        { provide: ScopedWifiSyncService, useValue: { bootstrap } },
+        {
+          provide: ScopedWifiSyncService,
+          useValue: {
+            bootstrap,
+            sync: jasmine.createSpy('sync').and.resolveTo({
+              received: false,
+              sent: false,
+              awaitingAcknowledgement: false,
+            }),
+          },
+        },
         ScopedWifiTransportService,
       ],
     });
@@ -273,6 +283,7 @@ describe('Windows Wi-Fi pairing', () => {
         scope: target.scope,
         password: target.password,
       }),
+      jasmine.any(Function),
     );
     bootstrap.and.resolveTo(true);
     tick(2000);
@@ -286,6 +297,27 @@ describe('Windows Wi-Fi pairing', () => {
     expect(list.calls.count()).toBe(calls);
   }));
 
+  it('starts a Windows offer after Android accepts it and clears the used offer', fakeAsync(() => {
+    const { fixture, dialog, list, bootstrap } = setup();
+    dialog.host.set({
+      ...host,
+      scopeOffer: { scope: target.scope, projects: [{ id: 'work', title: 'Work' }] },
+    });
+    list.and.resolveTo([{ ...target, bootstrapSource: 'pc' }]);
+    tick(2000);
+    expect(bootstrap).toHaveBeenCalledOnceWith(
+      jasmine.objectContaining({
+        role: 'pc',
+        bootstrapSource: 'pc',
+        scope: target.scope,
+      }),
+      jasmine.any(Function),
+    );
+    expect(dialog.host()?.scopeOffer).toBeUndefined();
+    expect(dialog.status()).toContain('Sync on Android');
+    fixture.destroy();
+  }));
+
   it('imports a phone selection when the host status request fails but the target list works', fakeAsync(() => {
     const { fixture, dialog, list, bootstrap } = setup();
     spyOn(window.ea, 'startMetisWifiHost').and.rejectWith(new Error('Status timed out'));
@@ -295,6 +327,7 @@ describe('Windows Wi-Fi pairing', () => {
     expect(dialog.pairingNotice()).toContain('Status timed out');
     expect(bootstrap).toHaveBeenCalledOnceWith(
       jasmine.objectContaining({ scope: target.scope, password: target.password }),
+      jasmine.any(Function),
     );
     fixture.destroy();
   }));
@@ -307,6 +340,7 @@ describe('Windows Wi-Fi pairing', () => {
     flushMicrotasks();
     expect(bootstrap).toHaveBeenCalledOnceWith(
       jasmine.objectContaining({ scope: target.scope }),
+      jasmine.any(Function),
     );
     expect(dialog.pairingNotice()).toContain('Status timed out');
     expect(TestBed.inject(SyncWrapperService).sync).not.toHaveBeenCalled();
@@ -334,6 +368,7 @@ describe('Windows Wi-Fi pairing', () => {
         password: target.password,
         targetKey: target.encryptKey,
       }),
+      jasmine.any(Function),
     );
     expect(dialog.status()).toBe('Selected projects synchronized.');
     expect(TestBed.inject(SyncWrapperService).sync).not.toHaveBeenCalled();
@@ -370,6 +405,7 @@ describe('Windows Wi-Fi pairing', () => {
     expect(bootstrap).toHaveBeenCalledTimes(2);
     expect(bootstrap).toHaveBeenCalledWith(
       jasmine.objectContaining({ scope: revised.scope }),
+      jasmine.any(Function),
     );
     fixture.destroy();
   }));

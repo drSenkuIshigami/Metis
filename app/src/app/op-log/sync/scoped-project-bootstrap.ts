@@ -3,8 +3,23 @@ import { createIs } from 'typia';
 import { AppStateSnapshot } from '../core/types/backup.types';
 import { AppDataComplete, withDefaultModelSlices } from '../model/model-config';
 import { projectSnapshotForScope } from '../backup/project-snapshot-projection';
-import { ProjectSyncScope } from './scoped-project-reconciliation';
-import { validateScopedTaskSnapshot } from './scoped-task-structure';
+import {
+  createScopedProjectChangeBatch,
+  ProjectSyncScope,
+  ScopedConflictError,
+  ScopedConflictItem,
+  ScopedConflictResolution,
+  scopedFieldNames,
+} from './scoped-project-reconciliation';
+import {
+  buildScopedPluginChanges,
+  planScopedPluginOperations,
+} from './scoped-plugin-data';
+import {
+  buildScopedTaskStructure,
+  planScopedTaskStructure,
+  validateScopedTaskSnapshot,
+} from './scoped-task-structure';
 import {
   ActionType,
   EntityType,
@@ -235,13 +250,111 @@ const mergeArchive = (
 
 export interface ScopedBootstrapPlan {
   operations: Operation[];
+  expected: AppDataComplete;
   archiveYoung: ArchiveModel;
   archiveOld: ArchiveModel;
 }
 
-/** Additive bootstrap. Existing records may be identical or the already-applied
- * prefix of this same snapshot. Competing data, including ID collisions in an
- * excluded project, stops the import instead of replacing it. */
+/** Only resolve differences inside the authorized projection. IDs belonging to
+ * another project still go through the strict identity checks below. */
+const resolveOverlap = (
+  source: AppDataComplete,
+  local: AppDataComplete,
+  choice?: ScopedConflictResolution,
+): void => {
+  const conflicts: ScopedConflictItem[] = [];
+  for (const entity of ['project', 'task', 'note'] as const) {
+    for (const id of source[entity].ids) {
+      if (typeof id !== 'string') throw new Error('Invalid initial entity identity');
+      const incoming = source[entity].entities[id] as Record<string, unknown>;
+      const existing = local[entity].entities[id] as Record<string, unknown> | undefined;
+      if (!existing) continue;
+      for (const field of scopedFieldNames(entity)) {
+        if (same(existing[field], incoming[field])) continue;
+        conflicts.push({
+          entity,
+          id,
+          field,
+          base: null,
+          local: 'Local',
+          remote: 'Remote',
+          title: String(existing['title'] ?? existing['content'] ?? id).slice(0, 48),
+          localModified: Number(existing['modified']) || undefined,
+          remoteModified: Number(incoming['modified']) || undefined,
+        });
+        if (choice === 'USE_LOCAL') incoming[field] = existing[field];
+      }
+    }
+  }
+  const extra = new Set(local.task.ids.filter((id) => !source.task.entities[id]));
+  for (const id of extra) {
+    const task = local.task.entities[id]!;
+    conflicts.push({
+      entity: 'task',
+      id,
+      title: task.title,
+      field: 'local task only',
+      base: null,
+      local: 'Present',
+      remote: 'Missing',
+      localModified: task.modified,
+    });
+    if (choice === 'USE_LOCAL') {
+      source.task.ids.push(id);
+      source.task.entities[id] = task;
+    }
+  }
+  if (choice === 'USE_LOCAL' && extra.size) {
+    const append = (ids: string[], others: string[]): string[] => [
+      ...ids,
+      ...others.filter((id) => extra.has(id)),
+    ];
+    for (const id of local.project.ids) {
+      const existing = local.project.entities[id]!;
+      const project = source.project.entities[id]!;
+      source.project.entities[id] = {
+        ...project,
+        taskIds: append(project.taskIds, existing.taskIds),
+        backlogTaskIds: append(project.backlogTaskIds, existing.backlogTaskIds),
+      };
+    }
+    for (const id of local.task.ids) {
+      const task = source.task.entities[id]!;
+      if (!extra.has(id))
+        source.task.entities[id] = {
+          ...task,
+          subTaskIds: append(task.subTaskIds, local.task.entities[id]!.subTaskIds),
+        };
+    }
+  }
+  const mergePluginRecords = <T extends { id: string }>(
+    records: T[],
+    current: T[],
+    field: string,
+  ): void => {
+    for (const record of current) {
+      const index = records.findIndex((item) => item.id === record.id);
+      if (same(records[index], record)) continue;
+      conflicts.push({
+        entity: 'project',
+        id: record.id,
+        title: record.id,
+        field,
+        base: null,
+        local: 'Local',
+        remote: index < 0 ? 'Missing' : 'Remote',
+      });
+      if (choice === 'USE_LOCAL') {
+        if (index < 0) records.push(record);
+        else records[index] = record;
+      }
+    }
+  };
+  mergePluginRecords(source.pluginUserData!, local.pluginUserData!, 'add-on data');
+  mergePluginRecords(source.pluginMetadata!, local.pluginMetadata!, 'add-on settings');
+  if (!choice && conflicts.length) throw new ScopedConflictError(conflicts);
+};
+
 export const planScopedProjectBootstrap = (
   scope: ProjectSyncScope,
   snapshot: AppStateSnapshot,
@@ -249,6 +362,7 @@ export const planScopedProjectBootstrap = (
   clientId: string,
   vectorClock: VectorClock,
   timestamp: number,
+  choice?: ScopedConflictResolution,
 ): ScopedBootstrapPlan => {
   const source = validateInitialProjection(scope, snapshot);
   const local = normalizeBootstrapReminders(scope, current);
@@ -257,10 +371,20 @@ export const planScopedProjectBootstrap = (
     scope.projectIds,
     scope.pluginIds ?? [],
   );
+  resolveOverlap(source, localProjection, choice);
+  if (choice === 'USE_LOCAL') {
+    // Both journals start at the sender's snapshot. Check that the receiver's
+    // choices can be delivered back before applying anything or acknowledging.
+    validateInitialProjection(scope, source);
+    createScopedProjectChangeBatch(scope, { ...scope, sequence: 0 }, snapshot, source);
+  }
   const selected = new Set(scope.projectIds);
   const selectedTasks = new Set([...localProjection.task.ids, ...source.task.ids]);
   const selectedNotes = new Set([...localProjection.note.ids, ...source.note.ids]);
-  subset(localProjection.task.ids, source.task.ids);
+  const replaceStructure =
+    choice === 'USE_REMOTE' &&
+    localProjection.task.ids.some((id) => !source.task.entities[id]);
+  if (!replaceStructure) subset(localProjection.task.ids, source.task.ids);
   subset(localProjection.note.ids, source.note.ids);
   subset(
     localProjection.taskRepeatCfg.ids as string[],
@@ -307,12 +431,30 @@ export const planScopedProjectBootstrap = (
     );
   };
 
+  const ENTITY_TYPES = { project: 'PROJECT', task: 'TASK', note: 'NOTE' } as const;
+  const resolveFields = (
+    entity: 'project' | 'task' | 'note',
+    original: object,
+    incoming: object,
+    id: string,
+  ): object => {
+    if (choice !== 'USE_REMOTE') return original;
+    const changes: Record<string, unknown> = {};
+    const previous = original as Record<string, unknown>;
+    const next = incoming as Record<string, unknown>;
+    for (const field of scopedFieldNames(entity)) {
+      if (!same(previous[field], next[field])) changes[field] = next[field];
+    }
+    if (Object.keys(changes).length) patch(ENTITY_TYPES[entity], id, changes);
+    return { ...original, ...changes };
+  };
+  const existingProjects = localProjection.project.ids as string[];
   for (const id of source.project.ids as string[]) {
     const project = assertEntity(source.project.entities[id], id, isProject);
     const existing = local.project.entities[id];
     if (existing) {
       assertSame(
-        without(existing, [
+        without(resolveFields('project', existing, project, id), [
           'taskIds',
           'backlogTaskIds',
           'noteIds',
@@ -327,10 +469,11 @@ export const planScopedProjectBootstrap = (
           'issueIntegrationCfgs',
         ]),
       );
-      subset(
-        [...existing.taskIds, ...existing.backlogTaskIds],
-        [...project.taskIds, ...project.backlogTaskIds],
-      );
+      if (!replaceStructure)
+        subset(
+          [...existing.taskIds, ...existing.backlogTaskIds],
+          [...project.taskIds, ...project.backlogTaskIds],
+        );
       subset(existing.noteIds, project.noteIds);
     } else
       add('PROJECT', ActionType.PROJECT_ADD, id, {
@@ -355,6 +498,22 @@ export const planScopedProjectBootstrap = (
       add('TASK_REPEAT_CFG', ActionType.REPEAT_CFG_UPSERT, id, { taskRepeatCfg: repeat });
   }
 
+  if (replaceStructure) {
+    const structure = buildScopedTaskStructure(local, source, existingProjects);
+    if (structure) {
+      const plan = planScopedTaskStructure(
+        local,
+        existingProjects,
+        structure,
+        clientId,
+        clock,
+        timestamp,
+        true,
+      );
+      operations.push(...plan.operations);
+      clock = plan.vectorClock;
+    }
+  }
   const roots = (source.project.ids as string[]).flatMap((id) => [
     ...source.project.entities[id]!.taskIds,
     ...source.project.entities[id]!.backlogTaskIds,
@@ -380,11 +539,11 @@ export const planScopedProjectBootstrap = (
     const existing = local.task.entities[id];
     if (existing) {
       assertSame(
-        without(existing, ['subTaskIds', 'modified']),
+        without(resolveFields('task', existing, task, id), ['subTaskIds', 'modified']),
         without(task, ['subTaskIds', 'modified']),
       );
-      subset(existing.subTaskIds, task.subTaskIds);
-    } else
+      if (!replaceStructure) subset(existing.subTaskIds, task.subTaskIds);
+    } else if (!replaceStructure || !existingProjects.includes(task.projectId))
       add('TASK', ActionType.TASK_SHARED_ADD, id, {
         task: { ...task, subTaskIds: [] },
         workContextId: task.projectId,
@@ -400,12 +559,18 @@ export const planScopedProjectBootstrap = (
     const note = assertEntity(source.note.entities[id], id, isNote);
     const existing = local.note.entities[id];
     if (existing)
-      assertSame(without(existing, ['modified']), without(note, ['modified']));
+      assertSame(
+        without(resolveFields('note', existing, note, id), ['modified']),
+        without(note, ['modified']),
+      );
     else add('NOTE', ActionType.NOTE_ADD, id, { note, isPreventFocus: true });
   }
   for (const id of source.task.ids) {
     const task = source.task.entities[id]!;
-    if (!same(local.task.entities[id]?.subTaskIds ?? [], task.subTaskIds))
+    if (
+      (!replaceStructure || !existingProjects.includes(task.projectId)) &&
+      !same(local.task.entities[id]?.subTaskIds ?? [], task.subTaskIds)
+    )
       patch('TASK', id, { subTaskIds: task.subTaskIds });
   }
   for (const id of source.project.ids as string[]) {
@@ -501,41 +666,28 @@ export const planScopedProjectBootstrap = (
       source.archiveOld.task.entities[id]
     )
       throw new Error('Initial archive task identity collision');
-  for (const entry of source.pluginUserData ?? []) {
-    const existing = (local.pluginUserData ?? []).find((item) => item.id === entry.id);
-    if (existing && !same(existing, entry)) {
-      throw new Error(
-        `Initial sync conflicts with existing selected data for plugin "${entry.id}". Review its data on both devices before retrying.`,
-      );
-    } else
-      add(
-        'PLUGIN_USER_DATA',
-        ActionType.PLUGIN_UPSERT_USER_DATA,
-        entry.id,
-        { pluginUserData: entry },
-        OpType.Update,
-      );
-  }
-  for (const entry of source.pluginMetadata ?? []) {
-    const existing = (local.pluginMetadata ?? []).find((item) => item.id === entry.id);
-    if (existing && !same(existing, entry)) {
-      throw new Error(
-        `Initial sync conflicts with existing selected data for plugin "${entry.id}". Review its data on both devices before retrying.`,
-      );
-    } else
-      add(
-        'PLUGIN_METADATA',
-        ActionType.PLUGIN_UPSERT_METADATA,
-        entry.id,
-        { pluginMetadata: entry },
-        OpType.Update,
-      );
+  const pluginChanges = buildScopedPluginChanges(
+    localProjection,
+    source,
+    scope.pluginIds ?? [],
+  );
+  if (pluginChanges) {
+    operations.push(
+      ...planScopedPluginOperations(
+        pluginChanges,
+        scope.pluginIds ?? [],
+        clientId,
+        clock,
+        timestamp,
+      ).operations,
+    );
   }
   for (const id of source.archiveOld.task.ids)
     if (local.task.entities[id] || local.archiveYoung.task.entities[id])
       throw new Error('Initial archive task identity collision');
   return {
     operations,
+    expected: source,
     archiveYoung: mergeArchive(local.archiveYoung, source.archiveYoung, selected),
     archiveOld: mergeArchive(local.archiveOld, source.archiveOld, selected),
   };

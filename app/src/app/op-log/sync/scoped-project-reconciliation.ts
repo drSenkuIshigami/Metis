@@ -110,6 +110,9 @@ const FIELDS = {
   },
 } as const;
 
+export const scopedFieldNames = (entity: ScopedEntity): string[] =>
+  Object.keys(FIELDS[entity]);
+
 const ENTITY_TYPES = { task: 'TASK', project: 'PROJECT', note: 'NOTE' } as const;
 
 const scopeMatches = (scope: ProjectSyncScope, cursor: ScopedProjectCursor): boolean =>

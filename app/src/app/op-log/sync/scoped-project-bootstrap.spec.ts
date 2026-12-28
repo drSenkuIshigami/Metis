@@ -15,6 +15,7 @@ import { lwwUpdateMetaReducer } from '../../root-store/meta/task-shared-meta-red
 import { convertOpToAction } from '../apply/operation-converter.util';
 import { projectSnapshotForScope } from '../backup/project-snapshot-projection';
 import { AppDataComplete, withDefaultModelSlices } from '../model/model-config';
+import { ScopedConflictError } from './scoped-project-reconciliation';
 import {
   initialProjectionMatches,
   planScopedProjectBootstrap,
@@ -163,6 +164,127 @@ describe('Scoped project bootstrap', () => {
     expect(applied.task.entities['child']?.parentId).toBe('root');
     expect(applied.note.entities['note1']?.content).toBe('Work note');
     expect(initialProjectionMatches(scope, applied, incoming)).toBeTrue();
+  });
+
+  for (const choice of ['USE_LOCAL', 'USE_REMOTE'] as const) {
+    it(`resolves existing fields with ${choice} and imports a new project alongside them`, () => {
+      const incoming = source();
+      const current = replay(receiver(), plan(incoming, receiver()));
+      current.task.entities['child'] = {
+        ...current.task.entities['child']!,
+        title: 'Local title',
+      };
+      current.project.entities['work'] = {
+        ...current.project.entities['work']!,
+        title: 'Local project',
+      };
+      current.note.entities['note1'] = {
+        ...current.note.entities['note1']!,
+        content: 'Local note',
+      };
+      incoming.project.ids = ['work', 'new'];
+      incoming.project.entities['new'] = {
+        ...DEFAULT_PROJECT,
+        id: 'new',
+        title: 'New',
+        taskIds: ['fresh'],
+      };
+      incoming.task.ids.push('fresh');
+      incoming.task.entities['fresh'] = task('fresh', 'new');
+      const selection = { ...scope, projectIds: ['work', 'new'] };
+      const projected = projectSnapshotForScope(incoming, selection.projectIds);
+      expect(() =>
+        planScopedProjectBootstrap(selection, projected, current, 'receiver', {}, 1),
+      ).toThrowError(ScopedConflictError);
+      const result = planScopedProjectBootstrap(
+        selection,
+        projected,
+        current,
+        'receiver',
+        {},
+        1,
+        choice,
+      );
+      const applied = replay(current, result);
+      expect(applied.task.entities['child']?.title).toBe(
+        choice === 'USE_LOCAL' ? 'Local title' : 'child',
+      );
+      expect(applied.note.entities['note1']?.content).toBe(
+        choice === 'USE_LOCAL' ? 'Local note' : 'Work note',
+      );
+      expect(applied.project.entities['work']?.title).toBe(
+        choice === 'USE_LOCAL' ? 'Local project' : 'Work',
+      );
+      expect(applied.task.entities['fresh']?.projectId).toBe('new');
+      expect(applied.task.entities['privateTask']).toEqual(
+        current.task.entities['privateTask'],
+      );
+      expect(initialProjectionMatches(selection, applied, result.expected)).toBeTrue();
+    });
+
+    it(`resolves selected add-on records with ${choice} without touching other plugins`, () => {
+      const selection = { ...scope, pluginIds: ['shared'] };
+      const incoming = source();
+      incoming.pluginUserData = [{ id: 'shared', data: 'remote' }];
+      const current = replay(receiver(), plan(incoming, receiver()));
+      current.pluginUserData = [
+        { id: 'shared', data: 'local' },
+        { id: 'private', data: 'private' },
+      ];
+      const projected = projectSnapshotForScope(
+        incoming,
+        selection.projectIds,
+        selection.pluginIds,
+      );
+      expect(() =>
+        planScopedProjectBootstrap(selection, projected, current, 'receiver', {}, 1),
+      ).toThrowError(ScopedConflictError);
+      const result = planScopedProjectBootstrap(
+        selection,
+        projected,
+        current,
+        'receiver',
+        {},
+        1,
+        choice,
+      );
+      expect(result.expected.pluginUserData).toEqual([
+        { id: 'shared', data: choice === 'USE_LOCAL' ? 'local' : 'remote' },
+      ]);
+      expect(result.operations.map((op) => op.entityId)).toEqual(
+        choice === 'USE_LOCAL' ? [] : ['shared'],
+      );
+      expect(JSON.stringify(result)).not.toContain('private');
+    });
+  }
+
+  it('keeps a local-only task when requested and removes only that task when keeping remote', () => {
+    const incoming = source();
+    const current = replay(receiver(), plan(incoming, receiver()));
+    current.task.entities['extra'] = task('extra', 'work');
+    current.task.ids.push('extra');
+    current.project.entities['work'] = {
+      ...current.project.entities['work']!,
+      taskIds: ['root', 'extra'],
+    };
+    const projected = projectSnapshotForScope(incoming, scope.projectIds);
+    for (const choice of ['USE_LOCAL', 'USE_REMOTE'] as const) {
+      const result = planScopedProjectBootstrap(
+        scope,
+        projected,
+        current,
+        'receiver',
+        {},
+        1,
+        choice,
+      );
+      const applied = replay(current, result);
+      expect(!!applied.task.entities['extra']).toBe(choice === 'USE_LOCAL');
+      expect(applied.task.entities['privateTask']).toEqual(
+        current.task.entities['privateTask'],
+      );
+      expect(initialProjectionMatches(scope, applied, result.expected)).toBeTrue();
+    }
   });
 
   it('rejects an initial task identity already owned by an excluded project', () => {

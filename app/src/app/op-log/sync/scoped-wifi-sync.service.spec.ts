@@ -207,6 +207,93 @@ describe('ScopedWifiSyncService', () => {
     expect(baseline.task.entities['privateTask']).toBeUndefined();
   });
 
+  it('leaves the initial transfer pending after cancellation and sends a kept local edit back after retry', async () => {
+    const incoming = projectSnapshotForScope(snapshot('Remote edit'), scope.projectIds);
+    const envelope = await incomingEnvelope({
+      targetId: scope.targetId,
+      revision: scope.revision,
+      sequence: 1,
+      snapshot: incoming,
+    });
+    transport.receive.and.resolveTo(envelope);
+    const choose = jasmine.createSpy('choose').and.resolveTo(false);
+    await expectAsync(service.bootstrap(connection, choose)).toBeRejectedWithError(
+      /paused/,
+    );
+    expect(transport.acknowledge).not.toHaveBeenCalled();
+    expect(remoteOps.applyNonConflictingOps).not.toHaveBeenCalled();
+    expect(choose.calls.first().args[0][0]).toEqual(
+      jasmine.objectContaining({ entity: 'task', id: 'workTask', field: 'title' }),
+    );
+    choose.and.resolveTo('USE_LOCAL');
+    expect(await service.bootstrap(connection, choose)).toBeTrue();
+    expect(current.task.entities['workTask']?.title).toBe('Initial');
+    expect(transport.acknowledge).toHaveBeenCalledOnceWith(connection, envelope, true);
+    transport.receive.and.resolveTo(undefined);
+    const result = await service.sync(connection);
+    expect(result.sent).toBeTrue();
+    const outbound = transport.publish.calls.mostRecent().args[1];
+    const reply = await TestBed.inject(
+      OperationEncryptionService,
+    ).decryptPayload<ScopedProjectChangeBatch>(outbound.ciphertext, targetKey);
+    expect(reply.changes[0]).toEqual(
+      jasmine.objectContaining({ before: 'Remote edit', after: 'Initial' }),
+    );
+    expect(JSON.stringify(reply)).not.toContain('privateTask');
+  });
+
+  it('resolves an incoming Windows offer on Android and queues the remote choice for home sync', async () => {
+    const phone: ScopedWifiConnection = {
+      role: 'phone',
+      hostId: 'pc',
+      scope,
+      targetKey,
+      bootstrapSource: 'pc',
+    };
+    const incoming = projectSnapshotForScope(snapshot('Remote edit'), scope.projectIds);
+    const envelope = await incomingEnvelope({
+      targetId: scope.targetId,
+      revision: scope.revision,
+      sequence: 1,
+      snapshot: incoming,
+    });
+    transport.receive.and.resolveTo(envelope);
+    const choice = jasmine.createSpy('choice').and.resolveTo('USE_REMOTE');
+    expect(await service.bootstrap(phone, choice)).toBeTrue();
+    expect(current.task.entities['workTask']?.title).toBe('Remote edit');
+    expect(current.task.entities['privateTask']?.title).toBe('Private task');
+    expect(
+      remoteOps.applyNonConflictingOps.calls.first().args[2]?.uploadAfterApply,
+    ).toBeTrue();
+    expect(await service.bootstrap(phone, choice)).toBeTrue();
+    expect(choice).toHaveBeenCalledTimes(1);
+    expect(remoteOps.applyNonConflictingOps).toHaveBeenCalledTimes(1);
+  });
+
+  it('advances the Windows journal when Android adds projects and plugins and safely retries', async () => {
+    await service.establishBaseline(connection, current);
+    const next = {
+      ...scope,
+      revision: 2,
+      projectIds: ['work', 'personal'],
+      pluginIds: ['shared'],
+    };
+    const revised = { ...connection, scope: next, previousScope: scope };
+    const incoming = projectSnapshotForScope(current, next.projectIds, next.pluginIds);
+    transport.receive.and.resolveTo(
+      await incomingEnvelope({
+        targetId: next.targetId,
+        revision: 2,
+        sequence: 1,
+        snapshot: incoming,
+      }).then((e) => ({ ...e, revision: 2 })),
+    );
+    expect(await service.bootstrap(revised)).toBeTrue();
+    expect(await service.bootstrap(revised)).toBeTrue();
+    expect((await journal.getState(next)).bootstrapAcknowledged).toBeDefined();
+    expect(remoteOps.applyNonConflictingOps).not.toHaveBeenCalled();
+  });
+
   it('queues a PC bootstrap import on the phone before Home is paired', async () => {
     const phone: ScopedWifiConnection = {
       role: 'phone',

@@ -15,6 +15,7 @@ import {
 interface ConnectionBase {
   scope: MetisSyncTargetScope;
   targetKey: string;
+  previousScope?: MetisSyncTargetScope;
   bootstrapSource?: 'pc' | 'phone';
 }
 interface PhoneConnection extends ConnectionBase {
@@ -252,6 +253,7 @@ export class ScopedWifiTransportService {
       url: host.url,
       password: target.password,
       targetKey: target.encryptKey,
+      previousScope: target.previousScope,
       bootstrapSource: target.bootstrapSource ?? 'phone',
     };
   }
@@ -273,6 +275,7 @@ export class ScopedWifiTransportService {
       url: host.url,
       password: host.password,
       targetKey: host.encryptKey,
+      previousScope: host.previousScope,
       bootstrapSource: host.bootstrapSource ?? 'phone',
     };
   }

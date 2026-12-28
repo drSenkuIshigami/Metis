@@ -71,10 +71,18 @@ export class ScopedWifiSyncService {
 
   /** The first source publishes one immutable, projected snapshot. The other
    * endpoint imports it additively and acknowledges only after verification. */
-  async bootstrap(connection: ScopedWifiConnection): Promise<boolean> {
+  async bootstrap(
+    connection: ScopedWifiConnection,
+    onConflict?: ScopedConflictResolver,
+  ): Promise<boolean> {
     return this._locks.request(this._lockName(connection), async () => {
-      const { scope, targetKey } = connection;
-      const state = await this._journal.getState(scope);
+      const { scope, targetKey, previousScope } = connection;
+      // A phone-initiated revision reaches Windows via target discovery. Advance
+      // its old journal before opening the new mailbox, including on a retry.
+      const state =
+        connection.role === 'pc' && previousScope
+          ? await this._journal.advanceRevision(previousScope, scope)
+          : await this._journal.getState(scope);
       if (connection.role === (connection.bootstrapSource ?? 'phone')) {
         if (state.outboundBaseline) return true;
         let envelope = state.bootstrapPending;
@@ -111,7 +119,7 @@ export class ScopedWifiSyncService {
         targetKey,
       );
       if (!staged.committed)
-        await this._applyBootstrap(connection, envelope, staged.snapshot);
+        await this._applyBootstrap(connection, envelope, staged.snapshot, onConflict);
       await this._transport.acknowledge(connection, envelope, true);
       return true;
     });
@@ -121,6 +129,7 @@ export class ScopedWifiSyncService {
     connection: ScopedWifiConnection,
     envelope: ScopedDeliveryEnvelope,
     snapshot: AppStateSnapshot,
+    onConflict?: ScopedConflictResolver,
   ): Promise<void> {
     const { scope, targetKey } = connection;
     validateInitialProjection(scope, snapshot);
@@ -133,14 +142,30 @@ export class ScopedWifiSyncService {
           const clock = (await this._opLog.getVectorClock()) ?? {};
           const current = await this._snapshots.getStateSnapshotForOperationLogAsync();
           if (initialProjectionMatches(scope, current, snapshot)) return false;
-          const plan = planScopedProjectBootstrap(
-            scope,
-            snapshot,
-            current,
-            clientId,
-            clock,
-            Date.now(),
-          );
+          const prepare = (
+            choice?: ScopedConflictResolution,
+          ): ReturnType<typeof planScopedProjectBootstrap> =>
+            planScopedProjectBootstrap(
+              scope,
+              snapshot,
+              current,
+              clientId,
+              clock,
+              Date.now(),
+              choice,
+            );
+          let plan: ReturnType<typeof planScopedProjectBootstrap>;
+          try {
+            plan = prepare();
+          } catch (error) {
+            if (!(error instanceof ScopedConflictError) || !onConflict) throw error;
+            const choice = await onConflict(error.conflicts);
+            if (!choice)
+              throw new Error(
+                'Initial sync paused. Choose Sync now to resolve the conflict.',
+              );
+            plan = prepare(choice);
+          }
           if (plan.operations.length)
             await this._remoteOps.applyNonConflictingOps(plan.operations, true, {
               skipDeferredActionDrain: true,
@@ -148,7 +173,7 @@ export class ScopedWifiSyncService {
             });
           await this._archives.saveArchivesAtomic(plan.archiveYoung, plan.archiveOld);
           const after = await this._snapshots.getStateSnapshotForOperationLogAsync();
-          if (!initialProjectionMatches(scope, after, snapshot))
+          if (!initialProjectionMatches(scope, after, plan.expected))
             throw new Error(
               'Initial project import did not fully match the selected snapshot',
             );
@@ -176,6 +201,8 @@ export class ScopedWifiSyncService {
             });
           }
         }
+        // The source has this exact baseline. Local choices are sent as normal
+        // outbound changes, so neither endpoint silently diverges.
         await this._journal.commitBootstrap(scope, envelope, snapshot, targetKey);
       } finally {
         release();

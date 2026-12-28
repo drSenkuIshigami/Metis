@@ -1545,6 +1545,7 @@ export class MetisWifiDialogComponent implements OnInit {
       const current: MetisSyncTargetSummary = {
         workspaceId: host.workspaceId,
         scope: host.scope,
+        previousScope: host.previousScope,
         phoneDeviceId: host.phoneDeviceId,
         password: host.password,
         encryptKey: host.encryptKey,
@@ -1791,19 +1792,22 @@ export class MetisWifiDialogComponent implements OnInit {
       }
       return;
     }
-    if (updated.scope) this.host.set(updated);
+    const offeredId = updated.scopeOffer?.scope.targetId;
+    if (offeredId && targets.some((target) => target.scope.targetId === offeredId)) {
+      this.host.set({ ...updated, scopeOffer: undefined });
+      this.selectionTargetId.set('');
+    } else if (updated.scope) this.host.set(updated);
     this.targets.set(targets);
     this.pairingNotice.set(notice);
     const pending = targets.filter(
       (target) =>
         !target.revoked &&
         this.profileAllowed(target.phoneDeviceId ?? target.scope.targetId) &&
-        !target.scopeReady &&
-        target.bootstrapSource === 'phone',
+        !target.scopeReady,
     );
     if (pending.length > 1) {
       this.pairingNotice.set(
-        'Multiple devices are waiting. Choose Sync now beside the device to import.',
+        'Multiple devices are waiting. Choose Sync now beside the device to continue.',
       );
     }
     if (pending.length !== 1) return;
@@ -1813,10 +1817,23 @@ export class MetisWifiDialogComponent implements OnInit {
     this.busy.set(true);
     try {
       const connection = this.scopedTransport.desktopTargetConnection(updated, target);
-      if (await this.scopedSync.bootstrap(connection)) {
+      const resolve = (
+        conflicts: ScopedConflictItem[],
+      ): Promise<DialogConflictResolutionResult | false> =>
+        this.resolveScopedConflict(connection.scope.name, conflicts);
+      if (await this.scopedSync.bootstrap(connection, resolve)) {
         this.rememberDefaultTarget(target.scope.targetId);
-        this.status.set('Selected projects synchronized.');
+        const result = await this.scopedSync.sync(connection, resolve);
+        this.status.set(
+          result.awaitingAcknowledgement
+            ? 'Selected projects synchronized locally. Sync the other device to acknowledge changes.'
+            : 'Selected projects synchronized.',
+        );
         await this.refreshDesktopTargets();
+      } else if (connection.bootstrapSource === 'pc') {
+        this.status.set(
+          'Selection sent. Sync on Android to import the projects and add-ons.',
+        );
       }
     } catch (error) {
       this.failedPairingRevision = revision;
@@ -2337,15 +2354,17 @@ export class MetisWifiDialogComponent implements OnInit {
     }
     this.rememberDefaultTarget(connection.scope.targetId);
     this.status.set('Synchronizing selected projects…');
-    if (!(await this.scopedSync.bootstrap(connection))) {
+    const resolve = (
+      conflicts: ScopedConflictItem[],
+    ): Promise<DialogConflictResolutionResult | false> =>
+      this.resolveScopedConflict(connection.scope.name, conflicts);
+    if (!(await this.scopedSync.bootstrap(connection, resolve))) {
       this.status.set(
         'Initial synchronization is waiting for the other device. Open Wi-Fi Sync on both devices and select Sync now.',
       );
       return;
     }
-    const result = await this.scopedSync.sync(connection, (conflicts) =>
-      this.resolveScopedConflict(connection.scope.name, conflicts),
-    );
+    const result = await this.scopedSync.sync(connection, resolve);
     this.status.set(
       result.conflictKeptLocal
         ? `Kept local changes for ${result.conflictKeptLocal} conflicting field(s) and sent updates back.`
