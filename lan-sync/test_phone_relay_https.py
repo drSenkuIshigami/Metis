@@ -119,6 +119,59 @@ class PhoneRelayHttpsTest(unittest.TestCase):
             self.assertEqual(json.loads(body), {"id": endpoint.pairing["id"], "url": endpoint.pairing["url"],
                                                "requiresScopeOffer": True, "offerExpired": True})
 
+    def test_revoked_target_can_pair_again_from_phone_without_disclosing_credentials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            relay = PhoneRelay(Path(directory), "owner", "Work")
+            endpoint = PairingEndpoint(relay)
+            endpoint.pairing = {"id": "d" * 64, "url": "https://127.0.0.1:2347/",
+                                "password": "owner", "encryptKey": "workspace-key"}
+            app = endpoint.wrap(lambda *_: self.fail("Unexpected DAV access"))
+
+            def basic(password):
+                return "Basic " + base64.b64encode(("metis:" + password).encode()).decode()
+
+            def request(path, payload=None, auth=basic("owner")):
+                body = json.dumps(payload).encode() if payload is not None else b""
+                env = {"PATH_INFO": path, "REQUEST_METHOD": "POST" if body else "GET",
+                       "HTTP_AUTHORIZATION": auth, "CONTENT_LENGTH": str(len(body)),
+                       "wsgi.input": io.BytesIO(body)}
+                result = []
+                data = b"".join(app(env, lambda status, _: result.append(status)))
+                return result[0], data
+
+            def register(tid, auth, source="phone"):
+                return request("/metis-relay/register", {
+                    "profile": "Work", "workspaceId": tid, "encryptKey": "k" * 43, "relaySecret": "s" * 43,
+                    "bootstrapSource": source, "scope": {"targetId": tid, "name": "Work",
+                        "revision": 1, "projectIds": ["one", "two"], "pluginIds": []}
+                }, auth)
+
+            old, new = "a" * 32, "b" * 32
+            initial = json.loads(register(old, basic("owner"))[1])
+            request("/metis-relay/targets/revoke", {"targetId": old})
+            status, body = request("/metis-pair", auth="Bearer " + endpoint.token)
+            self.assertEqual(status, "200 OK")
+            qr = json.loads(body)
+            self.assertTrue(qr["phoneSelectionOnly"])
+            for value in [old, "owner", "workspace-key", initial["password"], initial["encryptKey"], initial["relaySecret"]]:
+                self.assertNotIn(value.encode(), body)
+            auth = basic(qr["password"])
+            self.assertEqual(register(old, auth)[0], "409 Conflict")
+            self.assertEqual(register(new, auth, "pc")[0], "409 Conflict")
+            self.assertEqual(request("/metis-relay/targets", {}, auth)[0], "403 Forbidden")
+            self.assertEqual(request("/metis-relay/register", {"workspaceId": new}, auth)[0], "403 Forbidden")
+            self.assertEqual(register(new, auth)[0], "200 OK")
+            self.assertEqual(register(new, auth)[0], "200 OK")
+            self.assertEqual(register("c" * 32, auth)[0], "403 Forbidden")
+            self.assertEqual(relay.info()["workspaceId"], new)
+            self.assertTrue(relay.targets[old]["revoked"])
+            self.assertEqual(json.loads(request("/metis-pair", auth="Bearer " + endpoint.token)[1]),
+                             {"id": endpoint.pairing["id"], "url": endpoint.pairing["url"], "requiresScopeOffer": True})
+            request("/metis-relay/targets/revoke", {"targetId": new})
+            token = relay.issue_phone_offer()
+            relay.phone_offer = (token, 0)
+            self.assertEqual(register("c" * 32, basic(token))[0], "403 Forbidden")
+
     def test_shared_workspace_and_legacy_store(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

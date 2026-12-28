@@ -55,6 +55,7 @@ class PairingEndpoint:
                 info = self.relay.info()
                 _, offer_token = self.relay.get_pair_offer()
                 expired = self.relay.has_expired_offer() or ("scopeOffer" in info and not offer_token)
+                phone_token = self.relay.issue_phone_offer() if info.get("revoked") and not expired else None
             if expired:
                 payload = {"id": self.pairing["id"], "url": self.pairing["url"],
                            "requiresScopeOffer": True, "offerExpired": True}
@@ -68,6 +69,10 @@ class PairingEndpoint:
                 # is negotiated at registration, so never disclose the host workspace key.
                 payload = {**self.pairing, **pair_info, "password": offer_token,
                            "encryptKey": secrets.token_urlsafe(32)}
+            elif phone_token:
+                # Never expose the master password or the revoked target's keys.
+                payload = {**self.pairing, "password": phone_token, "encryptKey": secrets.token_urlsafe(32),
+                           "hubSupported": True, "scopeTransportSupported": True, "phoneSelectionOnly": True}
             elif "scope" in info:
                 # The QR identifies this host, not the phone that already paired.
                 payload = {"id": self.pairing["id"], "url": self.pairing["url"],

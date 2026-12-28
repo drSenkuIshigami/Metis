@@ -21,6 +21,7 @@ export interface MetisWifiPairing {
   scopeReady?: boolean;
   scopeTransportSupported?: boolean;
   scopeOffer?: MetisScopeOffer;
+  phoneSelectionOnly?: boolean;
   bootstrapSource?: 'pc' | 'phone';
   revoked?: boolean;
   targetsCount?: number;

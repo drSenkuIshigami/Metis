@@ -31,6 +31,7 @@ class PhoneRelay:
         self.path = state / "phone-workspace.json"
         self.state = state
         self.offer_path = state / "scoped-offer.json"
+        self.phone_offer = None
         self.password = password
         self.profile = profile
         self.targets_path = state / "targets.json"
@@ -145,6 +146,15 @@ class PhoneRelay:
     def has_expired_offer(self):
         with self.lock:
             return self.offer_path.exists() and self._load_offer() is None
+
+    def issue_phone_offer(self):
+        # Only an authenticated QR scan can request a new phone-selected target.
+        with self.lock:
+            if (not self.registration or not self.registration.get("revoked") or
+                    self.offer_path.exists() or any(not t.get("revoked") for t in self.targets.values())):
+                return None
+            self.phone_offer = (secrets.token_urlsafe(32), time.time() + OFFER_TTL_SECONDS)
+            return self.phone_offer[0]
 
     def get_pair_offer(self):
         with self.lock:
@@ -279,7 +289,16 @@ class PhoneRelay:
                     # A new scoped target may register alongside existing scoped targets
                     # in the same profile (or alongside an offer matching this targetId).
                     offer = self._load_offer()
-                    if not is_master:
+                    phone_offer = self.phone_offer
+                    if not is_master and not offer:
+                        if (not phone_offer or self.offer_path.exists() or
+                                time.time() > phone_offer[1] or
+                                not secrets.compare_digest(supplied_token, phone_offer[0]) or
+                                any(not t.get("revoked") for t in self.targets.values())):
+                            return self.response(start_response, "403 Forbidden")
+                        registration["offerTokenHash"] = hashlib.sha256(supplied_token.encode("utf-8")).hexdigest()
+                        registration["offerTokenExpiresAt"] = phone_offer[1]
+                    elif not is_master:
                         if (
                             not offer
                             or not isinstance(offer.get("offerToken"), str)
@@ -308,7 +327,8 @@ class PhoneRelay:
                     self.save_targets()
                     if offer and offer["scope"]["targetId"] == target_id:
                         self.offer_path.unlink(missing_ok=True)
-                    if self.registration is None:
+                    self.phone_offer = None
+                    if self.registration is None or self.registration.get("revoked"):
                         self.save_registration(registration)
                         self.registration = registration
                 else:
@@ -614,6 +634,7 @@ class PhoneRelay:
                 return self.response(start_response, "409 Conflict")
             if scope["targetId"] in self.targets:
                 return self.response(start_response, "409 Conflict")
+            self.phone_offer = None
             temporary = self.offer_path.with_suffix(".tmp")
             with temporary.open("w", encoding="utf-8") as output:
                 json.dump(stored_offer, output)

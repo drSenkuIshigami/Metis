@@ -436,6 +436,33 @@ describe('Windows Wi-Fi pairing', () => {
     fixture.destroy();
   }));
 
+  it('keeps the full PC and sends a new phone selection to the revoked PC', fakeAsync(() => {
+    const { fixture, dialog } = setup();
+    Object.defineProperty(dialog, 'desktop', { value: false });
+    const home = { id: 'f'.repeat(64), label: 'Home' };
+    dialog.workspaceHosts.set([home]);
+    dialog.scopedHosts.set([{ id: host.id, label: 'Work', scope: target.scope }]);
+    dialog.phonePairing.set({ ...host, phoneSelectionOnly: true });
+    dialog.targetName.set('Work');
+    dialog.selectedIds.set(['one', 'two']);
+    const provision = spyOn(
+      TestBed.inject(ScopedWifiTransportService),
+      'provisionPhone',
+    ).and.rejectWith(new Error('Stop before transfer'));
+    void dialog.confirmUnifiedPairing();
+    flushMicrotasks();
+    expect(provision).toHaveBeenCalledOnceWith(
+      jasmine.objectContaining({ id: host.id, phoneSelectionOnly: true }),
+      jasmine.objectContaining({ projectIds: ['one', 'two'] }),
+      'phone',
+    );
+    expect(provision.calls.first().args[1].targetId).not.toBe(target.scope.targetId);
+    expect(dialog.workspaceHosts()).toEqual([home]);
+    expect(TestBed.inject(SyncWrapperService).sync).not.toHaveBeenCalled();
+    localStorage.removeItem(`metis-scoped-pending-${host.id}`);
+    fixture.destroy();
+  }));
+
   it('prevents replacing an active full pairing but allows an offer from a different PC', fakeAsync(() => {
     const { fixture, dialog } = setup();
     Object.defineProperty(dialog, 'desktop', { value: false });

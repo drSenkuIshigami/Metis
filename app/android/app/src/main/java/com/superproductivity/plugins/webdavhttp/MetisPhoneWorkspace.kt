@@ -230,7 +230,13 @@ internal object MetisPhoneWorkspace {
         if (!profile.equals(MetisProfileStorage.active, ignoreCase = true))
             throw WifiConnectionFailure("Select the matching profile on Windows and Android before pairing.")
         val store = prefs(context)
-        val previous = previousScopedPairing(store.getString(hostKey(id), null)?.let(::JSONObject), targetScope, bootstrapSource)
+        val savedRecord = store.getString(hostKey(id), null)?.let(::JSONObject)
+        val replacing = savedRecord?.has("scope") == true && savedRecord.optBoolean("registered") &&
+            !savedRecord.optBoolean("disabled") && savedRecord.getJSONObject("scope").getString("targetId") != targetId
+        if (replacing && !reconnectScoped(context, id, host.getString("url")).optBoolean("revoked")) {
+            throw WifiConnectionFailure("This PC already has an active selection. Edit or remove it before pairing again.")
+        }
+        val previous = previousScopedPairing(if (replacing) null else savedRecord, targetScope, bootstrapSource)
         val remoteWorkspace = host.optString("workspaceId")
         if (remoteWorkspace.isNotEmpty() && remoteWorkspace != targetId)
             throw WifiConnectionFailure("Windows is paired to a different workspace. Scan a new project offer.")
@@ -250,7 +256,7 @@ internal object MetisPhoneWorkspace {
             .put("scope", targetScope)
             .put("label", previous?.optString("label")?.takeIf { it.isNotBlank() } ?: host.optString("label").trim().take(80).takeIf { it.isNotEmpty() } ?: targetScope.getString("name"))
             .put("bootstrapSource", bootstrapSource)
-        if (previous?.optBoolean("registered") != true) {
+        if (!replacing && previous?.optBoolean("registered") != true) {
             check(store.edit().putString(hostKey(id), saved.toString()).commit())
         }
         val authorization = "Basic " + Base64.encodeToString("metis:$bootstrapPassword".toByteArray(), Base64.NO_WRAP)
