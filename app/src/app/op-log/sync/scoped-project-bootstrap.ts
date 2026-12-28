@@ -15,11 +15,7 @@ import {
   buildScopedPluginChanges,
   planScopedPluginOperations,
 } from './scoped-plugin-data';
-import {
-  buildScopedTaskStructure,
-  planScopedTaskStructure,
-  validateScopedTaskSnapshot,
-} from './scoped-task-structure';
+import { validateScopedTaskSnapshot } from './scoped-task-structure';
 import {
   ActionType,
   EntityType,
@@ -306,36 +302,30 @@ const resolveOverlap = (
       }
     }
   }
+  // The sender's first snapshot is immutable. A task created independently on
+  // the receiver is an addition, even if the sender has already staged its copy.
   const extra = new Set(local.task.ids.filter((id) => !source.task.entities[id]));
-  for (const id of extra) {
-    const task = local.task.entities[id]!;
-    conflicts.push({
-      entity: 'task',
-      id,
-      title: task.title,
-      field: 'local task only',
-      base: null,
-      local: 'Present',
-      remote: 'Missing',
-      localModified: task.modified,
-    });
-    if (choice === 'USE_LOCAL') {
+  if (extra.size) {
+    // Preserve the receiver's insertion position when the shared order agrees.
+    // Otherwise keep the incoming order and add only the independent tasks.
+    const mergeOrder = (incoming: string[], existing: string[]): string[] =>
+      same(
+        incoming,
+        existing.filter((id) => !extra.has(id)),
+      )
+        ? [...existing]
+        : [...incoming, ...existing.filter((id) => extra.has(id))];
+    for (const id of extra) {
       source.task.ids.push(id);
-      source.task.entities[id] = task;
+      source.task.entities[id] = local.task.entities[id];
     }
-  }
-  if (choice === 'USE_LOCAL' && extra.size) {
-    const append = (ids: string[], others: string[]): string[] => [
-      ...ids,
-      ...others.filter((id) => extra.has(id)),
-    ];
     for (const id of local.project.ids) {
       const existing = local.project.entities[id]!;
       const project = source.project.entities[id]!;
       source.project.entities[id] = {
         ...project,
-        taskIds: append(project.taskIds, existing.taskIds),
-        backlogTaskIds: append(project.backlogTaskIds, existing.backlogTaskIds),
+        taskIds: mergeOrder(project.taskIds, existing.taskIds),
+        backlogTaskIds: mergeOrder(project.backlogTaskIds, existing.backlogTaskIds),
       };
     }
     for (const id of local.task.ids) {
@@ -343,8 +333,23 @@ const resolveOverlap = (
       if (!extra.has(id))
         source.task.entities[id] = {
           ...task,
-          subTaskIds: append(task.subTaskIds, local.task.entities[id]!.subTaskIds),
+          subTaskIds: mergeOrder(task.subTaskIds, local.task.entities[id]!.subTaskIds),
         };
+    }
+    for (const id of local.tag.ids as string[]) {
+      const existing = local.tag.entities[id]!;
+      if (!existing.taskIds.some((taskId) => extra.has(taskId))) continue;
+      const tag = source.tag.entities[id];
+      if (!tag) source.tag.ids = [...(source.tag.ids as string[]), id];
+      source.tag.entities[id] = {
+        ...(tag ?? existing),
+        taskIds: mergeOrder(tag?.taskIds ?? [], existing.taskIds),
+      };
+    }
+    for (const [day, ids] of Object.entries(local.planner.days)) {
+      if (ids.some((id) => extra.has(id))) {
+        source.planner.days[day] = mergeOrder(source.planner.days[day] ?? [], ids);
+      }
     }
   }
   const mergePluginRecords = <T extends { id: string }>(
@@ -391,8 +396,11 @@ export const planScopedProjectBootstrap = (
     scope.projectIds,
     scope.pluginIds ?? [],
   );
+  const hasLocalAdditions = localProjection.task.ids.some(
+    (id) => !source.task.entities[id],
+  );
   resolveOverlap(source, localProjection, choice);
-  if (choice === 'USE_LOCAL') {
+  if (choice === 'USE_LOCAL' || hasLocalAdditions) {
     // Both journals start at the sender's snapshot. Check that the receiver's
     // choices can be delivered back before applying anything or acknowledging.
     validateInitialProjection(scope, source);
@@ -401,10 +409,7 @@ export const planScopedProjectBootstrap = (
   const selected = new Set(scope.projectIds);
   const selectedTasks = new Set([...localProjection.task.ids, ...source.task.ids]);
   const selectedNotes = new Set([...localProjection.note.ids, ...source.note.ids]);
-  const replaceStructure =
-    choice === 'USE_REMOTE' &&
-    localProjection.task.ids.some((id) => !source.task.entities[id]);
-  if (!replaceStructure) subset(localProjection.task.ids, source.task.ids);
+  subset(localProjection.task.ids, source.task.ids);
   subset(localProjection.note.ids, source.note.ids);
   subset(
     localProjection.taskRepeatCfg.ids as string[],
@@ -468,7 +473,6 @@ export const planScopedProjectBootstrap = (
     if (Object.keys(changes).length) patch(ENTITY_TYPES[entity], id, changes);
     return { ...original, ...changes };
   };
-  const existingProjects = localProjection.project.ids as string[];
   for (const id of source.project.ids as string[]) {
     const project = assertEntity(source.project.entities[id], id, isProject);
     const existing = local.project.entities[id];
@@ -489,11 +493,10 @@ export const planScopedProjectBootstrap = (
           'issueIntegrationCfgs',
         ]),
       );
-      if (!replaceStructure)
-        subset(
-          [...existing.taskIds, ...existing.backlogTaskIds],
-          [...project.taskIds, ...project.backlogTaskIds],
-        );
+      subset(
+        [...existing.taskIds, ...existing.backlogTaskIds],
+        [...project.taskIds, ...project.backlogTaskIds],
+      );
       subset(existing.noteIds, project.noteIds);
     } else
       add('PROJECT', ActionType.PROJECT_ADD, id, {
@@ -526,22 +529,6 @@ export const planScopedProjectBootstrap = (
       add('TASK_REPEAT_CFG', ActionType.REPEAT_CFG_UPSERT, id, { taskRepeatCfg: repeat });
   }
 
-  if (replaceStructure) {
-    const structure = buildScopedTaskStructure(local, source, existingProjects);
-    if (structure) {
-      const plan = planScopedTaskStructure(
-        local,
-        existingProjects,
-        structure,
-        clientId,
-        clock,
-        timestamp,
-        true,
-      );
-      operations.push(...plan.operations);
-      clock = plan.vectorClock;
-    }
-  }
   const roots = (source.project.ids as string[]).flatMap((id) => [
     ...source.project.entities[id]!.taskIds,
     ...source.project.entities[id]!.backlogTaskIds,
@@ -570,8 +557,8 @@ export const planScopedProjectBootstrap = (
         without(resolveFields('task', existing, task, id), ['subTaskIds', 'modified']),
         without(task, ['subTaskIds', 'modified']),
       );
-      if (!replaceStructure) subset(existing.subTaskIds, task.subTaskIds);
-    } else if (!replaceStructure || !existingProjects.includes(task.projectId))
+      subset(existing.subTaskIds, task.subTaskIds);
+    } else
       add('TASK', ActionType.TASK_SHARED_ADD, id, {
         task: { ...task, subTaskIds: [] },
         workContextId: task.projectId,
@@ -595,10 +582,7 @@ export const planScopedProjectBootstrap = (
   }
   for (const id of source.task.ids) {
     const task = source.task.entities[id]!;
-    if (
-      (!replaceStructure || !existingProjects.includes(task.projectId)) &&
-      !same(local.task.entities[id]?.subTaskIds ?? [], task.subTaskIds)
-    )
+    if (!same(local.task.entities[id]?.subTaskIds ?? [], task.subTaskIds))
       patch('TASK', id, { subTaskIds: task.subTaskIds });
   }
   for (const id of source.project.ids as string[]) {

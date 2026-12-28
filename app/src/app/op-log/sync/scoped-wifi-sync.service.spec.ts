@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { DEFAULT_PROJECT } from '../../features/project/project.const';
+import { DEFAULT_TAG, TODAY_TAG } from '../../features/tag/tag.const';
 import { DEFAULT_TASK } from '../../features/tasks/task.model';
 import { AppDataComplete, withDefaultModelSlices } from '../model/model-config';
 import { StateSnapshotService } from '../backup/state-snapshot.service';
@@ -22,6 +23,8 @@ import { HydrationStateService } from '../apply/hydration-state.service';
 import { ArchiveDbAdapter } from '../../core/persistence/archive-db-adapter.service';
 import {
   createScopedProjectChangeBatch,
+  planScopedProjectReconciliation,
+  rebaseScopedProjection,
   ScopedProjectChangeBatch,
 } from './scoped-project-reconciliation';
 import { ActionType, extractActionPayload } from '../core/operation.types';
@@ -205,6 +208,79 @@ describe('ScopedWifiSyncService', () => {
     const baseline = (await journal.loadBaseline(scope, targetKey)) as AppDataComplete;
     expect(baseline.task.entities['workTask']?.title).toBe('Initial');
     expect(baseline.task.entities['privateTask']).toBeUndefined();
+  });
+
+  it('acknowledges a retried phone import with a new tagged PC task and publishes it once without a conflict', async () => {
+    const tagIds = ['team', 'urgent'];
+    current.task.entities['workTask'] = { ...current.task.entities['workTask']!, tagIds };
+    current.tag = {
+      ids: [TODAY_TAG.id, ...tagIds],
+      entities: {
+        [TODAY_TAG.id]: { ...TODAY_TAG },
+        team: { ...DEFAULT_TAG, id: 'team', title: 'Team', taskIds: ['workTask'] },
+        urgent: { ...DEFAULT_TAG, id: 'urgent', title: 'Urgent', taskIds: ['workTask'] },
+      },
+    };
+    const incoming = projectSnapshotForScope(current, scope.projectIds);
+    const envelope = await incomingEnvelope({
+      targetId: scope.targetId,
+      revision: scope.revision,
+      sequence: 1,
+      snapshot: incoming,
+    });
+    transport.receive.and.resolveTo(envelope);
+    current.task.ids.push('extra');
+    current.task.entities['extra'] = {
+      ...DEFAULT_TASK,
+      id: 'extra',
+      title: 'Extra',
+      projectId: 'work',
+      created: 2,
+      tagIds,
+    };
+    current.project.entities['work'] = {
+      ...current.project.entities['work']!,
+      taskIds: ['extra', 'workTask'],
+    };
+    for (const id of tagIds) {
+      current.tag.entities[id] = {
+        ...current.tag.entities[id]!,
+        taskIds: ['extra', 'workTask'],
+      };
+    }
+    const choose = jasmine.createSpy('choose').and.resolveTo('USE_LOCAL');
+    expect(await service.bootstrap(connection, choose)).toBeTrue();
+    expect(choose).not.toHaveBeenCalled();
+    expect(current.project.entities['work']?.taskIds).toEqual(['extra', 'workTask']);
+    expect(remoteOps.applyNonConflictingOps).not.toHaveBeenCalled();
+    expect(transport.acknowledge).toHaveBeenCalledOnceWith(connection, envelope, true);
+    transport.receive.and.resolveTo(undefined);
+    expect((await service.sync(connection)).sent).toBeTrue();
+    const outbound = transport.publish.calls.mostRecent().args[1];
+    const reply = await TestBed.inject(
+      OperationEncryptionService,
+    ).decryptPayload<ScopedProjectChangeBatch>(outbound.ciphertext, targetKey);
+    expect(reply.taskStructure?.created.map((task) => task.id)).toEqual(['extra']);
+    expect(reply.taskStructure?.after.projects[0].taskIds).toEqual(['extra', 'workTask']);
+    expect(JSON.stringify(reply)).not.toContain('privateTask');
+    const cursor = { ...scope, sequence: 0 };
+    const plan = planScopedProjectReconciliation(
+      scope,
+      cursor,
+      reply,
+      incoming,
+      'phone',
+      {},
+      1,
+    );
+    expect(plan.operations.some((op) => op.entityId === 'extra')).toBeTrue();
+    const rebased = rebaseScopedProjection(scope, incoming, reply);
+    for (const id of tagIds)
+      expect(rebased.tag.entities[id]?.taskIds).toEqual(['workTask', 'extra']);
+    transport.readAcknowledgement.and.resolveTo(outbound);
+    await service.sync(connection);
+    expect((await service.sync(connection)).sent).toBeFalse();
+    expect(transport.publish).toHaveBeenCalledTimes(2);
   });
 
   it('leaves the initial transfer pending after cancellation and sends a kept local edit back after retry', async () => {

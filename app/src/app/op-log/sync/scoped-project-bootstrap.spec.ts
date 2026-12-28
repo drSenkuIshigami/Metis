@@ -332,7 +332,7 @@ describe('Scoped project bootstrap', () => {
     });
   }
 
-  it('keeps a local-only task when requested and removes only that task when keeping remote', () => {
+  it('preserves an independent local task regardless of the choice for overlapping data', () => {
     const incoming = source();
     const current = replay(receiver(), plan(incoming, receiver()));
     current.task.entities['extra'] = task('extra', 'work');
@@ -353,7 +353,7 @@ describe('Scoped project bootstrap', () => {
         choice,
       );
       const applied = replay(current, result);
-      expect(!!applied.task.entities['extra']).toBe(choice === 'USE_LOCAL');
+      expect(applied.task.entities['extra']).toEqual(current.task.entities['extra']);
       expect(applied.task.entities['privateTask']).toEqual(
         current.task.entities['privateTask'],
       );
