@@ -1,4 +1,5 @@
 import { DEFAULT_PROJECT } from '../../features/project/project.const';
+import { TODAY_TAG } from '../../features/tag/tag.const';
 import {
   PROJECT_FEATURE_NAME,
   projectReducer,
@@ -15,7 +16,10 @@ import { lwwUpdateMetaReducer } from '../../root-store/meta/task-shared-meta-red
 import { convertOpToAction } from '../apply/operation-converter.util';
 import { projectSnapshotForScope } from '../backup/project-snapshot-projection';
 import { AppDataComplete, withDefaultModelSlices } from '../model/model-config';
-import { ScopedConflictError } from './scoped-project-reconciliation';
+import {
+  createScopedProjectChangeBatch,
+  ScopedConflictError,
+} from './scoped-project-reconciliation';
 import {
   initialProjectionMatches,
   planScopedProjectBootstrap,
@@ -149,6 +153,76 @@ describe('Scoped project bootstrap', () => {
       archiveOld: bootstrap.archiveOld,
     };
   };
+
+  it('resolves Today theme differences without replacing local ordering or echoing them', () => {
+    const current = receiver();
+    const incoming = source();
+    const today = TODAY_TAG.id;
+    current.tag = {
+      ids: [today],
+      entities: {
+        [today]: { ...TODAY_TAG, created: 1, taskIds: ['privateTask'] },
+      },
+    };
+    incoming.tag = {
+      ids: [today],
+      entities: {
+        [today]: {
+          ...TODAY_TAG,
+          created: 2,
+          theme: { ...TODAY_TAG.theme, primary: '#123456', warn: '#abcdef' },
+        },
+      },
+    };
+    const remote = projectSnapshotForScope(incoming, scope.projectIds);
+    try {
+      plan(remote, current);
+      fail('The incoming theme must prompt for a choice');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ScopedConflictError);
+      expect((error as ScopedConflictError).conflicts).toEqual([
+        jasmine.objectContaining({ id: today, field: 'theme', title: 'Today' }),
+      ]);
+    }
+    for (const choice of ['USE_LOCAL', 'USE_REMOTE'] as const) {
+      const result = planScopedProjectBootstrap(
+        scope,
+        remote,
+        current,
+        'receiver',
+        {},
+        1,
+        choice,
+      );
+      const applied = replay(current, result);
+      const tag = applied.tag.entities[today]!;
+      expect(tag.created).toBe(1);
+      expect(tag.taskIds).toEqual(['privateTask']);
+      expect(tag.theme).toEqual(
+        choice === 'USE_LOCAL' ? TODAY_TAG.theme : remote.tag.entities[today]!.theme,
+      );
+      expect(initialProjectionMatches(scope, applied, result.expected)).toBeTrue();
+      const next = createScopedProjectChangeBatch(
+        scope,
+        { ...scope, sequence: 0 },
+        remote,
+        applied,
+      );
+      expect(next.changes).toEqual([]);
+      expect(next.taskStructure).toBeUndefined();
+    }
+  });
+
+  it('treats independent Today creation timestamps as local metadata', () => {
+    const current = receiver();
+    const incoming = source();
+    const id = TODAY_TAG.id;
+    current.tag = { ids: [id], entities: { [id]: { ...TODAY_TAG, created: 1 } } };
+    incoming.tag = { ids: [id], entities: { [id]: { ...TODAY_TAG, created: 2 } } };
+    const applied = replay(current, plan(incoming, current));
+    expect(applied.tag.entities[id]?.created).toBe(1);
+    expect(initialProjectionMatches(scope, applied, incoming)).toBeTrue();
+  });
 
   it('imports a selected project, nested tasks and notes without replacing private local records', () => {
     const current = receiver();

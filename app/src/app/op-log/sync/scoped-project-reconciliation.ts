@@ -538,6 +538,16 @@ export const createScopedProjectChangeBatch = (
   // fields and task adapter insertion order carry no projected user intent.
   for (const data of [base, next]) {
     data.task.isDataLoaded = true;
+    // The virtual Today tag is profile-wide. Only its selected task order
+    // participates in ongoing sync. A bootstrap theme choice is local.
+    const today = data.tag.entities[TODAY_TAG.id];
+    if (today) {
+      data.tag.entities[TODAY_TAG.id] = {
+        ...today,
+        created: 0,
+        theme: {},
+      };
+    }
     data.archiveYoung.lastTimeTrackingFlush = 0;
     data.archiveOld.lastTimeTrackingFlush = 0;
     for (const state of [
@@ -573,7 +583,7 @@ export const createScopedProjectChangeBatch = (
 export type ScopedConflictResolution = 'USE_LOCAL' | 'USE_REMOTE';
 
 export interface ScopedConflictItem {
-  entity: ScopedEntity;
+  entity: ScopedEntity | 'tag';
   id: string;
   field: string;
   base: ScopedValue;

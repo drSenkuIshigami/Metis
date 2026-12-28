@@ -34,6 +34,7 @@ import { uuidv7 } from '../../util/uuid-v7';
 import { Project } from '../../features/project/project.model';
 import { Task } from '../../features/tasks/task.model';
 import { Tag } from '../../features/tag/tag.model';
+import { TODAY_TAG } from '../../features/tag/tag.const';
 import { Note } from '../../features/note/note.model';
 import { Section } from '../../features/section/section.model';
 import { TaskRepeatCfg } from '../../features/task-repeat-cfg/task-repeat-cfg.model';
@@ -190,6 +191,9 @@ const comparable = (data: AppDataComplete): AppDataComplete => {
     for (const entity of Object.values(state.entities))
       if (entity) delete (entity as Record<string, unknown>)['modified'];
   }
+  // Each installation creates its own virtual Today tag.
+  const today = copy.tag.entities[TODAY_TAG.id];
+  if (today) copy.tag.entities[TODAY_TAG.id] = { ...today, created: 0 };
   copy.archiveYoung.lastTimeTrackingFlush = 0;
   copy.archiveOld.lastTimeTrackingFlush = 0;
   copy.task.isDataLoaded = true;
@@ -263,6 +267,22 @@ const resolveOverlap = (
   choice?: ScopedConflictResolution,
 ): void => {
   const conflicts: ScopedConflictItem[] = [];
+  const today = source.tag.entities[TODAY_TAG.id];
+  const localToday = local.tag.entities[TODAY_TAG.id];
+  if (today && localToday && !same(today.theme, localToday.theme)) {
+    conflicts.push({
+      entity: 'tag',
+      id: TODAY_TAG.id,
+      title: localToday.title,
+      field: 'theme',
+      base: null,
+      local: 'Local theme',
+      remote: 'Remote theme',
+    });
+    if (choice === 'USE_LOCAL') {
+      source.tag.entities[TODAY_TAG.id] = { ...today, theme: localToday.theme };
+    }
+  }
   for (const entity of ['project', 'task', 'note'] as const) {
     for (const id of source[entity].ids) {
       if (typeof id !== 'string') throw new Error('Invalid initial entity identity');
@@ -483,12 +503,20 @@ export const planScopedProjectBootstrap = (
   for (const id of source.tag.ids as string[]) {
     const tag = assertEntity(source.tag.entities[id], id, isTag);
     const existing = local.tag.entities[id];
-    if (existing)
-      assertSame(
-        without(existing, ['taskIds', 'modified']),
-        without(tag, ['taskIds', 'modified']),
-      );
-    else add('TAG', ActionType.TAG_ADD, id, { tag: { ...tag, taskIds: [] } });
+    if (existing) {
+      const ignored =
+        id === TODAY_TAG.id
+          ? ['taskIds', 'modified', 'created', 'theme']
+          : ['taskIds', 'modified'];
+      assertSame(without(existing, ignored), without(tag, ignored));
+      if (
+        id === TODAY_TAG.id &&
+        choice === 'USE_REMOTE' &&
+        !same(existing.theme, tag.theme)
+      ) {
+        patch('TAG', id, { theme: tag.theme });
+      }
+    } else add('TAG', ActionType.TAG_ADD, id, { tag: { ...tag, taskIds: [] } });
   }
   for (const id of source.taskRepeatCfg.ids as string[]) {
     const repeat = assertEntity(source.taskRepeatCfg.entities[id], id, isRepeat);
