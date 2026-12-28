@@ -1513,12 +1513,75 @@ export class MetisWifiDialogComponent implements OnInit {
   }
 
   async refreshDesktopTargets(): Promise<void> {
-    if (!this.desktop) return;
+    const host = this.host();
+    if (!this.desktop || !host) return;
+    const { targets, notice } = await this.readDesktopTargets(host);
+    if (this.host() !== host) return;
+    this.targets.set(targets);
+    this.pairingNotice.set(notice);
+  }
+
+  private async readDesktopTargets(
+    host: MetisWifiHost,
+  ): Promise<{ targets: MetisSyncTargetSummary[]; notice: string }> {
+    if (host.workspaceId && !host.scope) return { targets: [], notice: '' };
     try {
-      this.targets.set(await window.ea.listMetisWifiTargets());
-    } catch {
-      this.targets.set([]);
+      return { targets: await window.ea.listMetisWifiTargets(), notice: '' };
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Could not read paired devices.';
+      const notice = `Wi-Fi target list: ${message} Retrying…`;
+      // The authenticated status response also identifies the current target.
+      // The mailbox checks its credentials and revision before accepting any data.
+      const cached = this.targets();
+      if (!host.scope || host.workspaceId !== host.scope.targetId) {
+        return { targets: cached, notice };
+      }
+      const current: MetisSyncTargetSummary = {
+        workspaceId: host.workspaceId,
+        scope: host.scope,
+        phoneDeviceId: host.phoneDeviceId,
+        password: host.password,
+        encryptKey: host.encryptKey,
+        bootstrapSource: host.bootstrapSource ?? 'phone',
+        scopeReady: !!host.scopeReady,
+        revoked: !!host.revoked,
+      };
+      return {
+        targets: [
+          current,
+          ...cached.filter((target) => target.scope.targetId !== current.scope.targetId),
+        ],
+        notice,
+      };
     }
+  }
+
+  private async readDesktopPairing(
+    host: MetisWifiHost,
+    refresh: boolean,
+  ): Promise<{
+    host: MetisWifiHost;
+    targets: MetisSyncTargetSummary[];
+    notice: string;
+  }> {
+    let updated = host;
+    let statusError = '';
+    if (refresh) {
+      try {
+        updated = await window.ea.startMetisWifiHost();
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : 'Could not read host status.';
+        statusError = `Wi-Fi host status: ${message} Retrying…`;
+      }
+    }
+    const { targets, notice } = await this.readDesktopTargets(updated);
+    return {
+      host: updated,
+      targets,
+      notice: [statusError, notice].filter(Boolean).join(' '),
+    };
   }
 
   async saveTargetScope(): Promise<void> {
@@ -1697,21 +1760,11 @@ export class MetisWifiDialogComponent implements OnInit {
     const host = this.host();
     if (!host?.scopeTransportSupported || this.busy() || this.editingTargetId()) return;
     if (host.workspaceId && !host.scope) return;
-    let targets: MetisSyncTargetSummary[];
-    let updated = host;
-    try {
-      if (!host.workspaceId && !host.scopeOffer) {
-        updated = await window.ea.startMetisWifiHost();
-      }
-      targets =
-        updated.workspaceId && !updated.scope
-          ? []
-          : await window.ea.listMetisWifiTargets();
-    } catch {
-      if (!this.destroyRef.destroyed && !this.busy() && this.host() === host)
-        this.pairingNotice.set('Unable to check for new pairings. Retrying…');
-      return;
-    }
+    const {
+      host: updated,
+      targets,
+      notice,
+    } = await this.readDesktopPairing(host, !host.workspaceId && !host.scopeOffer);
     if (this.destroyRef.destroyed || this.busy() || this.host() !== host) return;
     if (updated.id !== host.id) return;
     if (updated.workspaceId && !updated.scope) {
@@ -1730,7 +1783,9 @@ export class MetisWifiDialogComponent implements OnInit {
       }
       return;
     }
+    if (updated.scope) this.host.set(updated);
     this.targets.set(targets);
+    this.pairingNotice.set(notice);
     const pending = targets.filter(
       (target) =>
         !target.revoked &&
@@ -1738,18 +1793,18 @@ export class MetisWifiDialogComponent implements OnInit {
         !target.scopeReady &&
         target.bootstrapSource === 'phone',
     );
-    this.pairingNotice.set(
-      pending.length > 1
-        ? 'Multiple devices are waiting. Choose Sync now beside the device to import.'
-        : '',
-    );
+    if (pending.length > 1) {
+      this.pairingNotice.set(
+        'Multiple devices are waiting. Choose Sync now beside the device to import.',
+      );
+    }
     if (pending.length !== 1) return;
     const target = pending[0];
     const revision = `${target.scope.targetId}:${target.scope.revision}`;
     if (revision === this.failedPairingRevision) return;
     this.busy.set(true);
     try {
-      const connection = this.scopedTransport.desktopTargetConnection(host, target);
+      const connection = this.scopedTransport.desktopTargetConnection(updated, target);
       if (await this.scopedSync.bootstrap(connection)) {
         this.rememberDefaultTarget(target.scope.targetId);
         this.status.set('Selected projects synchronized.');
@@ -1879,11 +1934,13 @@ export class MetisWifiDialogComponent implements OnInit {
       ) {
         await this.configureAndSync(host);
       }
-    } catch {
+    } catch (error) {
       this.status.set(
-        this.host()
-          ? 'The Wi-Fi host is running, but sync could not start. Check the sync status and retry.'
-          : 'Could not start the bundled Wi-Fi host. Check your network connection and Windows Firewall, then retry.',
+        error instanceof Error
+          ? error.message
+          : this.host()
+            ? 'The Wi-Fi host is running, but sync could not start. Check the sync status and retry.'
+            : 'Could not start the bundled Wi-Fi host. Check your network connection and Windows Firewall, then retry.',
       );
     } finally {
       this.busy.set(false);
@@ -1891,13 +1948,17 @@ export class MetisWifiDialogComponent implements OnInit {
   }
 
   async syncDesktop(): Promise<void> {
-    if (!this.host()) return;
+    const previous = this.host();
+    if (!previous) return;
     this.busy.set(true);
     try {
-      const host = await window.ea.startMetisWifiHost();
+      const { host, targets, notice } = await this.readDesktopPairing(previous, true);
+      if (host.id !== previous.id)
+        throw new Error('Wi-Fi host changed. Reopen Wi-Fi Sync.');
       this.host.set(host);
-      await this.refreshDesktopTargets();
-      const activeTargets = this.targets().filter((target) => !target.revoked);
+      this.targets.set(targets);
+      this.pairingNotice.set(notice);
+      const activeTargets = targets.filter((target) => !target.revoked);
       const remembered = activeTargets.find(
         (target) => target.scope.targetId === this.defaultTargetId(),
       );
@@ -1918,7 +1979,7 @@ export class MetisWifiDialogComponent implements OnInit {
         this.status.set(
           'The previous target was revoked. Offer a new project selection to pair again.',
         );
-      } else {
+      } else if (!notice) {
         await this.configureAndSync(host);
       }
     } catch (error) {

@@ -221,7 +221,7 @@ const refreshWorkspace = async (pairing: MetisWifiHost): Promise<MetisWifiHost> 
         response.on('end', () => {
           try {
             if (response.statusCode !== 200)
-              throw new Error('Unable to check phone workspace.');
+              throw new Error(`Wi-Fi workspace status failed (${response.statusCode}).`);
             const status = JSON.parse(body) as Pick<
               MetisWifiHost,
               | 'workspaceId'
@@ -357,7 +357,8 @@ const listTargets = async (pairing: MetisWifiHost): Promise<MetisSyncTargetSumma
     {},
     256 * 1024,
   );
-  return Array.isArray(data.targets) ? data.targets : [];
+  if (!Array.isArray(data.targets)) throw new Error('Invalid Wi-Fi target list.');
+  return data.targets;
 };
 
 const revokeTarget = async (
@@ -414,8 +415,9 @@ export const initMetisWifiHost = (): void => {
   });
   ipcMain.handle('METIS_WIFI_LIST_TARGETS', async (event) => {
     if (event.senderFrame !== event.sender.mainFrame) throw new Error('Invalid sender.');
-    const current = await refreshWorkspace(await startHost());
-    return listTargets(current);
+    // Listing uses the host's administrative credential directly. A transient
+    // workspace status failure must not prevent a phone-initiated import.
+    return listTargets(await startHost());
   });
   ipcMain.handle('METIS_WIFI_REVOKE_TARGET', async (event, targetId: string) => {
     if (event.senderFrame !== event.sender.mainFrame) throw new Error('Invalid sender.');

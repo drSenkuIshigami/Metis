@@ -286,6 +286,77 @@ describe('Windows Wi-Fi pairing', () => {
     expect(list.calls.count()).toBe(calls);
   }));
 
+  it('imports a phone selection when the host status request fails but the target list works', fakeAsync(() => {
+    const { fixture, dialog, list, bootstrap } = setup();
+    spyOn(window.ea, 'startMetisWifiHost').and.rejectWith(new Error('Status timed out'));
+    list.and.resolveTo([target]);
+    tick(2000);
+    expect(dialog.visibleTargets()).toEqual([target]);
+    expect(dialog.pairingNotice()).toContain('Status timed out');
+    expect(bootstrap).toHaveBeenCalledOnceWith(
+      jasmine.objectContaining({ scope: target.scope, password: target.password }),
+    );
+    fixture.destroy();
+  }));
+
+  it('lets Sync now resume a selected import after a host status timeout', fakeAsync(() => {
+    const { fixture, dialog, list, bootstrap } = setup();
+    spyOn(window.ea, 'startMetisWifiHost').and.rejectWith(new Error('Status timed out'));
+    list.and.resolveTo([target]);
+    void dialog.syncDesktop();
+    flushMicrotasks();
+    expect(bootstrap).toHaveBeenCalledOnceWith(
+      jasmine.objectContaining({ scope: target.scope }),
+    );
+    expect(dialog.pairingNotice()).toContain('Status timed out');
+    expect(TestBed.inject(SyncWrapperService).sync).not.toHaveBeenCalled();
+    fixture.destroy();
+  }));
+
+  it('resumes the existing phone pairing when listing targets fails', fakeAsync(() => {
+    const { fixture, dialog, list, bootstrap } = setup();
+    const scope = { ...target.scope, projectIds: ['work', 'home'] };
+    spyOn(window.ea, 'startMetisWifiHost').and.resolveTo({
+      ...host,
+      ...target,
+      scope,
+      password: target.password!,
+    });
+    list.and.rejectWith(new Error('Target list unavailable'));
+    bootstrap.and.resolveTo(true);
+    tick(2000);
+    expect(dialog.visibleTargets()[0].scope).toEqual(scope);
+    expect(dialog.pairingNotice()).toContain('Target list unavailable');
+    expect(bootstrap).toHaveBeenCalledOnceWith(
+      jasmine.objectContaining({
+        role: 'pc',
+        scope,
+        password: target.password,
+        targetKey: target.encryptKey,
+      }),
+    );
+    expect(dialog.status()).toBe('Selected projects synchronized.');
+    expect(TestBed.inject(SyncWrapperService).sync).not.toHaveBeenCalled();
+    fixture.destroy();
+  }));
+
+  it('keeps verified targets during refresh errors and never falls back to full sync on an unknown list', fakeAsync(() => {
+    const { fixture, dialog, list } = setup();
+    list.and.resolveTo([target]);
+    void dialog.refreshDesktopTargets();
+    flushMicrotasks();
+    list.and.rejectWith(new Error('List timed out'));
+    void dialog.refreshDesktopTargets();
+    flushMicrotasks();
+    expect(dialog.visibleTargets()).toEqual([target]);
+    dialog.targets.set([]);
+    void dialog.syncDesktop();
+    flushMicrotasks();
+    expect(dialog.pairingNotice()).toContain('List timed out');
+    expect(TestBed.inject(SyncWrapperService).sync).not.toHaveBeenCalled();
+    fixture.destroy();
+  }));
+
   it('checks a revised phone selection even after an earlier revision failed', fakeAsync(() => {
     const { fixture, list, bootstrap } = setup();
     list.and.resolveTo([target]);
