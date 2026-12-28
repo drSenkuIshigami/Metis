@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Metis — Private, offline-first productivity for Windows and Android</title>
-  <meta name="description" content="Metis v0.3.0 adds selective Wi-Fi sync, Windows CSV export and an Android Focus Timer widget to the open-source task manager.">
+  <meta name="description" content="Metis v0.4.0 brings one sync button to Windows and Android. Keep your full workspace at home and share selected projects with a second PC.">
   <meta name="robots" content="index, follow">
   <link rel="canonical" href="https://drsenkuishigami.github.io/Metis/">
   <link rel="icon" type="image/png" href="metis-icon.png">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Metis v0.3.0 — Private, offline-first productivity">
+  <meta property="og:title" content="Metis v0.4.0 — Private, offline-first productivity">
   <meta property="og:description" content="Sync your full workspace at home and choose which projects to share at work. Try the Android Focus Timer and export Windows tasks to CSV.">
   <meta property="og:url" content="https://drsenkuishigami.github.io/Metis/">
   <meta property="og:image" content="https://drsenkuishigami.github.io/Metis/desktop.png">
@@ -19,12 +19,12 @@
       "@context": "https://schema.org",
       "@type": "SoftwareApplication",
       "name": "Metis",
-      "softwareVersion": "0.3.0",
+      "softwareVersion": "0.4.0",
       "applicationCategory": "ProductivityApplication",
       "operatingSystem": "Windows, Android",
-      "description": "Offline task management with selective Wi-Fi sync, Windows CSV export and an Android Focus Timer widget.",
+      "description": "Offline task management with one sync button for full and selective Wi-Fi sync.",
       "url": "https://drsenkuishigami.github.io/Metis/",
-      "downloadUrl": "https://github.com/drSenkuIshigami/Metis/releases/tag/v0.3.0",
+      "downloadUrl": "https://github.com/drSenkuIshigami/Metis/releases/tag/v0.4.0",
       "codeRepository": "https://github.com/drSenkuIshigami/Metis",
       "author": {
         "@type": "Person",
@@ -38,58 +38,63 @@
       }
     }
   </script>
+  <link rel="stylesheet" href="vapor.min.css">
   <style>
-    * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
+    html { color-scheme: dark; scroll-behavior: smooth; }
     body {
       margin: 0;
-      background: #f5f7f5;
-      color: #18342d;
-      font: 16px/1.65 system-ui, sans-serif;
+      color: #f2edff;
+      font: 1rem/1.65 "Lato", sans-serif;
+      background: radial-gradient(ellipse at 85% 4%, #412262 0, transparent 32rem),
+                  radial-gradient(ellipse at 5% 18%, #272253 0, transparent 37rem), #170f29;
     }
-    a { color: #216b58; }
-    a:focus-visible { outline: 3px solid #216b58; outline-offset: 4px; }
-    header, main, footer { max-width: 1100px; margin: auto; padding: 22px 26px; }
+    a { color: #63f5ef; }
+    a:hover { color: #fff; }
+    a:focus-visible { outline: 3px solid #ff89dc; outline-offset: 4px; }
+    header, main, footer { max-width: 1140px; margin: auto; padding: 22px 26px; }
     header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-    header a { font-weight: 650; text-decoration: none; }
-    .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 1.15rem; }
-    .brand img { width: 36px; height: 36px; object-fit: contain; }
+    header a { color: #e7daff; font-weight: 700; text-decoration: none; }
+    .brand { display: inline-flex; align-items: center; gap: 10px; font: 700 1.45rem "Chakra Petch", sans-serif; }
+    .brand img { width: 38px; height: 38px; object-fit: contain; }
     nav { display: flex; gap: 20px; flex-wrap: wrap; }
-    .hero { padding: 45px 0 25px; max-width: 850px; }
-    h1 { font-size: clamp(2.5rem, 6vw, 4.5rem); line-height: 1.06; letter-spacing: -.045em; margin: 0 0 20px; }
-    h2 { font-size: 1.65rem; line-height: 1.2; letter-spacing: -.025em; margin: 0 0 12px; }
+    .hero { padding: 52px 0 28px; }
+    h1, h2, h3 { color: #fff; font-family: "Chakra Petch", sans-serif; font-weight: 700; }
+    h1 { max-width: 15ch; font-size: clamp(2.55rem, 6.5vw, 5rem); line-height: 1.03; letter-spacing: -.04em; margin: 0 0 22px; }
+    h1 span { color: #67f7f3; text-shadow: 0 0 28px #38d7f346; }
+    h2 { font-size: clamp(1.6rem, 3vw, 2.2rem); line-height: 1.2; margin: 0 0 14px; }
     p { max-width: 75ch; }
-    .release { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: .9rem; color: #216b58; margin: 0 0 16px; }
-    .release::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #216b58; }
-    .lede { font-size: 1.25rem; color: #435f56; }
-    .actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 24px 0 12px; }
-    .button { display: inline-block; padding: 11px 18px; border-radius: 8px; background: #1c6854; color: white; text-decoration: none; font-weight: 650; }
-    .button:hover { background: #154e3f; }
-    .secondary { background: white; color: #1c6854; border: 1px solid #aec9be; }
-    .secondary:hover { background: #e9f1ed; }
-    .small { font-size: .9rem; color: #52665d; }
-    section + section { margin-top: 36px; }
-    .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 16px; margin: 20px 0; }
-    .card { background: white; border: 1px solid #d8e4df; border-radius: 12px; padding: 20px; }
-    .card h3 { margin: 0; font-size: 1.08rem; }
-    .card p { margin: 7px 0 0; color: #435f56; }
-    .privacy { background: #eaf2ed; border: 1px solid #d0e2d8; border-radius: 16px; padding: 26px; }
+    .release { display: inline-block; font-weight: 700; color: #ff9be6; margin: 0 0 18px; }
+    .lede { max-width: 58ch; font-size: 1.25rem; color: #ded5f1; }
+    .actions { display: flex; flex-wrap: wrap; gap: 14px; margin: 26px 0 14px; }
+    .button { border: 1px solid; text-align: center; padding: 12px 20px; border-radius: 6px; font-weight: 700; text-decoration: none; }
+    .button.btn-primary { color: #210e30; background: #ff8bdf; border-color: #ff8bdf; box-shadow: 0 0 24px #ff54c430; }
+    .button.secondary { color: #70f9f7; border-color: #70f9f7; background: transparent; }
+    .button:hover, .button.secondary:hover { color: #210e30; background: #fff; border-color: #fff; }
+    .small, figcaption { font-size: .93rem; color: #c8bedc; }
+    section + section { margin-top: 46px; }
+    .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(265px, 100%), 1fr)); gap: 16px; margin: 20px 0; }
+    .card { color: #eae1ff; background: #261b3f; border: 1px solid #554077; border-radius: 12px; padding: 22px; }
+    .card h3 { margin: 0; font-size: 1.2rem; color: #fface9; }
+    .card p { margin: 9px 0 0; color: #ded5f1; }
+    .privacy { background: #201537; border: 1px solid #554077; border-radius: 16px; padding: 26px; }
     .privacy .features { margin-bottom: 12px; }
     .screens { display: grid; grid-template-columns: 3fr 1fr; gap: 20px; align-items: start; }
     .screens figure { margin: 0; min-width: 0; }
-    .screens img { width: 100%; height: auto; border: 1px solid #c9d8d0; border-radius: 11px; box-shadow: 0 7px 24px #143b2710; }
-    figcaption { font-size: .86rem; color: #52665d; padding: 5px 0; }
-    .downloads { grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); }
-    .downloads .button { margin-top: 16px; }
-    footer { border-top: 1px solid #d8e4df; color: #435f56; margin-top: 35px; }
-    @media (max-width: 650px) {
+    .screens img { width: 100%; height: auto; border: 1px solid #8e67c0; border-radius: 11px; box-shadow: 0 8px 32px #0004; }
+    figcaption { padding: 7px 0; }
+    .downloads .button { margin-top: 18px; align-self: flex-start; }
+    footer { border-top: 1px solid #554077; color: #ded5f1; margin-top: 35px; }
+    @media (max-width: 780px) {
       header { align-items: flex-start; flex-direction: column; }
       header, main, footer { padding: 20px; }
       nav { gap: 12px 18px; }
+      .hero { padding-top: 20px; }
+    }
+    @media (max-width: 650px) {
       .screens { grid-template-columns: 1fr; }
       .screens figure:last-child { max-width: 360px; }
-      .hero { padding-top: 20px; }
       .privacy { padding: 18px; }
+      .actions .button { width: 100%; }
     }
     @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
   </style>
@@ -108,14 +113,14 @@
   </header>
   <main>
     <section class="hero">
-      <a class="release" href="https://github.com/drSenkuIshigami/Metis/releases/tag/v0.3.0">Metis v0.3.0 now available</a>
-      <h1>Your tasks, on the devices you choose.</h1>
-      <p class="lede">Plan offline on Windows and Android. Sync your full workspace at home and send just your work projects to a second PC over local Wi-Fi.</p>
+      <a class="release" href="https://github.com/drSenkuIshigami/Metis/releases/tag/v0.4.0">Metis v0.4.0 · Release notes</a>
+      <h1>Your tasks, on the <span>devices you choose.</span></h1>
+      <p class="lede">Plan offline on Windows and Android. Use one sync button for your full workspace at home and selected projects at work.</p>
       <div class="actions">
-        <a class="button" href="https://github.com/drSenkuIshigami/Metis/releases/download/v0.3.0/Metis.exe">Download Windows EXE</a>
-        <a class="button secondary" href="https://github.com/drSenkuIshigami/Metis/releases/download/v0.3.0/Metis.apk">Download Android APK</a>
+        <a class="btn btn-primary button" href="https://github.com/drSenkuIshigami/Metis/releases/download/v0.4.0/Metis.exe">Download Windows EXE</a>
+        <a class="btn btn-outline-info button secondary" href="https://github.com/drSenkuIshigami/Metis/releases/download/v0.4.0/Metis.apk">Download Android APK</a>
       </div>
-      <p class="small">Free · MIT licensed · No mandatory cloud account · <a href="https://github.com/drSenkuIshigami/Metis/releases/tag/v0.3.0">Release notes</a></p>
+      <p class="small">Free · MIT licensed · No cloud account required</p>
     </section>
 
     <section aria-labelledby="preview-heading">
@@ -135,7 +140,7 @@
 
     <section id="sync">
       <h2>One phone, two PCs</h2>
-      <p>Open Wi-Fi Sync on Windows and scan the QR code with Android. Choose full sync for your home PC. On a second PC, try the selective sync preview with a single project.</p>
+      <p>Open Wi-Fi Sync &amp; Targets under Settings → Sync &amp; Backup. Scan the Windows QR code with Android. Choose full sync for your home PC. On a second PC, try the selective sync preview with a single project.</p>
       <div class="features">
         <article class="card">
           <h3>At home</h3>
@@ -147,10 +152,10 @@
         </article>
         <article class="card">
           <h3>On your phone</h3>
-          <p>Find and sync checks each enabled PC and shows its result. It tries selective connections first. Run it again to forward new changes from Home to Work.</p>
+          <p>Tap the sync icon. One reachable PC syncs directly. With several or none, choose a PC in Wi-Fi Sync. If edits conflict, choose Keep local or Keep remote.</p>
         </article>
       </div>
-      <p class="small">Try the preview with sample data and a backup. A selected plugin can share records from across your profile, including references to other projects. <a href="https://github.com/drSenkuIshigami/Metis/blob/v0.3.0/lan-sync/SELECTIVE-SYNC.md#device-checks">Read the two-PC checklist</a>.</p>
+      <p class="small">Try the preview with sample data and a backup. A selected plugin can share records from across your profile, including references to other projects. <a href="https://github.com/drSenkuIshigami/Metis/blob/v0.4.0/lan-sync/SELECTIVE-SYNC.md#device-checks">Read the two-PC checklist</a>.</p>
     </section>
 
     <section id="features">
@@ -237,21 +242,21 @@
     </section>
 
     <section id="download">
-      <h2>Download Metis v0.3.0</h2>
+      <h2>Download Metis v0.4.0</h2>
       <div class="features downloads">
         <article class="card">
           <h3>Windows</h3>
           <p>Portable x64 executable, with the local Wi-Fi host bundled. Download and run it.</p>
-          <a class="button" href="https://github.com/drSenkuIshigami/Metis/releases/download/v0.3.0/Metis.exe">Download Metis.exe</a>
+          <a class="btn btn-primary button" href="https://github.com/drSenkuIshigami/Metis/releases/download/v0.4.0/Metis.exe">Download Metis.exe</a>
         </article>
         <article class="card">
           <h3>Android</h3>
           <p>Sideload the debug-signed APK. Wi-Fi workspace sync requires Android 9 or newer.</p>
-          <a class="button" href="https://github.com/drSenkuIshigami/Metis/releases/download/v0.3.0/Metis.apk">Download Metis.apk</a>
+          <a class="btn btn-primary button" href="https://github.com/drSenkuIshigami/Metis/releases/download/v0.4.0/Metis.apk">Download Metis.apk</a>
         </article>
       </div>
-      <p><a href="https://github.com/drSenkuIshigami/Metis/releases/tag/v0.3.0">Release notes</a> · <a href="https://github.com/drSenkuIshigami/Metis/releases/download/v0.3.0/SHA256SUMS.txt">SHA-256 checksums</a> · <a href="https://github.com/drSenkuIshigami/Metis#readme">Installation and build guide</a></p>
-      <p class="small">The Windows executable is unsigned. The Android APK uses the same signing certificate as v0.2.0. Back up your data before upgrading.</p>
+      <p><a href="https://github.com/drSenkuIshigami/Metis/releases/tag/v0.4.0">Release notes</a> · <a href="https://github.com/drSenkuIshigami/Metis/releases/download/v0.4.0/SHA256SUMS.txt">SHA-256 checksums</a> · <a href="https://github.com/drSenkuIshigami/Metis#readme">Installation and build guide</a></p>
+      <p class="small">The Windows executable is unsigned. The Android APK uses the same signing certificate as v0.3.0. Back up your data before upgrading.</p>
     </section>
 
     <section aria-labelledby="community-heading">
@@ -261,7 +266,7 @@
     </section>
   </main>
   <footer>
-    Open source by <a href="https://github.com/drSenkuIshigami">Senku Ishigami</a> · <a href="https://drsenkuishigami.github.io/personal-ledger/">Personal Ledger</a> · <a href="https://github.com/drSenkuIshigami/Metis">Source and license</a> · <a href="https://github.com/drSenkuIshigami/Metis/blob/master/PRIVACY.md">Privacy</a>
+    Open source by <a href="https://github.com/drSenkuIshigami">Senku Ishigami</a> · <a href="https://drsenkuishigami.github.io/personal-ledger/">Personal Ledger</a> · <a href="https://github.com/drSenkuIshigami/Metis">Source and license</a> · <a href="THIRD-PARTY-LICENSES.txt">Vapor theme licenses</a> · <a href="https://github.com/drSenkuIshigami/Metis/blob/master/PRIVACY.md">Privacy</a>
   </footer>
 </body>
 </html>
