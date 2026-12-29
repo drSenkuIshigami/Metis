@@ -106,7 +106,7 @@ Use Metis locally, even when you have no internet connection. Metis includes the
 | **Screen Capture Protection** | Exclude or blank Metis windows in supported screenshot, recording and screen-sharing tools. |
 | **Private Android widgets** | Hide task details and open Metis for capture when app lock or screen capture protection is enabled. |
 
-Configure these options under **Settings → General → Local Security**. Encryption and privacy controls are optional, and protection depends on the platform and selected configuration. Database encryption covers supported local task and note records. Exported backups, attachments and system notifications are handled separately. Local Network Only mode is an application-level restriction. Operating-system firewalls provide a separate layer of control. Read the [privacy policy](PRIVACY.md) for details.
+Configure these options under **Settings → General → Local Security**. Encryption and privacy controls are optional, and protection depends on the platform and selected configuration. Database encryption covers supported local task and note records. Exported backups, attachments and system notifications are handled separately. Local Network Only mode is an application-level restriction. Operating-system firewalls provide a separate layer of control. See [Privacy and security in Metis](PRIVACY-AND-SECURITY.md) for the technologies behind these controls and their limits. The [privacy policy](PRIVACY.md) explains how Metis handles your data.
 
 ## Download and get started
 
