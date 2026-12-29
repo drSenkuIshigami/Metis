@@ -2,9 +2,9 @@
 
 **Status · Preview in Metis v0.4.0 for Windows and Android**
 
-The goal is to carry a Work task from an office PC to a phone and then to a home PC, while keeping personal projects off the office PC. The phone can use a different selection for each paired device. A full-profile connection and a selective connection can coexist.
+Each phone pairing can have its own selection. A phone can receive a task from a selectively paired PC and pass it to a full-profile PC while keeping excluded projects private.
 
-[Try the Home–Phone–Work setup](../README.md#selective-sync-preview) · [Wi-Fi setup](README.md) · [Device checks](#device-checks) · [Protocol notes](#protocol-notes)
+[Try the two-PC setup](../README.md#selective-sync-preview) · [Wi-Fi setup](README.md) · [Device checks](#device-checks) · [Protocol notes](#protocol-notes)
 
 ## What works in the preview
 
@@ -13,7 +13,7 @@ The goal is to carry a Work task from an office PC to a phone and then to a home
 | Pairing | Windows can offer projects, or Android can choose projects to send to Windows. The receiving device imports the selection alongside its local projects. |
 | Profiles | **Profiles to sync** controls which profiles reconnect and sync with each device. Pair each profile separately using matching names. |
 | Projects and plugins | Each selective connection has a name, a project list and a choice of supported synced plugin records. Users can revise the selection or revoke the connection. |
-| Delivery | The sync icon selects a single reachable device. With none or several, choose the target in Wi-Fi Sync. Each target has its own encrypted mailbox, baseline and pending deliveries. The phone queues incoming Work edits independently for full-profile delivery to Home. |
+| Delivery | The sync icon selects a single reachable device. With none or several, choose the target in Wi-Fi Sync. Each target has its own encrypted mailbox, baseline and pending deliveries. The phone queues incoming selective edits independently for full-profile delivery. |
 | Task edits | Task creation and updates support titles, notes, estimates, completion, reminders, due dates, deadlines, priorities, tags and time entries. Project titles and note content also sync. |
 | Structure and archives | Archive and restore changes can travel with task creation, deletion or moves. Whole task trees can move across the selection boundary. Deleting a tracked subtask under a surviving parent checks the parent totals. Archive transfers are checked before acknowledgement. Retrying a failed bootstrap journal commit skips the archive upload when the imported snapshot already matches. |
 | Feedback | Windows shows the delivery error. An empty exchange reports **No changes exchanged for the selected projects.** |
@@ -32,7 +32,7 @@ The goal is to carry a Work task from an office PC to a phone and then to a home
 | 2 | Verify everyday edits | Due dates, timed schedules, time entries and ordinary tag changes round-trip, including on newly created tasks. Shared tag membership and time totals for excluded projects stay intact. |
 | 3 | Resolve conflicts consistently | The dialog identifies the task and fields and shows real edit times when available. Both choices work for mixed batches, including structural, archive, plugin and cross-project changes. **Keep local** preserves the local version of every conflicting change. |
 | 4 | Verify task lifecycles | A nested tree can cross a selection boundary safely. Tracked subtask deletion updates parent totals. Unsupported reminders, issue links and simultaneous archive edits identify the blocking task. |
-| 5 | Verify isolation and recovery | The device checks below pass with independent Home and Work deliveries, including interrupted transfers and changes to the selection. |
+| 5 | Verify isolation and recovery | The device checks below pass with independent delivery to each PC, including interrupted transfers and changes to the selection. |
 
 Windows project offers use a target-specific registration token that expires after 15 minutes. Scope changes and revocation clean up obsolete mailboxes while retaining pending deliveries.
 
@@ -40,13 +40,13 @@ Windows project offers use a target-specific registration token that expires aft
 
 Use the [v0.4.0 downloads](https://github.com/drSenkuIshigami/Metis/releases/tag/v0.4.0) or build both apps from the same revision with [Build-Metis.bat](../Build-Metis.bat). Use sample records and a backup. Keep Wi-Fi Sync open on the active Windows PC and Android phone.
 
-**Sync button.** With Home and Work paired, try one reachable PC, then both, then neither. Only the first case should start a transfer. In the chooser, select Work and check that Home remains untouched. On Windows, a selective pairing can appear online for up to 30 seconds after the last phone request.
+**Sync button.** With both PCs paired, try one reachable PC, then both, then neither. Only the first case should start a transfer. In the chooser, select the second PC and check that the main PC remains untouched. On Windows, a selective pairing can appear online for up to 30 seconds after the last phone request.
 
-1. **Full sync.** Pair Home PC with the phone. Create *Work* and *Personal* projects. Edit each from both devices, reconnect and verify the changes.
-2. **Selective pairing.** Pair Work PC with the phone using only *Work*. Check the imported tasks and notes. Verify that a project already local to Work PC stays there. Repeat with a Windows project offer.
-3. **Completion.** Check a task on Work PC, sync Windows and then Android. Verify the timestamp and removal of the in-progress tag. Reopen it on Android and sync back. Repeat without edits and check for an empty exchange.
-4. **Independent delivery.** With Home offline, make another Work edit and sync it to the phone. Later sync the phone and Home PC. Verify the edit appears there and that *Personal* never appeared in the Work PC's data, archive or recovery files.
-5. **Profiles and add-ons.** Pair a second profile separately. Disable it for Work and verify that reconnect skips it. Change a selected plugin record in both directions and verify that excluded plugin records stay local.
+1. **Full sync.** Pair your main PC with the phone. Create *Reading list* and *Project notes*. Edit each from both devices, reconnect and verify the changes.
+2. **Selective pairing.** Pair a second PC with the phone using only *Reading list*. Check the imported tasks and notes. Verify that a project already local to the second PC stays there. Repeat with a Windows project offer.
+3. **Completion.** Check a task on the second PC, sync Windows and then Android. Verify the timestamp and removal of the in-progress tag. Reopen it on Android and sync back. Repeat without edits and check for an empty exchange.
+4. **Independent delivery.** With the main PC offline, edit *Reading list* on the second PC and sync it to the phone. Later sync the phone and main PC. Verify the edit appears there and that *Project notes* never appeared in the second PC's data, archive or recovery files.
+5. **Profiles and add-ons.** Pair a second profile separately. Disable it for the second PC and verify that reconnect skips it. Change a selected plugin record in both directions and verify that excluded plugin records stay local.
 6. **Scope changes.** Add and remove a project while a device is offline. Reconnect and confirm the revision. Check that removing a project preserves the source and that stale credentials cannot read a different target or the full workspace.
 7. **Everyday edits.** Create a task with a due date, deadline, priority, new tag and time entry. Change its schedule and remove the last reference to the tag. Sync both ways and check that the next sync sends no duplicate. Move a whole tree across the selection boundary and verify parent totals after deleting a tracked subtask.
 8. **Conflicts and retries.** Edit the same task on two devices. Exercise both conflict choices. Interrupt a transfer after applying it but before acknowledgement, reconnect and check for duplicate operations. Repeat with a task moving between archive tiers.

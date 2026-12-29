@@ -30,20 +30,20 @@ See the [Wi-Fi pairing guide](lan-sync/README.md) for setup, reconnecting and tr
 
 **Selective sync is a preview in Metis v0.4.0.** Install matching Windows and Android downloads. Use sample projects for the first pairing and keep a backup of your existing data.
 
-Say you keep a *Home renovation* project and a *Work* project on your phone. You want both at home, but only *Work* at the office.
+A phone can sync an entire profile with one PC and share a smaller selection with another. For example, you could share a *Reading list* project with a second PC while keeping *Project notes* on your main PC and phone.
 
 | Connection | What to choose | What happens |
 | --- | --- | --- |
-| Home PC ↔ phone | **Full sync** | Both projects travel between Home and your phone. |
-| Work PC ↔ phone | **Selected projects & plugins only** | Choose *Work*. The office PC keeps its own local projects outside this selection. |
+| Main PC ↔ phone | **Full sync** | Both projects sync with the phone. |
+| Second PC ↔ phone | **Selected projects & plugins only** | Select *Reading list*. The second PC keeps its own projects outside the selection. |
 
-At the office, open **Wi-Fi Sync** on the PC and scan its QR code on Android. Select *Work*, choose any supported plugin data you want to share, then tap **Pair & sync selected**. Keep the Windows dialog open for the initial import. If several devices are waiting, choose **Sync now** beside the right one.
+Open **Wi-Fi Sync** on the second PC and scan its QR code on Android. Select *Reading list* and any supported plugin data you want to share, then tap **Pair & sync selected**. Keep the Windows dialog open for the initial import. If several devices are waiting, choose **Sync now** beside the right one.
 
 If the project starts on Windows, select it there and choose **Offer selected projects** before scanning. Confirm the selection on Android.
 
 **Plugin data follows the plugin ID.** Selecting a plugin shares its synced records across the profile, including possible references to other projects. Leave it unchecked to share only the selected project data. If the receiving PC already has conflicting data, the initial import pauses for review.
 
-**Try the round trip.** Check off a Work task on the office PC. Sync the PC, then the phone. At home, connect the phone to Home PC and sync both. Look for the completed task on Home PC and verify that *Home renovation* stayed off the office PC.
+**Try the round trip.** Complete a task in *Reading list* on the second PC. Sync that PC and the phone, then sync the phone with your main PC. Check that the completed task appears on the main PC and that *Project notes* stays off the second PC.
 
 - **Profiles** — Use **Profiles to sync** for each device. Pair each profile separately. Metis skips unchecked profiles during reconnect and sync.
 - **Projects and plugins** — Edit the selection for a paired device or revoke its access. Removing a project from the selection keeps the source project. Previously exported copies and backups remain wherever they were saved.
@@ -121,7 +121,7 @@ The Windows executable is unsigned. The Android APK is a debug-signed build for 
 
 ## Where Metis is heading
 
-The next sync milestone is to verify the Work PC → Android → Home PC round trip on real devices, including interrupted transfers and conflicting edits.
+The next sync milestone is to verify the two-PC round trip through Android on real devices, including interrupted transfers and conflicting edits.
 
 | Area | Direction |
 | --- | --- |
