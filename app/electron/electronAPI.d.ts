@@ -35,7 +35,18 @@ import {
   MetisWifiHost,
 } from './shared-with-frontend/metis-wifi-sync.model';
 
+import type {
+  AiPrompt,
+  AiSetup,
+  AiStatus,
+} from './shared-with-frontend/metis-local-ai.model';
+
 export interface ElectronAPI {
+  metisLocalAiSupported: boolean;
+  getMetisLocalAi(): Promise<AiStatus>;
+  setupMetisLocalAi(input: AiSetup): Promise<boolean>;
+  disableMetisLocalAi(): Promise<void>;
+  kairosLocalAdvice(input: AiPrompt): Promise<string>;
   hasMetisWifiPairing(): Promise<boolean>;
   startMetisWifiHost(address?: string): Promise<MetisWifiHost>;
   setMetisWifiScopeOffer(offer?: MetisScopeOffer): Promise<void>;

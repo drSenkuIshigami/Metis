@@ -44,6 +44,11 @@ const consumeCertTrustApi = createOneShotApiConsumer<CertTrustElectronApi>(() =>
 }));
 
 const ea: ElectronAPI = {
+  metisLocalAiSupported: process.platform === 'win32' && process.arch === 'x64',
+  getMetisLocalAi: () => ipcRenderer.invoke('METIS_AI_STATUS'),
+  setupMetisLocalAi: (input) => ipcRenderer.invoke('METIS_AI_SETUP', input),
+  disableMetisLocalAi: () => ipcRenderer.invoke('METIS_AI_DISABLE'),
+  kairosLocalAdvice: (input) => ipcRenderer.invoke('METIS_KAIROS_ADVICE', input),
   getMetisProfiles: () => ipcRenderer.invoke('METIS_PROFILES_GET'),
   setMetisWifiProfiles: (deviceId, profiles) =>
     ipcRenderer.invoke('METIS_WIFI_PROFILES_SET', deviceId, profiles),

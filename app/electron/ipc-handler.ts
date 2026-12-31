@@ -15,6 +15,7 @@ import {
 } from './ipc-handlers';
 import { initClipboardImageHandlers } from './clipboard-image-handler';
 import { initLocalRestApi } from './local-rest-api';
+import { initMetisLocalAi, setLocalAiLocked } from './metis-local-ai';
 import { initMetisWifiHost } from './metis-wifi-host';
 
 export const initIpcInterfaces = (): void => {
@@ -35,6 +36,7 @@ export const initIpcInterfaces = (): void => {
   initClipboardImageHandlers();
   initLocalRestApi();
   initMetisWifiHost();
+  initMetisLocalAi();
   initMetisNetworkPolicyIpc();
   initMetisCaptureProtection();
   ipcMain.handle('METIS_LOCAL_SECURITY_LOCKED', (event, locked: unknown) => {
@@ -46,5 +48,6 @@ export const initIpcInterfaces = (): void => {
       throw new Error('Invalid local security request.');
     }
     setTaskWidgetLocalSecurityLocked(locked);
+    setLocalAiLocked(locked);
   });
 };

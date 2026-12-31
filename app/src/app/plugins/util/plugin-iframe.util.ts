@@ -1,3 +1,4 @@
+import { IS_ELECTRON } from '../../app.constants';
 import { PluginBridgeService } from '../plugin-bridge.service';
 import { PluginBaseCfg, PluginManifest } from '../plugin-api.model';
 import { PluginHooks, PluginIframeMessageType } from '@super-productivity/plugin-api';
@@ -66,6 +67,7 @@ const ALLOWED_IFRAME_API_METHODS = new Set([
   'showSnack',
   'notify',
   'request',
+  'kairosLocalAdvice',
   'startOAuthFlow',
   'clearOAuthToken',
   'translate',
@@ -389,7 +391,7 @@ export const createPluginApiScript = (config: PluginIframeConfig): string => {
                 pendingCalls.delete(id);
                 reject(new Error('API call timeout'));
               }
-            }, method === 'startOAuthFlow' ? 330000 : 30000);
+            }, method === 'startOAuthFlow' ? 330000 : method === 'kairosLocalAdvice' ? 130000 : 30000);
           });
         }
 
@@ -448,6 +450,7 @@ export const createPluginApiScript = (config: PluginIframeConfig): string => {
           },
           notify: (cfg) => callApi('notify', [cfg]),
           request: (url, options) => callApi('request', [url, options]),
+          kairosLocalAdvice: (input) => callApi('kairosLocalAdvice', [input]),
           // published, unscoped OAuth API only — tokenKey is a host ↔ bundled
           // Google Calendar contract
           startOAuthFlow: (config) => callApi('startOAuthFlow', [config]),
@@ -761,6 +764,29 @@ export const handlePluginMessage = async (
           );
           return;
         }
+      }
+
+      // Only the installed Kairos iframe can request a local planning response.
+      if (method === 'kairosLocalAdvice') {
+        if (
+          !IS_ELECTRON ||
+          !window.ea?.metisLocalAiSupported ||
+          config.pluginId !== 'kairos' ||
+          config.manifest.id !== config.pluginId ||
+          !config.manifest.permissions?.includes(method)
+        ) {
+          throw new Error('Local AI is unavailable for this add-on.');
+        }
+        const result = await window.ea.kairosLocalAdvice(args[0]);
+        (event.source as Window)?.postMessage(
+          {
+            type: PluginIframeMessageType.API_RESPONSE,
+            callId,
+            result,
+          },
+          '*',
+        );
+        return;
       }
 
       // Check if this method is available in bound methods

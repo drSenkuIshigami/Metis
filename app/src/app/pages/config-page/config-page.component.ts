@@ -1,3 +1,4 @@
+import { MetisLocalAiComponent } from './metis-local-ai.component';
 import { LocalSecuritySettingsComponent } from './local-security-settings/local-security-settings.component';
 import {
   ChangeDetectionStrategy,
@@ -112,6 +113,7 @@ const LINKED_SECTION_HIGHLIGHT_MS = 4000;
   imports: [
     ThemeSelectorComponent,
     LocalSecuritySettingsComponent,
+    MetisLocalAiComponent,
     ConfigSectionComponent,
     ConfigFormComponent,
     ConfigSoundFormComponent,
