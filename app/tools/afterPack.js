@@ -68,6 +68,7 @@ const verifyPackagedMacIcon = async (context) => {
 async function afterPack(context) {
   if (context.electronPlatformName === 'win32') {
     await verifyPackagedWifiHost(context.appOutDir);
+    await require('./bundle-metis-local-ai')(context.appOutDir);
     return;
   }
   if (

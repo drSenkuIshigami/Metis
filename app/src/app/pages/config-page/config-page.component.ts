@@ -139,6 +139,7 @@ const LINKED_SECTION_HIGHLIGHT_MS = 4000;
   ],
 })
 export class ConfigPageComponent implements OnInit {
+  readonly localAiSupported = !!window.ea?.metisLocalAiSupported;
   private readonly _cd = inject(ChangeDetectorRef);
   private readonly _elRef = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly _route = inject(ActivatedRoute);

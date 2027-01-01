@@ -17,13 +17,21 @@ export interface AiStatus {
   backend: AiBackend;
   enabled: boolean;
   downloadsAllowed: boolean;
+  installedLabel?: string;
+  server?: AiServer;
+  offlineRuntimeAvailable: boolean;
 }
 
-export interface AiSetup {
-  source: 'download' | 'import' | 'installed';
-  modelId?: string;
-  backend: AiBackend;
+export interface AiServer {
+  port: number;
+  model: string;
 }
+
+export type AiSetup =
+  | { source: 'download'; modelId: string; backend: AiBackend }
+  | { source: 'import'; backend: AiBackend | 'auto' }
+  | { source: 'installed'; backend: AiBackend }
+  | { source: 'server'; server: AiServer };
 
 export interface AiPrompt {
   system: string;

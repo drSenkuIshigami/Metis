@@ -54,4 +54,38 @@ describe('MetisLocalAiComponent', () => {
     flushMicrotasks();
     expect(disable).toHaveBeenCalledTimes(1);
   }));
+
+  it('allows automatic import and local server setup with downloads blocked', fakeAsync(() => {
+    const setup = jasmine.createSpy('setup').and.resolveTo(true);
+    window.ea = {
+      metisLocalAiSupported: true,
+      getMetisLocalAi: async () => ({
+        ram: 16,
+        vram: null,
+        models: [],
+        recommended: null,
+        installed: null,
+        backend: 'cpu',
+        enabled: false,
+        downloadsAllowed: false,
+        offlineRuntimeAvailable: true,
+      }),
+      setupMetisLocalAi: setup,
+    } as unknown as typeof window.ea;
+    const fixture = TestBed.createComponent(MetisLocalAiComponent);
+    flushMicrotasks();
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    void component.setup('import');
+    flushMicrotasks();
+    expect(setup).toHaveBeenCalledWith({ source: 'import', backend: 'auto' });
+    component.port.set(1234);
+    component.serverModel.set('example');
+    void component.setup('server');
+    flushMicrotasks();
+    expect(setup).toHaveBeenCalledWith({
+      source: 'server',
+      server: { port: 1234, model: 'example' },
+    });
+  }));
 });

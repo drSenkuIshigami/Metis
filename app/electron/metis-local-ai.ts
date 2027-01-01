@@ -1,14 +1,23 @@
 import { app, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { execFile } from 'node:child_process';
-import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { totalmem } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import { getWin } from './main-window';
 import { isMetisLocalNetworkOnly, requireMetisInternet } from './metis-network-policy';
-import { models, recommend } from './metis-local-ai-catalog';
-import { infer, install, recognizeModel } from './metis-local-ai-runtime';
+import { models, recommend, runtimes } from './metis-local-ai-catalog';
+import {
+  infer,
+  inferServer,
+  install,
+  isImportId,
+  recognizeModel,
+  validServer,
+} from './metis-local-ai-runtime';
 import type {
+  AiBackend,
+  AiServer,
   AiPrompt,
   AiSetup,
   AiStatus,
@@ -17,7 +26,14 @@ import type {
 const gib = 1024 ** 3;
 const root = (): string => join(app.getPath('userData'), 'local-ai');
 const settingsFile = (): string => join(root(), 'settings.json');
-type Settings = Required<Pick<AiSetup, 'modelId' | 'backend'>> & { enabled: boolean };
+type Settings = {
+  modelId: string;
+  backend: AiBackend;
+  enabled: boolean;
+  label?: string;
+  server?: AiServer;
+};
+const bundledDirectory = (): string => join(process.resourcesPath, 'kairos-runtime');
 let running: AbortController | undefined;
 let locked = false;
 
@@ -30,7 +46,10 @@ const settings = async (): Promise<Settings | null> => {
   try {
     const saved = JSON.parse(await readFile(settingsFile(), 'utf8'));
     if (
-      models.some((m) => m.id === saved.modelId) &&
+      (saved.server
+        ? validServer(saved.server) && saved.server.model === saved.modelId
+        : models.some((m) => m.id === saved.modelId) ||
+          (isImportId(saved.modelId) && typeof saved.label === 'string')) &&
       ['cpu', 'vulkan'].includes(saved.backend) &&
       typeof saved.enabled === 'boolean'
     )
@@ -42,6 +61,7 @@ const settings = async (): Promise<Settings | null> => {
 };
 
 const save = async (config: Settings): Promise<void> => {
+  await mkdir(root(), { recursive: true });
   const file = settingsFile();
   await writeFile(file + '.tmp', JSON.stringify(config));
   await rename(file + '.tmp', file);
@@ -89,6 +109,17 @@ const status = async (): Promise<AiStatus> => {
       minVram,
     })),
     installed: saved?.modelId ?? null,
+    installedLabel: saved?.label ?? models.find((m) => m.id === saved?.modelId)?.label,
+    server: saved?.server,
+    offlineRuntimeAvailable: (
+      await Promise.all(
+        Object.values(runtimes).map(async (runtime) =>
+          (
+            await stat(join(bundledDirectory(), basename(runtime.url))).catch(() => null)
+          )?.isFile(),
+        ),
+      )
+    ).every(Boolean),
     backend: saved?.backend ?? 'cpu',
     enabled: !!saved?.enabled,
     downloadsAllowed: !isMetisLocalNetworkOnly(),
@@ -118,57 +149,18 @@ const exclusive = async <T>(
   }
 };
 
-const setup = async (request: AiSetup, signal: AbortSignal): Promise<boolean> => {
-  if (
-    !['download', 'import', 'installed'].includes(request?.source) ||
-    !['cpu', 'vulkan'].includes(request.backend)
-  )
-    throw new Error('Invalid local AI selection.');
-  const previous = await settings();
-  let file: string | undefined;
-  let id = request.modelId;
-  if (request.source === 'import') {
-    const choice = await dialog.showOpenDialog(getWin(), {
-      title: 'Import a supported GGUF model',
-      properties: ['openFile'],
-      filters: [{ name: 'GGUF model', extensions: ['gguf'] }],
-    });
-    if (choice.canceled) return false;
-    file = choice.filePaths[0];
-    id = await recognizeModel(file);
-  } else if (request.source === 'installed') {
-    id = previous?.modelId;
-  } else {
-    requireMetisInternet();
-  }
-  const model = models.find((item) => item.id === id);
-  if (!model) throw new Error('Select a supported model.');
-  const { ram, vram } = await status();
-  const gpu = request.backend === 'vulkan';
-  if (
-    ram < 4 ||
-    (!gpu && ram < model.minRam) ||
-    (gpu && vram !== null && vram < model.minVram)
-  ) {
-    throw new Error('Choose a smaller model or a different processor for this device.');
-  }
-  const consent = await dialog.showMessageBox(getWin(), {
-    type: 'question',
-    title: 'Enable local AI',
-    buttons: ['Cancel', 'Enable local AI'],
-    defaultId: 0,
-    cancelId: 0,
-    message: `Use ${model.label} for Kairos?`,
-    detail:
-      'Metis can download the verified llama.cpp runtime from GitHub and the selected model from Hugging Face. Kairos can send planning summaries and selected task titles to the model on this PC. You can disable access in Settings.',
-  });
-  if (consent.response !== 1) return false;
-  signal.throwIfAborted();
-  await install(root(), request.backend, model.id, file, signal, requireMetisInternet);
-  const reply = await infer(
-    root(),
-    request.backend,
-    model.id,
+const runModel = (
+  config: Settings,
+  input: AiPrompt,
+  signal: AbortSignal,
+): Promise<string> =>
+  config.server
+    ? inferServer(config.server, input, signal)
+    : infer(root(), config.backend, config.modelId, input, signal);
+
+const verify = async (config: Settings, signal: AbortSignal): Promise<void> => {
+  const reply = await runModel(
+    config,
     {
       system: 'Return a JSON object.',
       prompt: 'Return {"ready":true}.',
@@ -176,9 +168,119 @@ const setup = async (request: AiSetup, signal: AbortSignal): Promise<boolean> =>
     signal,
   );
   if (JSON.parse(reply)?.ready !== true)
-    throw new Error('Local model verification failed.');
+    throw new Error('The model did not return the required JSON response.');
+};
+
+const setup = async (request: AiSetup, signal: AbortSignal): Promise<boolean> => {
+  const previous = await settings();
+  const { ram, vram } = await status();
+  let file: string | undefined;
+  let config: Settings;
+  let fallback = false;
+  if (request?.source === 'server') {
+    if (!validServer(request.server))
+      throw new Error('Enter a local port and model name.');
+    const server = { port: request.server.port, model: request.server.model.trim() };
+    config = { enabled: true, modelId: server.model, backend: 'cpu', server };
+  } else {
+    if (
+      !['download', 'import', 'installed'].includes(request?.source) ||
+      !['cpu', 'vulkan', 'auto'].includes(request.backend) ||
+      (request.backend === 'auto' && request.source !== 'import')
+    )
+      throw new Error('Invalid local AI selection.');
+    let model;
+    if (request.source === 'import') {
+      const choice = await dialog.showOpenDialog(getWin(), {
+        title: 'Import a GGUF model',
+        properties: ['openFile'],
+        filters: [{ name: 'GGUF model', extensions: ['gguf'] }],
+      });
+      if (choice.canceled) return false;
+      file = choice.filePaths[0];
+      model = await recognizeModel(file, signal);
+    } else if (request.source === 'installed' && previous && !previous.server) {
+      model = models.find((item) => item.id === previous.modelId);
+      if (!model && isImportId(previous.modelId)) {
+        model = await recognizeModel(join(root(), previous.modelId + '.gguf'), signal);
+        if (model.id !== previous.modelId)
+          throw new Error('File verification failed. Import the model again.');
+        model.label = previous.label;
+      }
+    } else if (request.source === 'download') {
+      requireMetisInternet();
+      model = models.find((item) => item.id === request.modelId);
+    }
+    if (!model) throw new Error('Select a supported model.');
+    const automatic = request.backend === 'auto';
+    const backend =
+      request.backend === 'auto'
+        ? vram !== null && vram >= model.minVram
+          ? 'vulkan'
+          : 'cpu'
+        : request.backend;
+    if (
+      ram < 4 ||
+      (backend === 'cpu' && ram < model.minRam) ||
+      (backend === 'vulkan' && vram !== null && vram < model.minVram)
+    )
+      throw new Error('Choose a smaller model or a different processor for this device.');
+    fallback = automatic && backend === 'vulkan' && ram >= model.minRam;
+    config = { enabled: true, modelId: model.id, label: model.label, backend };
+  }
+
+  const destination = config.server
+    ? '127.0.0.1:' + config.server.port
+    : config.backend === 'cpu'
+      ? 'CPU'
+      : 'Vulkan GPU';
+  const consent = await dialog.showMessageBox(getWin(), {
+    type: 'question',
+    title: 'Enable local AI',
+    buttons: ['Cancel', 'Enable local AI'],
+    defaultId: 0,
+    cancelId: 0,
+    message:
+      'Use ' + (config.label ?? config.modelId) + ' for Kairos on ' + destination + '?',
+    detail:
+      (config.server
+        ? 'Only connect to a server you trust. The server controls how it stores or forwards requests. '
+        : 'Metis will test the model with llama.cpp. ' +
+          (fallback ? 'If GPU setup fails, Metis will try the CPU. ' : '')) +
+      'Kairos can send planning summaries and selected task titles to this model. You can disable access in Settings.',
+  });
+  if (consent.response !== 1) return false;
   signal.throwIfAborted();
-  await save({ enabled: true, modelId: model.id, backend: request.backend });
+  if (!config.server) {
+    await install(
+      root(),
+      config.backend,
+      config.modelId,
+      file,
+      signal,
+      requireMetisInternet,
+      bundledDirectory(),
+    );
+  }
+  try {
+    await verify(config, signal);
+  } catch (error) {
+    signal.throwIfAborted();
+    if (!fallback) throw error;
+    config.backend = 'cpu';
+    await install(
+      root(),
+      'cpu',
+      config.modelId,
+      undefined,
+      signal,
+      requireMetisInternet,
+      bundledDirectory(),
+    );
+    await verify(config, signal);
+  }
+  signal.throwIfAborted();
+  await save(config);
   return true;
 };
 
@@ -197,11 +299,13 @@ export const initMetisLocalAi = (): void => {
       // Native errors can include user paths and signed download URLs.
       const message = error instanceof Error ? error.message : '';
       throw new Error(
-        /^(Select a supported|Choose a smaller|Internet access is disabled|Download unavailable|File verification failed|Local AI is busy)/.test(
+        /^(Select a supported|Choose a smaller|Internet access is disabled|Download unavailable|File verification failed|Local AI is busy|Enter a local port|The model did not return)/.test(
           message,
         )
           ? message
-          : 'Local AI setup failed. Check available memory, disk space and connectivity.',
+          : request?.source === 'server'
+            ? 'Could not verify the local server. Check the port, model name and JSON chat support.'
+            : 'Could not start this model. Check GGUF compatibility, available memory, disk space and processor.',
       );
     }
   });
@@ -223,7 +327,7 @@ export const initMetisLocalAi = (): void => {
     return exclusive(async (signal) => {
       const saved = await settings();
       if (!saved?.enabled) throw new Error('Local AI is disabled.');
-      return infer(root(), saved.backend, saved.modelId, input, signal);
+      return runModel(saved, input, signal);
     });
   });
 };

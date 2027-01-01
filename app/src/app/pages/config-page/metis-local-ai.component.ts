@@ -10,7 +10,7 @@ import type {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (supported) {
-      <section class="config-section">
+      <section>
         <h3>Local AI for Kairos</h3>
         @if (status(); as info) {
           <p>
@@ -19,8 +19,14 @@ import type {
           </p>
           @if (info.enabled) {
             <p>
-              Enabled · Qwen3.5 {{ info.installed }} ·
-              {{ info.backend === 'cpu' ? 'CPU' : 'Vulkan GPU' }}
+              Enabled · {{ info.installedLabel ?? info.installed }} ·
+              {{
+                info.server
+                  ? '127.0.0.1:' + info.server.port
+                  : info.backend === 'cpu'
+                    ? 'CPU'
+                    : 'Vulkan GPU'
+              }}
             </p>
           }
           <label for="local-ai-model">Model</label>
@@ -51,7 +57,13 @@ import type {
           </select>
           @if (!info.downloadsAllowed) {
             <p>
-              Local Network Only blocks downloads. Import requires an installed runtime.
+              Local Network Only blocks downloads. You can use a local server or import a
+              GGUF
+              {{
+                info.offlineRuntimeAvailable
+                  ? 'with the bundled runtime.'
+                  : 'if the selected runtime is installed.'
+              }}
             </p>
           }
           @if (!info.recommended) {
@@ -65,14 +77,7 @@ import type {
             >
               Download &amp; enable
             </button>
-            <button
-              type="button"
-              [disabled]="busy()"
-              (click)="setup('import')"
-            >
-              Import GGUF
-            </button>
-            @if (!info.enabled && info.installed) {
+            @if (!info.enabled && info.installed && !info.server) {
               <button
                 type="button"
                 [disabled]="busy()"
@@ -90,6 +95,56 @@ import type {
               </button>
             }
           </div>
+          <label for="local-ai-import-backend">Processor for GGUF imports</label>
+          <select
+            id="local-ai-import-backend"
+            [disabled]="busy()"
+            [value]="importBackend()"
+            (change)="importBackend.set($any($event.target).value)"
+          >
+            <option value="auto">Automatic</option>
+            <option value="cpu">CPU</option>
+            <option value="vulkan">Vulkan GPU</option>
+          </select>
+          <button
+            type="button"
+            [disabled]="busy()"
+            (click)="setup('import')"
+          >
+            Import GGUF
+          </button>
+          <details [open]="!!info.server">
+            <summary>Use existing local server</summary>
+            <p>
+              Start an OpenAI-compatible server on this PC. Use port 11434 for Ollama or
+              1234 for LM Studio, unless you changed it.
+            </p>
+            <label for="local-ai-port">Port on 127.0.0.1</label>
+            <input
+              id="local-ai-port"
+              type="number"
+              min="1"
+              max="65535"
+              [disabled]="busy()"
+              [value]="port()"
+              (input)="port.set($any($event.target).valueAsNumber)"
+            />
+            <label for="local-ai-server-model">Model name</label>
+            <input
+              id="local-ai-server-model"
+              maxlength="200"
+              [disabled]="busy()"
+              [value]="serverModel()"
+              (input)="serverModel.set($any($event.target).value)"
+            />
+            <button
+              type="button"
+              [disabled]="busy() || !serverModel().trim() || !validPort()"
+              (click)="setup('server')"
+            >
+              Test &amp; enable
+            </button>
+          </details>
         }
         <p role="status">{{ message() }}</p>
       </section>
@@ -106,6 +161,14 @@ import type {
       p {
         margin: 0;
       }
+      details > :not(summary) {
+        display: block;
+        margin-top: 0.65rem;
+      }
+      summary {
+        cursor: pointer;
+      }
+      input,
       select,
       button {
         color: inherit;
@@ -142,7 +205,13 @@ export class MetisLocalAiComponent {
   readonly status = signal<AiStatus | null>(null);
   readonly selected = signal('');
   readonly backend = signal<AiBackend>('cpu');
+  readonly importBackend = signal<AiBackend | 'auto'>('auto');
+  readonly port = signal(11434);
+  readonly serverModel = signal('');
   readonly busy = signal(false);
+  validPort(): boolean {
+    return Number.isInteger(this.port()) && this.port() >= 1 && this.port() <= 65535;
+  }
   readonly message = signal('');
 
   constructor() {
@@ -153,7 +222,15 @@ export class MetisLocalAiComponent {
     try {
       const info = await window.ea.getMetisLocalAi();
       this.status.set(info);
-      this.selected.set(info.installed ?? info.recommended ?? '');
+      this.selected.set(
+        info.models.some((m) => m.id === info.installed)
+          ? info.installed!
+          : (info.recommended ?? ''),
+      );
+      if (info.server) {
+        this.port.set(info.server.port);
+        this.serverModel.set(info.server.model);
+      }
       const choice = info.models.find((m) => m.id === this.selected());
       this.backend.set(
         !info.installed && choice && choice.minRam > info.ram ? 'vulkan' : info.backend,
@@ -167,18 +244,31 @@ export class MetisLocalAiComponent {
     if (this.busy()) return;
     this.busy.set(true);
     this.message.set(
-      'Preparing and verifying the model. Large downloads may take a while.',
+      source === 'server'
+        ? 'Testing the local server…'
+        : 'Preparing and verifying the model…',
     );
     try {
-      const enabled = await window.ea.setupMetisLocalAi({
-        source,
-        backend: this.backend(),
-        modelId: this.selected(),
-      });
+      const request: AiSetup =
+        source === 'server'
+          ? { source, server: { port: this.port(), model: this.serverModel().trim() } }
+          : source === 'import'
+            ? { source, backend: this.importBackend() }
+            : source === 'download'
+              ? { source, backend: this.backend(), modelId: this.selected() }
+              : { source, backend: this.backend() };
+      const enabled = await window.ea.setupMetisLocalAi(request);
       this.message.set(enabled ? 'Local AI is ready for Kairos.' : 'Setup cancelled.');
       await this.refresh();
     } catch (error) {
-      this.message.set(error instanceof Error ? error.message : 'Local AI setup failed.');
+      this.message.set(
+        error instanceof Error
+          ? error.message.replace(
+              /^Error invoking remote method 'METIS_AI_SETUP': Error: /,
+              '',
+            )
+          : 'Local AI setup failed.',
+      );
     } finally {
       this.busy.set(false);
     }
@@ -187,7 +277,7 @@ export class MetisLocalAiComponent {
   async disable(): Promise<void> {
     try {
       await window.ea.disableMetisLocalAi();
-      this.message.set('Local AI disabled. The model remains installed.');
+      this.message.set('Local AI disabled.');
       await this.refresh();
     } catch {
       this.message.set('Could not disable local AI.');

@@ -91,7 +91,11 @@
             <section class="config-section local-security-section">
               <metis-local-security-settings></metis-local-security-settings>
             </section>
-            <metis-local-ai />
+            @if (localAiSupported) {
+              <section class="config-section">
+                <metis-local-ai />
+              </section>
+            }
             <section class="config-section appearance-section">
               <theme-selector></theme-selector>
             </section>
